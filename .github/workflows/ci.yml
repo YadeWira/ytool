@@ -59,6 +59,9 @@ jobs:
       # codecs just run over 0 streams, trivially reversible) -- same
       # degradation this job accepts on purpose, for a fast core-logic
       # smoke-test on every push.
+      # The -plugins variant (-dYTOOL_PLUGINS, 0.9.9g): the full one also needs
+      # FLAC/WavPack/PJA built with mingw-w64 from Linux (build-native-
+      # windows.sh, build-pja.sh) and PJA's units; this runner has neither.
       - name: Build ytool.exe
         shell: pwsh
         run: |
@@ -66,7 +69,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path .fpcout | Out-Null
           & $fpc -Mdelphi -Sg -O2 -FU.fpcout -Fucompat -Fucommon -Fuprecompressor -Fuio `
             -Fuimports -Fusources -Fucontrib\mORMot -Fucontrib\LZ4Delphi -Fucontrib\ZSTD4Delphi `
-            -Fucontrib\XXHASH4Delphi -Fucontrib\ParseExpression -Fucontrib\LZMADelphi -Fucontrib\StaticLibs -Fucontrib\osrep `
+            -Fucontrib\XXHASH4Delphi -Fucontrib\ParseExpression -Fucontrib\LZMADelphi -Fucontrib\StaticLibs -Fucontrib\osrep -Fucontrib\WinLibcShim -dYTOOL_PLUGINS `
             -oytool.exe ytool.dpr
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # FPC on Windows sometimes drops the .exe extension from -o.

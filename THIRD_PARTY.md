@@ -27,6 +27,7 @@ found, and no grant of rights should be read into the silence.
 | libFLAC | `contrib/StaticLibs/flac*`, built by `contrib/build-native-*.sh` (`contrib/pin-repo.sh` build_flac) from github.com/xiph/flac (pinned commit), every symbol prefixed `yflac_`; built in since 0.9.9g. The `-plugins` packages load it as a library instead (`libFLAC.so` / `libFLAC_dynamic.dll`, shipped) | Josh Coalson, Xiph.Org Foundation | BSD 3-Clause (Xiph) for libFLAC |
 | WavPack | idem (build_wavpack), github.com/dbry/WavPack (pinned commit), prefixed `ywv_`; built in since 0.9.9g, a library in the `-plugins` packages | David Bryant | BSD 3-Clause |
 | mingw-w64 runtime (Windows only) | `contrib/WinLibcShim/crt_*` and `crt.*.inc`, taken from mingw-w64's own `libmsvcrt.a`, `libmingwex.a`, `libmingw32.a` and libgcc by `contrib/mingw-closure.py`: the math (exp, log, pow, lround...) and helpers the C code above is linked with, as in the DLLs it replaces | mingw-w64 project; GCC (libgcc) | mingw-w64 runtime: ZPL 2.1 / public domain parts (its COPYING.MinGW-w64-runtime); libgcc: GPL 3 with the GCC Runtime Library Exception, which allows linking it into any program |
+| PJA 0.9.14 | Built in since 0.9.9g: its units and C objects from github.com/YadeWira/PJA at the release's commit (997971d), compiled with its own flags by `contrib/build-pja.sh`; `contrib/pja/PjaBuiltin.pas` has its `pjalib.pas` functions. The `-plugins` packages load its released library (`libpja` / `pja.dll`) instead | Yade E. Bravo (YadeWira) | MIT. Its `NOTICE`: the arithmetic-coded JPEG coder follows libjpeg (IJG); JPEG-LS follows CharLS 2.4.2 (BSD 3-Clause) |
 | OSREP | `contrib/osrep/`: its embeddable unit 0.0.19 (`contrib/fetch-osrep-unit.sh`); `-ddo` runs it in process since 0.9.9f | YadeWira | MIT (`contrib/osrep/LICENSE`) |
 
 ## Plugins (separate libraries, loaded at run time, not linked)
@@ -35,7 +36,6 @@ found, and no grant of rights should be read into the silence.
 |---|---|---|---|
 | preflate | `contrib/preflate/`, github.com/deus-libri/preflate | Dirk Steinke | Apache 2.0 |
 | brunsli | github.com/google/brunsli | Google LLC | MIT |
-| PJA (`libpja`, released binary) | github.com/YadeWira/PJA | Yade E. Bravo (YadeWira) | MIT. Its `NOTICE`: the arithmetic-coded JPEG coder follows libjpeg (IJG); JPEG-LS follows CharLS 2.4.2 (BSD 3-Clause) |
 | LZO | oberhumer.com, lzo-2.10 (SHA-256 checked; shipped on Linux too since 0.9.9f) | Markus F.X.J. Oberhumer | **GPL 2.0**. The shipped `lzo2` library is GPL: whoever redistributes it must also offer its source (the unmodified 2.10 tarball). Kept a separate library on purpose: linked into the MIT `ytool` binary it would make the whole binary a GPL work. |
 
 ## Not included: SREP

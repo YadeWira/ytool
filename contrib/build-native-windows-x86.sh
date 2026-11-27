@@ -188,3 +188,8 @@ grep missing "$CSRC/crt.win32.x86.log" && { echo "   (sin resolver: arriba)"; ex
 
 
 echo "OK: objetos Windows x86 generados."
+
+# PJA built in (0.9.9g): its C objects, cross-compiled; its units are
+# compiled on Windows by winbuild*.ps1 (build-pja.sh explains why).
+echo "==> PJA (pja/out/, C objects)"
+bash build-pja.sh win32.x86 c || exit 1

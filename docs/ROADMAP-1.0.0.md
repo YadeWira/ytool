@@ -94,7 +94,7 @@ restaurar un stream es **volver a comprimirlo** con la misma biblioteca que lo p
 | libdeflate, lzip | `libdeflate`, `liblz` / `lzlib.dll` |
 | preflate (`-mpreflate`, `-mpng`) | `libpreflate` / `preflate_dll.dll` (C++) |
 | lz4, zstd, lzo | `liblz4`, `libzstd`, `liblzo2` (zstd y lz4 van dentro desde 0.9.9g/0.9.9f) |
-| pja, brunsli (JPEG) | `libpja`, `libbrunsli` (C++) |
+| pja, brunsli (JPEG) | `libpja` (dentro desde 0.9.9g; aparte en `-plugins`), `libbrunsli` (C++) |
 | FLAC, WavPack | `libFLAC`, `libwavpack` (dentro desde 0.9.9g; aparte en los paquetes `-plugins`) |
 | `-l#` (fast-lzma2) | `libfast-lzma2` (dentro desde 0.9.9g) |
 | `-ddo`, `-dd1`..`-dd5` | los programas `osrep` / `srep` (o `libsrep`) |
@@ -152,7 +152,14 @@ todo lo posible dentro, y `ytool-<os>-<arch>-plugins` (`-dYTOOL_PLUGINS`) que ca
 luego las de C++) de su biblioteca. Los códecs chicos (zlib, lz4, zstd, libdeflate, lzlib, fast-lzma2,
 OSREP) van dentro en las dos. Mismos `.ytp`.
 
-Faltan: las de C++ (preflate, pja, brunsli) y LZO→plzo.
+**PJA** 0.9.14 también va dentro (0.9.9g): es FreePascal como ytool, así que no se enlaza la librería
+sino sus unidades y objetos C, compilados con sus propias opciones (`contrib/build-pja.sh`; en Windows
+las unidades las compila `winbuild*.ps1` con su FPC). Mismos bytes que el `libpja` publicado en Linux y
+Windows, x64 y x86 (25 de 25 imágenes). Coordinado con el agente `pja`: su 0.9.15 trae
+`pas/pjaembed.pas` con esas funciones (hoy `contrib/pja/PjaBuiltin.pas` las copia de su `pjalib.pas`);
+al salir, ytool pasa a usarla.
+
+Faltan: las de C++ (preflate, brunsli) y LZO→plzo.
 **zstd y fast-lzma2 usan hilos propios** (zstd con `ZSTD_MULTITHREAD`, necesario para reproducir frames
 que el CLI escribe con un worker): en Linux van sobre pthreads sin problema, pero en Windows sus hilos
 nacerían fuera de FPC y pedirían memoria al heap de FPC por los shims de malloc; hace falta crear esos

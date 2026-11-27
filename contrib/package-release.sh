@@ -64,14 +64,15 @@ trap 'rm -rf "$STAGE"' EXIT
 # Manifiesto explicito. Si un artefacto no esta aca no viaja, y si esta y falta
 # el script aborta -- que es como se detecta una DLL que nadie empaqueto.
 # Dos variantes (0.9.9g): ytool-<os>-<arch> con FLAC y WavPack dentro, y
-# ytool-<os>-<arch>-plugins (-dYTOOL_PLUGINS) que los carga de su biblioteca.
+# ytool-<os>-<arch>-plugins (-dYTOOL_PLUGINS) que los carga de su biblioteca;
+# lo mismo PJA desde 0.9.9g.
 # Las demas bibliotecas (C++, LZO por GPL) van al lado en las dos.
-LINUX_FILES="ytool libbrunsli.so libpja.so libpreflate.so liblzo2.so"
-LINUX_FILES_PLUGINS="$LINUX_FILES libFLAC.so libwavpack.so"
+LINUX_FILES="ytool libbrunsli.so libpreflate.so liblzo2.so"
+LINUX_FILES_PLUGINS="$LINUX_FILES libpja.so libFLAC.so libwavpack.so"
 # Programas que viajan junto a ytool.exe en los zips (OSREP para -ddo, MIT)
 WIN_EXES=""   # 0.9.9f: OSREP is built into ytool (imports/OsrepLib.pas)
-WIN_DLLS="lzo2 pja brunsli preflate_dll"
-WIN_DLLS_PLUGINS="$WIN_DLLS libFLAC_dynamic wavpackdll"
+WIN_DLLS="lzo2 brunsli preflate_dll"
+WIN_DLLS_PLUGINS="$WIN_DLLS pja libFLAC_dynamic wavpackdll"
 
 # DLLs del sistema que Windows trae de fabrica. Cualquier otra cosa en la tabla
 # de imports es una dependencia que el usuario no tiene.
@@ -99,11 +100,13 @@ mkdir -p .fpcout
 fpc -Mdelphi -Sg -O2 -FU.fpcout -Fucompat -Fucommon -Fuprecompressor -Fuio \
     -Fuimports -Fusources -Fucontrib/mORMot -Fucontrib/LZ4Delphi -Fucontrib/ZSTD4Delphi \
     -Fucontrib/XXHASH4Delphi -Fucontrib/ParseExpression -Fucontrib/LZMADelphi -Fucontrib/StaticLibs -Fucontrib/osrep \
+    '-Fucontrib/pja/out/$FPCTARGET/u' '-Focontrib/pja/out/$FPCTARGET/c' \
     -oytool ytool.dpr >/dev/null 2>&1 || die "fpc fallo"
 mkdir -p .fpcout-plugins
 fpc -Mdelphi -Sg -O2 -dYTOOL_PLUGINS -FU.fpcout-plugins -Fucompat -Fucommon -Fuprecompressor -Fuio \
     -Fuimports -Fusources -Fucontrib/mORMot -Fucontrib/LZ4Delphi -Fucontrib/ZSTD4Delphi \
     -Fucontrib/XXHASH4Delphi -Fucontrib/ParseExpression -Fucontrib/LZMADelphi -Fucontrib/StaticLibs -Fucontrib/osrep \
+    '-Fucontrib/pja/out/$FPCTARGET/u' '-Focontrib/pja/out/$FPCTARGET/c' \
     -oytool-plugins ytool.dpr >/dev/null 2>&1 || die "fpc fallo (plugins)"
 ok "construido (ytool y ytool-plugins)"
 

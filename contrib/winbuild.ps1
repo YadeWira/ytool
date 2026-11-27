@@ -28,11 +28,27 @@ if (-not (Test-Path .\ytool.dpr)) { Write-Error "correr desde la raiz del repo (
 # Borrar AMBAS salidas primero. Sin esto no hay forma de distinguir "compilo"
 # de "quedo lo de antes", y ademas evita que el rename de mas abajo tenga que
 # elegir entre dos archivos.
+# PJA dentro (0.9.9g, salvo -Plugins): sus unidades con sus propias opciones
+# (-O3 -dPJA_FAST), con el FPC de aca (un .ppu va atado a su RTL). Sus
+# objetos C y sus fuentes los deja contrib/build-pja.sh win64.x64 c (desde Linux,
+# con mingw); ver ese script.
+if (-not $Plugins) {
+  $pjaSrc = "contrib\.csrc\pja-src\pas"
+  $pjaOut = "contrib\pja\out\x86_64-win64"
+  if (-not (Test-Path "$pjaOut\c\pjav7c.o") -or -not (Test-Path "$pjaSrc\pjapack.pas")) {
+    Write-Error "faltan PJA (fuentes u objetos C): contrib/build-pja.sh win64.x64 c en Linux"; exit 1
+  }
+  New-Item -ItemType Directory -Force "$pjaOut\u" | Out-Null
+  & $fpc -O3 -dPJA_FAST "-Fu$pjaSrc" "-Fi$pjaSrc" "-Fo$pjaOut\c" "-FU$pjaOut\u" contrib\pja\PjaBuiltin.pas *> "$pjaOut\fpc.log"
+  if ($LASTEXITCODE -ne 0) { Get-Content "$pjaOut\fpc.log" | Select-String "Error|Fatal"; Write-Error "PJA no compilo"; exit 1 }
+}
+
 Remove-Item .\ytool, .\ytool.exe -ErrorAction SilentlyContinue
 
 & $fpc -Mdelphi -Sg -O2 $fu @variant -Fucompat -Fucommon -Fuprecompressor -Fuio `
   -Fuimports -Fusources -Fucontrib\mORMot -Fucontrib\LZ4Delphi -Fucontrib\ZSTD4Delphi `
   -Fucontrib\XXHASH4Delphi -Fucontrib\ParseExpression -Fucontrib\LZMADelphi -Fucontrib\StaticLibs -Fucontrib\osrep -Fucontrib\WinLibcShim `
+  '-Fucontrib\pja\out\$FPCTARGET\u' '-Focontrib\pja\out\$FPCTARGET\c' `
   -oytool.exe ytool.dpr
 if ($LASTEXITCODE -ne 0) { Write-Error "fpc fallo con codigo $LASTEXITCODE"; exit $LASTEXITCODE }
 

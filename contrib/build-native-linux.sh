@@ -149,6 +149,10 @@ else
   LDEMU="-m elf_i386" build_flac StaticLibs linux.x86 - nm objcopy ld "$M -fPIC -mincoming-stack-boundary=2" || exit 1
   LDEMU="-m elf_i386" build_wavpack StaticLibs linux.x86 - nm objcopy ld "$M -fPIC -mincoming-stack-boundary=2" -DWAVPACK_ENABLE_ASM=OFF || exit 1
 fi
+# PJA built in (0.9.9g): its C objects and units, with its own flags
+# (build-pja.sh; x86 takes FPC386, as build-linux-x86.sh).
+echo "==> PJA (pja/out/)"
+bash build-pja.sh "linux.$ARCH" || exit 1
 
 
 echo "OK: objetos Linux generados."

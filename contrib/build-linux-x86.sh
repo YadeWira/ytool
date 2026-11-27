@@ -49,6 +49,7 @@ for v in ytool ytool-plugins; do
     -k"$OUT/csu.o" -FU"$FU" -Fucompat -Fucommon -Fuprecompressor -Fuio -Fuimports \
     -Fusources -Fudbgenerator -Fucontrib/mORMot -Fucontrib/LZ4Delphi -Fucontrib/ZSTD4Delphi \
     -Fucontrib/XXHASH4Delphi -Fucontrib/ParseExpression -Fucontrib/LZMADelphi -Fucontrib/StaticLibs -Fucontrib/osrep \
+    '-Fucontrib/pja/out/$FPCTARGET/u' '-Focontrib/pja/out/$FPCTARGET/c' \
     -o"$OUT/$v" ytool.dpr >"$OUT/fpc-$v.log" 2>&1 || { grep -E 'Error|Fatal|undefined' "$OUT/fpc-$v.log" >&2; exit 1; }
   file "$OUT/$v" | grep -q 'Intel 80386\|Intel i386' || { echo "build-x86/$v is not i386" >&2; exit 1; }
   echo "OK: $OUT/$v"

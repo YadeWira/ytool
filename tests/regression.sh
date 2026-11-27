@@ -73,6 +73,7 @@ if [ "${NO_BUILD:-0}" != "1" ]; then
   FPC_LOG="$(fpc -Mdelphi -Sg -O2 -FU.fpcout -Fucompat -Fucommon -Fuprecompressor -Fuio \
     -Fuimports -Fusources -Fucontrib/mORMot -Fucontrib/LZ4Delphi -Fucontrib/ZSTD4Delphi \
     -Fucontrib/XXHASH4Delphi -Fucontrib/ParseExpression -Fucontrib/LZMADelphi -Fucontrib/StaticLibs -Fucontrib/osrep \
+    '-Fucontrib/pja/out/$FPCTARGET/u' '-Focontrib/pja/out/$FPCTARGET/c' \
     -oytool ytool.dpr 2>&1)" \
     || { echo "fpc compilation FAILED:"; echo "$FPC_LOG"; exit 3; }
 fi
@@ -349,12 +350,13 @@ if [ -x "$XTOOL" ]; then
   { [ $r = 0 ] && grep -q "not an option of decode" "$CL/o4" && cmp -s "$CORPUS/20_zlib_streams.bin" "$CL/c.out"; } || { cok=0; why="$why opcion-desconocida($r)"; }
   # 0.9.9f: sin la biblioteca de un codec que el .ytp usa, decode lo dice
   # antes de empezar y el error nombra la biblioteca (era "Error in the
-  # method 'pja'"). ytool solo en una carpeta, sin libpja.
-  gp="$ROOT/tests/golden/0.9.9e/pja_jpeg_l3.ytp"
+  # method 'pja'"). ytool solo en una carpeta, sin libpreflate (PJA va
+  # dentro desde 0.9.9g; preflate sigue aparte en las dos variantes).
+  gp="$ROOT/tests/golden/0.9.9e/preflate_l3.ytp"
   if [ -f "$gp" ] && [ "$(uname -s)" = Linux ]; then
-    NL="$CL/nolib"; mkdir -p "$NL"; cp "$XABS" "$NL/"; cp "$XDIR/libfast-lzma2.so" "$NL/" 2>/dev/null
+    NL="$CL/nolib"; mkdir -p "$NL"; cp "$XABS" "$NL/"
     "$NL/$(basename "$XABS")" decode "$gp" "$CL/p.out" > "$CL/o5" 2>&1; r=$?
-    { [ $r = 1 ] && grep -q "whose library" "$CL/o5" && grep -q "needs 'pja'" "$CL/o5"; } || { cok=0; why="$why biblioteca-faltante($r)"; }
+    { [ $r = 1 ] && grep -q "whose library" "$CL/o5" && grep -q "needs 'preflate'" "$CL/o5"; } || { cok=0; why="$why biblioteca-faltante($r)"; }
   fi
   if [ "$cok" = 1 ]; then echo "-- linea de comandos (entrada inexistente, opciones al final, -mzzz, opcion desconocida): ok --"; pass=$((pass+1))
   else echo "-- *** linea de comandos:$why *** --"; fail=$((fail+1)); fi
@@ -1038,10 +1040,10 @@ fi
 if [ -x "$XTOOL" ] && [ -d "$ROOT/tests/golden/0.9.9e" ]; then
   SO="$WORK/solo"; rm -rf "$SO"; mkdir -p "$SO"; cp "$XTOOL" "$SO/ytool"
   sok=0; sbad=""
-  # FLAC y WavPack van dentro desde 0.9.9g, salvo en la variante con plugins
+  # FLAC, WavPack y PJA van dentro desde 0.9.9g, salvo en la variante con plugins
   # (YTOOL_PLUGINS=1, el binario de -dYTOOL_PLUGINS)
   SOLO="zlib_l3 zlib_many_t4_l3 raw_deflate_l3 libdeflate_l3 zstd_l3 lz4f_l3 lz4f_fast_l3 lzma_l3 lzip_l3 dedup_osrep_l3"
-  [ "${YTOOL_PLUGINS:-0}" = 1 ] || SOLO="$SOLO flac_l3 wavpack_l3"
+  [ "${YTOOL_PLUGINS:-0}" = 1 ] || SOLO="$SOLO flac_l3 wavpack_l3 pja_jpeg_l3 pja_j2k_l3"
   for gname in $SOLO; do
     gline="$(grep "^$gname|" "$ROOT/tests/golden/0.9.9e/MANIFEST")" || continue
     gi="$ROOT/tests/golden/inputs/$(echo "$gline" | cut -d'|' -f2)"

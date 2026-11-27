@@ -16,6 +16,9 @@ uses
 {$IFDEF MSWINDOWS}
   Windows,
 {$ENDIF}
+{$IFNDEF YTOOL_PLUGINS}
+  PjaBuiltin,
+{$ENDIF}
   Math, SysUtils, Classes;
 
 const
@@ -69,6 +72,23 @@ begin
   end;
 end;
 
+{$IFNDEF YTOOL_PLUGINS}
+// 0.9.9g: PJA built in (contrib/pja/PjaBuiltin.pas, from PJA's units at the
+// pinned release, compiled with its own flags by contrib/build-pja.sh). The
+// -plugins packages still load libpja.
+procedure InitBuiltin;
+begin
+  @pja_version := @ypja_version;
+  @pja_compress := @ypja_compress;
+  @pja_decompress := @ypja_decompress;
+  @pja_free := @ypja_free;
+  DLLLoaded := True;
+  // the same as with the library: PJA's C core assumes C's masked default
+  SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide, exOverflow,
+    exUnderflow, exPrecision]);
+end;
+{$ENDIF}
+
 procedure Deinit;
 begin
   Lib.Free;
@@ -76,7 +96,11 @@ end;
 
 initialization
 
+{$IFDEF YTOOL_PLUGINS}
 Init;
+{$ELSE}
+InitBuiltin;
+{$ENDIF}
 
 finalization
 

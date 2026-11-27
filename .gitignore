@@ -64,3 +64,4 @@ xtool_*.7z
 /ytool-plugins.exe
 /ytool-x86-plugins.exe
 .fpcout-plugins/
+contrib/pja/out/
