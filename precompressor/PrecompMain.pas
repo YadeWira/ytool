@@ -3588,6 +3588,14 @@ begin
       if VerifyOn[Index2] then
         XXH3_128bits_reset(VerifySt[Index2]^);
       RestoredBytes[Index2] := 0;
+      // its library missing, a codec called a nil function (preflate: an
+      // access violation in 0.9.9f); this way it gets the error that names
+      // the library, below
+      if (Length(Codecs[SH^.Codec].Names) > 0) and
+        (CodecMissingLib(Codecs[SH^.Codec].Names[Y]) <> '') then
+        raise Exception.CreateFmt('stream #%d needs ''%s'', whose library ' +
+          '%s is not next to ytool', [X, Codecs[SH^.Codec].Names[Y],
+          CodecMissingLib(Codecs[SH^.Codec].Names[Y])]);
       if (Codecs[SH^.Codec].Restore(Index2, Depth, Ptr1, Ptr2, SI, LOutput,
         @PrecompFunctions) = False) then
       begin
@@ -4543,6 +4551,12 @@ begin
       Damaged('final-stage method ' + Compressed.ToString);
     if Compressed = 1 then
     begin
+      // -l#: without the library the stream called a nil FL2_ function, an
+      // access violation (0.9.9a-f), for nearly every file made with -l
+      if not FLZMA2DLL.DLLLoaded then
+        raise Exception.Create('this file was compressed with -l (fast-lzma2), ' +
+          'whose library ' + {$IFDEF MSWINDOWS}'fast-lzma2.dll'{$ELSE}
+          'libfast-lzma2.so'{$ENDIF} + ' is not next to ytool');
       LInput := TLZMADecompressStream.Create(Input);
       with LInput as TLZMADecompressStream do
         Threads := Options.DThreads;

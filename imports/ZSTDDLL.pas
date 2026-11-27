@@ -6,7 +6,7 @@ uses
   InitCode,
   Utils, LibImport,
 {$IFDEF MSWINDOWS}
-  Windows,
+  Windows, WinThreadImports,
 {$ENDIF}
   SysUtils;
 
@@ -186,6 +186,99 @@ end;
 var
   Lib: TLibImport;
 
+// 0.9.9g: zstd 1.6.0 built in (contrib/pin-repo.sh build_zstd16 ->
+// StaticLibs/zstd16.*.o), the version of the libzstd shipped next to ytool
+// until 0.9.9f. ytool also links zstd 1.5.2 (ZSTD4Delphi) for its own use, so
+// this copy has every symbol prefixed with z16_. Unless -zstd<path> asks for
+// a library, -mzstd uses it. Untyped externals: only their addresses are taken.
+// ZSTD_compress_generic is gone from 1.6.0; PrecompZSTD uses compressStream2.
+{$IFDEF LINUX}
+{$IFDEF CPUX86_64}
+{$L zstd16.linux.x64.o}
+{$ENDIF}
+{$IFDEF CPUI386}
+{$L zstd16.linux.x86.o}
+{$ENDIF}
+{$ENDIF}
+{$IFDEF WIN64}
+{$L zstd16.win64.x64.o}
+{$ENDIF}
+{$IFDEF WIN32}
+{$L zstd16.win32.x86.o}
+{$ENDIF}
+procedure b_ZSTD_compress; cdecl; external name 'z16_ZSTD_compress';
+procedure b_ZSTD_compress2; cdecl; external name 'z16_ZSTD_compress2';
+procedure b_ZSTD_compressStream2; cdecl; external name 'z16_ZSTD_compressStream2';
+procedure b_ZSTD_decompress; cdecl; external name 'z16_ZSTD_decompress';
+procedure b_ZSTD_findFrameCompressedSize; cdecl; external name 'z16_ZSTD_findFrameCompressedSize';
+procedure b_ZSTD_findDecompressedSize; cdecl; external name 'z16_ZSTD_findDecompressedSize';
+procedure b_ZSTD_createCCtx; cdecl; external name 'z16_ZSTD_createCCtx';
+procedure b_ZSTD_freeCCtx; cdecl; external name 'z16_ZSTD_freeCCtx';
+procedure b_ZSTD_CCtx_reset; cdecl; external name 'z16_ZSTD_CCtx_reset';
+procedure b_ZSTD_CCtx_setParameter; cdecl; external name 'z16_ZSTD_CCtx_setParameter';
+procedure b_ZSTD_createDCtx; cdecl; external name 'z16_ZSTD_createDCtx';
+procedure b_ZSTD_freeDCtx; cdecl; external name 'z16_ZSTD_freeDCtx';
+procedure b_ZSTD_createCDict; cdecl; external name 'z16_ZSTD_createCDict';
+procedure b_ZSTD_freeCDict; cdecl; external name 'z16_ZSTD_freeCDict';
+procedure b_ZSTD_compressCCtx; cdecl; external name 'z16_ZSTD_compressCCtx';
+procedure b_ZSTD_createDDict; cdecl; external name 'z16_ZSTD_createDDict';
+procedure b_ZSTD_freeDDict; cdecl; external name 'z16_ZSTD_freeDDict';
+procedure b_ZSTD_decompressDCtx; cdecl; external name 'z16_ZSTD_decompressDCtx';
+procedure b_ZSTD_compress_usingCDict; cdecl; external name 'z16_ZSTD_compress_usingCDict';
+procedure b_ZSTD_decompress_usingDDict; cdecl; external name 'z16_ZSTD_decompress_usingDDict';
+procedure b_ZSTD_initCStream; cdecl; external name 'z16_ZSTD_initCStream';
+procedure b_ZSTD_CCtx_setPledgedSrcSize; cdecl; external name 'z16_ZSTD_CCtx_setPledgedSrcSize';
+procedure b_ZSTD_compressStream; cdecl; external name 'z16_ZSTD_compressStream';
+procedure b_ZSTD_flushStream; cdecl; external name 'z16_ZSTD_flushStream';
+procedure b_ZSTD_endStream; cdecl; external name 'z16_ZSTD_endStream';
+procedure b_ZSTD_getCParams; cdecl; external name 'z16_ZSTD_getCParams';
+procedure b_ZSTD_versionNumber; cdecl; external name 'z16_ZSTD_versionNumber';
+procedure b_ZSTD_isError; cdecl; external name 'z16_ZSTD_isError';
+procedure b_ZSTD_createCCtxParams; cdecl; external name 'z16_ZSTD_createCCtxParams';
+procedure b_ZSTD_freeCCtxParams; cdecl; external name 'z16_ZSTD_freeCCtxParams';
+procedure b_ZSTD_CCtxParams_init; cdecl; external name 'z16_ZSTD_CCtxParams_init';
+procedure b_ZSTD_CCtxParams_setParameter; cdecl; external name 'z16_ZSTD_CCtxParams_setParameter';
+procedure b_ZSTD_getCParamsFromCCtxParams; cdecl; external name 'z16_ZSTD_getCParamsFromCCtxParams';
+
+procedure InitBuiltin;
+begin
+  @ZSTD_compress_generic := nil;
+  @ZSTD_compress := @b_ZSTD_compress;
+  @ZSTD_compress2 := @b_ZSTD_compress2;
+  @ZSTD_compressStream2 := @b_ZSTD_compressStream2;
+  @ZSTD_decompress := @b_ZSTD_decompress;
+  @ZSTD_findFrameCompressedSize := @b_ZSTD_findFrameCompressedSize;
+  @ZSTD_findDecompressedSize := @b_ZSTD_findDecompressedSize;
+  @ZSTD_createCCtx := @b_ZSTD_createCCtx;
+  @ZSTD_freeCCtx := @b_ZSTD_freeCCtx;
+  @ZSTD_CCtx_reset := @b_ZSTD_CCtx_reset;
+  @ZSTD_CCtx_setParameter := @b_ZSTD_CCtx_setParameter;
+  @ZSTD_createDCtx := @b_ZSTD_createDCtx;
+  @ZSTD_freeDCtx := @b_ZSTD_freeDCtx;
+  @ZSTD_createCDict := @b_ZSTD_createCDict;
+  @ZSTD_freeCDict := @b_ZSTD_freeCDict;
+  @ZSTD_compressCCtx := @b_ZSTD_compressCCtx;
+  @ZSTD_createDDict := @b_ZSTD_createDDict;
+  @ZSTD_freeDDict := @b_ZSTD_freeDDict;
+  @ZSTD_decompressDCtx := @b_ZSTD_decompressDCtx;
+  @ZSTD_compress_usingCDict := @b_ZSTD_compress_usingCDict;
+  @ZSTD_decompress_usingDDict := @b_ZSTD_decompress_usingDDict;
+  @ZSTD_initCStream := @b_ZSTD_initCStream;
+  @ZSTD_CCtx_setPledgedSrcSize := @b_ZSTD_CCtx_setPledgedSrcSize;
+  @ZSTD_compressStream := @b_ZSTD_compressStream;
+  @ZSTD_flushStream := @b_ZSTD_flushStream;
+  @ZSTD_endStream := @b_ZSTD_endStream;
+  @ZSTD_getCParams := @b_ZSTD_getCParams;
+  @ZSTD_versionNumber := @b_ZSTD_versionNumber;
+  @ZSTD_isError := @b_ZSTD_isError;
+  @ZSTD_createCCtxParams := @b_ZSTD_createCCtxParams;
+  @ZSTD_freeCCtxParams := @b_ZSTD_freeCCtxParams;
+  @ZSTD_CCtxParams_init := @b_ZSTD_CCtxParams_init;
+  @ZSTD_CCtxParams_setParameter := @b_ZSTD_CCtxParams_setParameter;
+  @ZSTD_getCParamsFromCCtxParams := @b_ZSTD_getCParamsFromCCtxParams;
+  DLLLoaded := True;
+end;
+
 procedure Init(Filename: String; Raw: Boolean = False);
 begin
   Lib := TLibImport.Create;
@@ -275,11 +368,6 @@ for I := 1 to ParamCount do
   if ParamStr(I).StartsWith(DLLParam) then
     Insert(ParamStr(I).Substring(DLLParam.Length), Candidates,
       Length(Candidates));
-{$IFDEF UNIX}
-Insert(PluginsPath + 'libzstd.so', Candidates, Length(Candidates));
-{$ELSE}
-Insert(PluginsPath + 'libzstd.dll', Candidates, Length(Candidates));
-{$ENDIF}
 for I := Low(Candidates) to High(Candidates) do
 begin
   Init(Candidates[I]);
@@ -287,13 +375,10 @@ begin
     break;
   FreeAndNil(Lib);
 end;
-{$IFDEF UNIX}
+// none asked for, or none loaded: the built-in zstd 1.6.0 (no more libzstd
+// next to ytool, no more the distro's)
 if not DLLLoaded then
-begin
-  FreeAndNil(Lib);
-  Init('libzstd.so.1', True);
-end;
-{$ENDIF}
+  InitBuiltin;
 
 finalization
 

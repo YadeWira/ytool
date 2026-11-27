@@ -152,3 +152,95 @@ build_lzlib() {
   ( cd "$dir" && "$cc" "$@" -shared -O2 lzlib.c -o "$out" ) \
     && echo "   OK -> $(basename "$out")" || { echo "   (lzlib fallo)"; return 1; }
 }
+
+# build_zstd16 <out.o> <cc> <nm> <objcopy> [cflags...]: zstd 1.6.0 (the
+# version -mzstd uses, shipped as libzstd until 0.9.9f) as ONE object for
+# linking into ytool: the single-file amalgamation (zstd's own
+# build/single_file_libs/combine.sh) without dictBuilder, which ytool does not
+# use and which pulls in fprintf/clock/qsort_r. Every global symbol gets a
+# "z16_" prefix (objcopy --redefine-syms): ytool already links zstd 1.5.2
+# (ZSTD4Delphi) under the plain names. ZSTD_MULTITHREAD stays on (zstd-in.c
+# sets it), as in the shipped libzstd: the zstd CLI writes with one worker by
+# default, and those frames are only reproduced with workers. $CSRC set.
+ZSTD_LIB_REF="916e8e70b33317d469a41ee837e47317807815c8"   # v1.6.0
+build_zstd16() {
+  local out="$1" cc="$2" nm="$3" objcopy="$4"; shift 4
+  pin_repo https://github.com/facebook/zstd "$CSRC/zstd-lib" "$ZSTD_LIB_REF" || return 1
+  local sf="$CSRC/zstd-lib/build/single_file_libs"
+  if [ ! -f "$sf/zstd-ytool.c" ]; then
+    grep -v "dictBuilder/" "$sf/zstd-in.c" > "$sf/zstd-ytool-in.c"
+    ( cd "$sf" && ./combine.sh -r ../../lib -x legacy/zstd_legacy.h -o zstd-ytool.c zstd-ytool-in.c >/dev/null ) || return 1
+  fi
+  local tmp="$out.tmp.o" map="$out.syms"
+  "$cc" -c -O2 -DNDEBUG "$@" "$sf/zstd-ytool.c" -o "$tmp" || return 1
+  # defined globals only (undefined ones are libc/OS); COFF i386 names carry
+  # a leading underscore, kept in front of the prefix
+  "$nm" "$tmp" | awk '$2 ~ /^[TDBRVWS]$/ {print $3}' | sort -u | \
+    awk '{ if (substr($1,1,1)=="_" && ENVIRON["ZPFX_US"]=="1") print $1" _z16"$1; else print $1" z16_"$1 }' > "$map"
+  "$objcopy" --redefine-syms="$map" "$tmp" "$out" || return 1
+  rm -f "$tmp" "$map"
+}
+
+# prefix_globals <prefix> <nm> <objcopy> <obj...>: gives every global symbol
+# DEFINED in these objects a prefix, in all of them with one map (so their
+# references to each other still meet), leaving undefined ones (libc/OS)
+# alone. ZPFX_US=1: COFF i386, whose names carry a leading underscore, kept
+# in front of the prefix.
+prefix_globals() {
+  local pfx="$1" nm="$2" objcopy="$3"; shift 3
+  local map; map="$(mktemp)"
+  "$nm" "$@" 2>/dev/null | awk '$2 ~ /^[TDBRVWS]$/ {print $3}' | sort -u | \
+    awk -v p="$pfx" '{ if (substr($1,1,1)=="_" && ENVIRON["ZPFX_US"]=="1") print $1" _"p substr($1,2); else print $1" "p$1 }' > "$map"
+  local o
+  for o in "$@"; do "$objcopy" --redefine-syms="$map" "$o" || { rm -f "$map"; return 1; }; done
+  rm -f "$map"
+}
+
+# build_flzma2 <outdir> <tag> <cc> <nm> <objcopy> <ld|-> <asm: none|sysv|ms> [cflags...]
+# fast-lzma2 1.2.0 (the -l# final stage; shipped as libfast-lzma2 until
+# 0.9.9f) for linking into ytool, every global prefixed yfl2_ (its xxhash.c
+# would meet xxHash's own names). One object per source: two of them include
+# radix_engine.h, so they do not build as one unit. With an ld, they are
+# merged into <outdir>/flzma2.<tag>.o; without ("-", mingw: ld -r breaks
+# relocations there) each stays <outdir>/flzma2_<name>.<tag>.o. asm: the
+# x86-64 LZMA decoder of its Makefile (sysv or ms calling convention).
+FLZMA2_REF="756d1c9f0c5806873c6a4c9e59f270e3daf445c7"   # fast-lzma2-v1.2.0
+build_flzma2() {
+  local outdir="$1" tag="$2" cc="$3" nm="$4" objcopy="$5" ld="$6" asm="$7"; shift 7
+  pin_repo https://github.com/YadeWira/ultra-fast-lzma2 "$CSRC/ultra-fast-lzma2" "$FLZMA2_REF" || return 1
+  local src="$CSRC/ultra-fast-lzma2/fast-lzma2" tmp; tmp="$(mktemp -d)"
+  local opt="" f objs=()
+  case "$asm" in
+    sysv) "$cc" -c -DMS_x64_CALL=0 "$src/lzma_dec_x86_64.S" -o "$tmp/lzma_dec_x86_64.o" || return 1
+          opt="-DLZMA2_DEC_OPT"; objs+=("$tmp/lzma_dec_x86_64.o") ;;
+    ms)   "$cc" -c -DMS_x64_CALL=1 "$src/lzma_dec_x86_64.S" -o "$tmp/lzma_dec_x86_64.o" || return 1
+          opt="-DLZMA2_DEC_OPT"; objs+=("$tmp/lzma_dec_x86_64.o") ;;
+  esac
+  # util.c is its command-line tool's (files, folders, printf); the library
+  # only takes UTIL_countPhysicalCores from it, for a thread count of 0, which
+  # ytool never asks for (FLZMA2DLL creates the Mt streams only with > 1).
+  printf '%s\n' '/* ytool: stands in for fast-lzma2 util.c (contrib/pin-repo.sh) */' \
+    'unsigned UTIL_countPhysicalCores(void) { return 1; }' > "$tmp/util.c"
+  # printf: only in radix_engine.h's integrity checks (debug output); off,
+  # so that mingw's stdio does not come along. stdio.h first, so its own
+  # declaration of printf is not hit by the macro.
+  printf '%s\n' '#include <stdio.h>' '#define printf(...) ((void)0)' > "$tmp/noprintf.h"
+  for f in "$src"/*.c; do
+    [ "$(basename "$f")" = util.c ] && f="$tmp/util.c"
+    "$cc" -c -O2 -DNDEBUG $opt -include "$tmp/noprintf.h" "$@" -I "$src" "$f" -o "$tmp/$(basename "$f" .c).o" || { rm -rf "$tmp"; return 1; }
+    objs+=("$tmp/$(basename "$f" .c).o")
+  done
+  prefix_globals yfl2_ "$nm" "$objcopy" "${objs[@]}" || { rm -rf "$tmp"; return 1; }
+  find "$outdir" -maxdepth 1 \( -name "flzma2.$tag.o" -o -name "flzma2_*.$tag.o" \) -delete
+  if [ "$ld" != "-" ]; then
+    "$ld" ${LDEMU:-} -r "${objs[@]}" -o "$outdir/flzma2.$tag.o" || { rm -rf "$tmp"; return 1; }
+  else
+    # the {$L} list FLZMA2DLL.pas includes for this target
+    echo "// generated by contrib/pin-repo.sh build_flzma2" > "$outdir/flzma2.$tag.inc"
+    for f in "${objs[@]}"; do
+      cp "$f" "$outdir/flzma2_$(basename "$f" .o).$tag.o"
+      echo "{\$L flzma2_$(basename "$f" .o).$tag.o}" >> "$outdir/flzma2.$tag.inc"
+    done
+  fi
+  rm -rf "$tmp"
+}

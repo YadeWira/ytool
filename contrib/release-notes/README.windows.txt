@@ -4,15 +4,14 @@ Recreacion open-source de xtool (Razor12911). https://github.com/YadeWira/ytool
 
 ytool.exe            el programa (precomp, decode, extract, erase, execute, find, replace, generate)
                      van dentro: zlib 1.4 (-mzlib, -mpng), lz4 1.11.1 (-mlz4*),
-                     libdeflate 1.26 (-mlibdeflate) y lzlib 1.16 (-mlzip)
+                     libdeflate 1.26 (-mlibdeflate), lzlib 1.16 (-mlzip), zstd 1.6.0
+                     (-mzstd) y fast-lzma2 1.2.0 (compresion final, -l#)
 lzo2.dll             LZO 2.10 (-mlzo1x, -mlzo1c, -mlzo2a); GPL-2.0, por eso aparte
 pja.dll              PJA 0.9.14: JPEG, JPEG-LS y JPEG 2000 (-mpja)
 brunsli.dll          brunsli: JPEG, alternativa a PJA (-mbrunsli)
 preflate_dll.dll     preflate: deflate de cualquier compresor (-mpreflate)
-libzstd.dll          zstd 1.6.0 (-mzstd)
 libFLAC_dynamic.dll  FLAC (-mflac)
 wavpackdll.dll       WavPack (-mwavpack)
-fast-lzma2.dll       compresion final (-l#)
 
 Sin una DLL, su codec no hace nada: guarda los streams tal cual, sin error.
 Las DLL solo importan DLL del sistema (KERNEL32, msvcrt, y user32/oleaut32 en pja).

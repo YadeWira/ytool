@@ -1030,6 +1030,33 @@ if [ -x "$XTOOL" ] && [ -d "$ROOT/tests/golden" ]; then
   fi
 fi
 
+# --- ytool solo, sin ninguna libreria al lado (0.9.9g) ------------------------
+# Lo que va dentro de ytool tiene que decodificar sin nada mas: hasta 0.9.9f,
+# un .ytp hecho con -l (casi todos) daba un access violation si faltaba
+# libfast-lzma2. Y un codec que si necesita su libreria tiene que nombrarla
+# (preflate: no hay una del sistema en la que caer; era otro access violation).
+if [ -x "$XTOOL" ] && [ -d "$ROOT/tests/golden/0.9.9e" ]; then
+  SO="$WORK/solo"; rm -rf "$SO"; mkdir -p "$SO"; cp "$XTOOL" "$SO/ytool"
+  sok=0; sbad=""
+  for gname in zlib_l3 zlib_many_t4_l3 raw_deflate_l3 libdeflate_l3 zstd_l3 lz4f_l3 lz4f_fast_l3 lzma_l3 lzip_l3 dedup_osrep_l3; do
+    gline="$(grep "^$gname|" "$ROOT/tests/golden/0.9.9e/MANIFEST")" || continue
+    gi="$ROOT/tests/golden/inputs/$(echo "$gline" | cut -d'|' -f2)"
+    rm -f "$SO/o.out"
+    if ( cd "$SO" && ./ytool decode "$ROOT/tests/golden/0.9.9e/$gname.ytp" o.out > log 2>&1 ) && cmp -s "$gi" "$SO/o.out"; then
+      sok=$((sok+1))
+    else
+      sbad="$sbad $gname"
+    fi
+  done
+  ( cd "$SO" && ./ytool decode "$ROOT/tests/golden/0.9.9e/preflate_l3.ytp" o.out > log 2>&1 ); spf=$?
+  slog="$(cat "$SO/log")"
+  if [ -z "$sbad" ] && [ $sok -gt 0 ] && [ $spf != 0 ] && echo "$slog" | grep -q "preflate" && ! echo "$slog" | grep -q "Access violation"; then
+    echo "-- ytool solo: $sok archivos de referencia con codecs incluidos, y preflate nombra su libreria: ok --"; pass=$((pass+1))
+  else
+    echo "-- *** ytool solo: mal:${sbad:- (ninguno)}; preflate exit=$spf *** --"; fail=$((fail+1))
+  fi
+fi
+
 echo "-- resumen: $pass OK, $fail FAIL ($err por exit code != 0, $dead por codec muerto) --"
 [ "$dead" -gt 0 ] && echo "AVISO: $dead caso(s) fueron reversibles pero el codec no proceso NINGUN stream (guardo literal)."
 [ "$err" -gt 0 ] && echo "AVISO: $err caso(s) abortaron; eso NO es un fallo de reversibilidad. Artefactos en $FAILDIR/"

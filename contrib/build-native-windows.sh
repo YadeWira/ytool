@@ -107,6 +107,15 @@ done
 fetch_lzlib || exit 1
 echo "==> StaticLibs/lzlib.win64.x64.o"
 "$CC" -c -O2 -mcmodel=small -I "$CSRC/lzlib-$LZLIB_VER" -o "StaticLibs/lzlib.win64.x64.o" "$CSRC/lzlib-$LZLIB_VER/lzlib.c"
+# zstd 1.6.0 built in (0.9.9g): see build-native-linux.sh. Its Windows thread
+# calls are resolved by contrib/WinLibcShim/WinThreadImports.pas.
+echo "==> StaticLibs/zstd16.win64.x64.o"
+build_zstd16 "StaticLibs/zstd16.win64.x64.o" "$CC" x86_64-w64-mingw32-nm x86_64-w64-mingw32-objcopy -mcmodel=small || exit 1
+# fast-lzma2 1.2.0 built in (0.9.9g): see build-native-linux.sh. One object
+# per source plus StaticLibs/flzma2.win64.x64.inc, their {$L} list (ld -r
+# breaks mingw relocations).
+echo "==> StaticLibs/flzma2_*.win64.x64.o"
+build_flzma2 StaticLibs win64.x64 "$CC" x86_64-w64-mingw32-nm x86_64-w64-mingw32-objcopy - ms -mcmodel=small || exit 1
 
 
 echo "OK: objetos Windows generados."

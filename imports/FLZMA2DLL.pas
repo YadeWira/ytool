@@ -6,7 +6,7 @@ uses
   InitCode,
   Utils, LibImport,
 {$IFDEF MSWINDOWS}
-  Windows,
+  Windows, WinThreadImports,
 {$ENDIF}
   SysUtils, Math, Classes, Types;
 
@@ -403,65 +403,90 @@ begin
   Result := Oup.pos;
 end;
 
-var
-  Lib: TLibImport;
+// 0.9.9g: fast-lzma2 1.2.0 (the -l# final stage) built in, from the same pin
+// as the libfast-lzma2 shipped next to ytool until 0.9.9f
+// (contrib/pin-repo.sh build_flzma2 -> StaticLibs/flzma2*), every symbol
+// prefixed yfl2_. Without that library a file made with -l did not decode
+// at all (an access violation in 0.9.9a-f). Untyped externals: only their
+// addresses are taken.
+{$IFDEF LINUX}
+{$IFDEF CPUX86_64}
+{$L flzma2.linux.x64.o}
+{$ENDIF}
+{$IFDEF CPUI386}
+{$L flzma2.linux.x86.o}
+{$ENDIF}
+{$ENDIF}
+{$IFDEF WIN64}
+{$I ../contrib/StaticLibs/flzma2.win64.x64.inc}
+{$ENDIF}
+{$IFDEF WIN32}
+{$I ../contrib/StaticLibs/flzma2.win32.x86.inc}
+{$ENDIF}
+procedure b_FL2_compress; cdecl; external name 'yfl2_FL2_compress';
+procedure b_FL2_compressMt; cdecl; external name 'yfl2_FL2_compressMt';
+procedure b_FL2_decompress; cdecl; external name 'yfl2_FL2_decompress';
+procedure b_FL2_decompressMt; cdecl; external name 'yfl2_FL2_decompressMt';
+procedure b_FL2_createCCtx; cdecl; external name 'yfl2_FL2_createCCtx';
+procedure b_FL2_createCCtxMt; cdecl; external name 'yfl2_FL2_createCCtxMt';
+procedure b_FL2_freeCCtx; cdecl; external name 'yfl2_FL2_freeCCtx';
+procedure b_FL2_compressCCtx; cdecl; external name 'yfl2_FL2_compressCCtx';
+procedure b_FL2_createDCtx; cdecl; external name 'yfl2_FL2_createDCtx';
+procedure b_FL2_createDCtxMt; cdecl; external name 'yfl2_FL2_createDCtxMt';
+procedure b_FL2_freeDCtx; cdecl; external name 'yfl2_FL2_freeDCtx';
+procedure b_FL2_decompressDCtx; cdecl; external name 'yfl2_FL2_decompressDCtx';
+procedure b_FL2_createCStream; cdecl; external name 'yfl2_FL2_createCStream';
+procedure b_FL2_createCStreamMt; cdecl; external name 'yfl2_FL2_createCStreamMt';
+procedure b_FL2_freeCStream; cdecl; external name 'yfl2_FL2_freeCStream';
+procedure b_FL2_initCStream; cdecl; external name 'yfl2_FL2_initCStream';
+procedure b_FL2_compressStream; cdecl; external name 'yfl2_FL2_compressStream';
+procedure b_FL2_createDStream; cdecl; external name 'yfl2_FL2_createDStream';
+procedure b_FL2_createDStreamMt; cdecl; external name 'yfl2_FL2_createDStreamMt';
+procedure b_FL2_freeDStream; cdecl; external name 'yfl2_FL2_freeDStream';
+procedure b_FL2_initDStream; cdecl; external name 'yfl2_FL2_initDStream';
+procedure b_FL2_decompressStream; cdecl; external name 'yfl2_FL2_decompressStream';
+procedure b_FL2_endStream; cdecl; external name 'yfl2_FL2_endStream';
+procedure b_FL2_estimateDStreamSize; cdecl; external name 'yfl2_FL2_estimateDStreamSize';
+procedure b_FL2_isError; cdecl; external name 'yfl2_FL2_isError';
+procedure b_FL2_CStream_setParameter; cdecl; external name 'yfl2_FL2_CStream_setParameter';
+procedure b_FL2_CStream_getParameter; cdecl; external name 'yfl2_FL2_CStream_getParameter';
+procedure b_FL2_setDStreamMemoryLimitMt; cdecl; external name 'yfl2_FL2_setDStreamMemoryLimitMt';
 
 procedure Init;
 begin
-  Lib := TLibImport.Create;
-  Lib.LoadLib(ExpandPath(PluginsPath + 'fast-lzma2.dll', True));
-{$IFDEF UNIX}
-  if not Lib.Loaded then
-    Lib.LoadLib(ExpandPath(PluginsPath + 'libfast-lzma2.so', True));
-  if not Lib.Loaded then
-    Lib.LoadLib('libfast-lzma2.so.1');
-{$ENDIF}
-  if Lib.Loaded then
-  begin
-    @FL2_compress := Lib.GetProcAddr('FL2_compress');
-    @FL2_compressMt := Lib.GetProcAddr('FL2_compressMt');
-    @FL2_decompress := Lib.GetProcAddr('FL2_decompress');
-    @FL2_decompressMt := Lib.GetProcAddr('FL2_decompressMt');
-    @FL2_createCCtx := Lib.GetProcAddr('FL2_createCCtx');
-    @FL2_createCCtxMt := Lib.GetProcAddr('FL2_createCCtxMt');
-    @FL2_freeCCtx := Lib.GetProcAddr('FL2_freeCCtx');
-    @FL2_compressCCtx := Lib.GetProcAddr('FL2_compressCCtx');
-    @FL2_createDCtx := Lib.GetProcAddr('FL2_createDCtx');
-    @FL2_createDCtxMt := Lib.GetProcAddr('FL2_createDCtxMt');
-    @FL2_freeDCtx := Lib.GetProcAddr('FL2_freeDCtx');
-    @FL2_decompressDCtx := Lib.GetProcAddr('FL2_decompressDCtx');
-    @FL2_createCStream := Lib.GetProcAddr('FL2_createCStream');
-    @FL2_createCStreamMt := Lib.GetProcAddr('FL2_createCStreamMt');
-    @FL2_freeCStream := Lib.GetProcAddr('FL2_freeCStream');
-    @FL2_initCStream := Lib.GetProcAddr('FL2_initCStream');
-    @FL2_compressStream := Lib.GetProcAddr('FL2_compressStream');
-    @FL2_createDStream := Lib.GetProcAddr('FL2_createDStream');
-    @FL2_createDStreamMt := Lib.GetProcAddr('FL2_createDStreamMt');
-    @FL2_freeDStream := Lib.GetProcAddr('FL2_freeDStream');
-    @FL2_initDStream := Lib.GetProcAddr('FL2_initDStream');
-    @FL2_decompressStream := Lib.GetProcAddr('FL2_decompressStream');
-    @FL2_endStream := Lib.GetProcAddr('FL2_endStream');
-    @FL2_estimateDStreamSize := Lib.GetProcAddr('FL2_estimateDStreamSize');
-    @FL2_isError := Lib.GetProcAddr('FL2_isError');
-    @FL2_CStream_setParameter := Lib.GetProcAddr('FL2_CStream_setParameter');
-    @FL2_CStream_getParameter := Lib.GetProcAddr('FL2_CStream_getParameter');
-    @FL2_setDStreamMemoryLimitMt :=
-      Lib.GetProcAddr('FL2_setDStreamMemoryLimitMt');
-    DLLLoaded := Assigned(FL2_compress) and Assigned(FL2_decompress);
-  end;
-end;
-
-procedure Deinit;
-begin
-  Lib.Free;
+  @FL2_compress := @b_FL2_compress;
+  @FL2_compressMt := @b_FL2_compressMt;
+  @FL2_decompress := @b_FL2_decompress;
+  @FL2_decompressMt := @b_FL2_decompressMt;
+  @FL2_createCCtx := @b_FL2_createCCtx;
+  @FL2_createCCtxMt := @b_FL2_createCCtxMt;
+  @FL2_freeCCtx := @b_FL2_freeCCtx;
+  @FL2_compressCCtx := @b_FL2_compressCCtx;
+  @FL2_createDCtx := @b_FL2_createDCtx;
+  @FL2_createDCtxMt := @b_FL2_createDCtxMt;
+  @FL2_freeDCtx := @b_FL2_freeDCtx;
+  @FL2_decompressDCtx := @b_FL2_decompressDCtx;
+  @FL2_createCStream := @b_FL2_createCStream;
+  @FL2_createCStreamMt := @b_FL2_createCStreamMt;
+  @FL2_freeCStream := @b_FL2_freeCStream;
+  @FL2_initCStream := @b_FL2_initCStream;
+  @FL2_compressStream := @b_FL2_compressStream;
+  @FL2_createDStream := @b_FL2_createDStream;
+  @FL2_createDStreamMt := @b_FL2_createDStreamMt;
+  @FL2_freeDStream := @b_FL2_freeDStream;
+  @FL2_initDStream := @b_FL2_initDStream;
+  @FL2_decompressStream := @b_FL2_decompressStream;
+  @FL2_endStream := @b_FL2_endStream;
+  @FL2_estimateDStreamSize := @b_FL2_estimateDStreamSize;
+  @FL2_isError := @b_FL2_isError;
+  @FL2_CStream_setParameter := @b_FL2_CStream_setParameter;
+  @FL2_CStream_getParameter := @b_FL2_CStream_getParameter;
+  @FL2_setDStreamMemoryLimitMt := @b_FL2_setDStreamMemoryLimitMt;
+  DLLLoaded := True;
 end;
 
 initialization
 
 Init;
-
-finalization
-
-Deinit;
 
 end.

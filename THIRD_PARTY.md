@@ -14,7 +14,7 @@ found, and no grant of rights should be read into the silence.
 | Component | Where | Author | Terms |
 |---|---|---|---|
 | lz4 (`lib/`) | built by `contrib/build-native-*.sh` and `build-plugins-*.sh` from github.com/lz4/lz4 (1.11.1) | Yann Collet | BSD 2-Clause |
-| Zstandard | idem, github.com/facebook/zstd (v1.5.2 objects; `libzstd` plugin v1.6.0, shipped beside the binary) | Facebook, Inc. (now Meta) | BSD 3-Clause (dual GPL-2.0; used under BSD) |
+| Zstandard | idem, github.com/facebook/zstd: v1.5.2 objects for ytool's own use; v1.6.0 for `-mzstd`, built in since 0.9.9g with every symbol prefixed `z16_` (`contrib/pin-repo.sh` build_zstd16; until 0.9.9f the shipped `libzstd`) | Facebook, Inc. (now Meta) | BSD 3-Clause (dual GPL-2.0; used under BSD) |
 | xxHash | idem, github.com/Cyan4973/xxHash | Yann Collet | BSD 2-Clause |
 | LZMA SDK | `contrib/LZMADelphi/` | Igor Pavlov | Public domain |
 | mORMot (8 units) | `contrib/mORMot/` | Arnaud Bouchez / Synopse | MPL 1.1 / GPL 2.0+ / LGPL 2.1+ tri-licence (per file headers) |
@@ -23,6 +23,7 @@ found, and no grant of rights should be read into the silence.
 | zlib | `contrib/StaticLibs/`, built by `contrib/build-native-*.sh` from github.com/madler/zlib (1.4, commit 99623ef); since 0.9.9f (no system libz, no zlib1.dll) | Jean-loup Gailly, Mark Adler | zlib licence |
 | libdeflate (compressor) | idem, github.com/ebiggers/libdeflate (v1.26); since 0.9.9f | Eric Biggers | MIT |
 | lzlib | idem, nongnu.org/lzip/lzlib.html (1.16, SHA-256 checked); since 0.9.9f | Antonio Diaz Diaz | BSD 2-Clause |
+| fast-lzma2 1.2.0 | `contrib/StaticLibs/flzma2*`, built by `contrib/build-native-*.sh` (`contrib/pin-repo.sh` build_flzma2) from github.com/YadeWira/ultra-fast-lzma2 (its `fast-lzma2/` folder), maintained fork of github.com/conor42/fast-lzma2; every symbol prefixed `yfl2_`; built in since 0.9.9g (until 0.9.9f the shipped `fast-lzma2` library) | Conor McCarthy; fork by YadeWira | BSD 3-Clause (dual GPL-2.0; used under BSD) |
 | OSREP | `contrib/osrep/`: its embeddable unit 0.0.19 (`contrib/fetch-osrep-unit.sh`); `-ddo` runs it in process since 0.9.9f | YadeWira | MIT (`contrib/osrep/LICENSE`) |
 
 ## Plugins (separate libraries, loaded at run time, not linked)
@@ -30,7 +31,6 @@ found, and no grant of rights should be read into the silence.
 | Component | Source | Author | Terms |
 |---|---|---|---|
 | preflate | `contrib/preflate/`, github.com/deus-libri/preflate | Dirk Steinke | Apache 2.0 |
-| fast-lzma2 1.2.0 | github.com/YadeWira/ultra-fast-lzma2 (its `fast-lzma2/` folder), maintained fork of github.com/conor42/fast-lzma2 | Conor McCarthy; fork by YadeWira | BSD 3-Clause (dual GPL-2.0; used under BSD) |
 | brunsli | github.com/google/brunsli | Google LLC | MIT |
 | PJA (`libpja`, released binary) | github.com/YadeWira/PJA | Yade E. Bravo (YadeWira) | MIT. Its `NOTICE`: the arithmetic-coded JPEG coder follows libjpeg (IJG); JPEG-LS follows CharLS 2.4.2 (BSD 3-Clause) |
 | libFLAC | github.com/xiph/flac (pinned commit; shipped on Linux too since 0.9.9f) | Josh Coalson, Xiph.Org Foundation | BSD 3-Clause (Xiph) for libFLAC |

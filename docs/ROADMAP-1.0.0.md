@@ -93,10 +93,10 @@ restaurar un stream es **volver a comprimirlo** con la misma biblioteca que lo p
 | zlib | `libz.so.1` **del sistema** / `zlib1.dll` |
 | libdeflate, lzip | `libdeflate`, `liblz` / `lzlib.dll` |
 | preflate (`-mpreflate`, `-mpng`) | `libpreflate` / `preflate_dll.dll` (C++) |
-| lz4, zstd, lzo | `liblz4`, `libzstd`, `liblzo2` |
+| lz4, zstd, lzo | `liblz4`, `libzstd`, `liblzo2` (zstd y lz4 van dentro desde 0.9.9g/0.9.9f) |
 | pja, brunsli (JPEG) | `libpja`, `libbrunsli` (C++) |
 | FLAC, WavPack | `libFLAC`, `libwavpack` |
-| `-l#` (fast-lzma2) | `libfast-lzma2` |
+| `-l#` (fast-lzma2) | `libfast-lzma2` (dentro desde 0.9.9g) |
 | `-ddo`, `-dd1`..`-dd5` | los programas `osrep` / `srep` (o `libsrep`) |
 
 **Por qué importa además de la comodidad.** En Linux, zlib es la del sistema. Una distribución con
@@ -124,8 +124,18 @@ licencia compatible con la GPL. **Wira está haciendo plzo (2026-11-27) para ree
 MIT, va dentro del binario y LZO sale. Además, `decode` avisa al empezar si falta la biblioteca de un codec que el archivo
 nombra, y el error dice cuál. Lecciones para el resto: en Windows, FPC no enlaza bien objetos de mingw
 unidos con `ld -r` (van uno por uno), x64 necesita `-mcmodel=small`, y los externos sin tipo necesitan
-`cdecl` para el guion bajo de i386-win32. Faltan: zstd (1.6.0 para `-mzstd`, que choca con el zstd
-1.5.2 interno), FLAC y WavPack dentro del binario, fast-lzma2 y las de C++ (preflate, pja, brunsli).
+`cdecl` para el guion bajo de i386-win32.
+
+**Avance en 0.9.9g:** **zstd** 1.6.0 (`-mzstd`) y **fast-lzma2** 1.2.0 (`-l#`) van dentro, con los
+mismos bytes que `libzstd`/`libfast-lzma2` de 0.9.9e (también frames de zstd con hilos y `-l` con
+`-t4`), en las cuatro plataformas; Windows 10 y 7 verificados. Cada una con sus símbolos renombrados
+(`z16_`, `yfl2_`) para no chocar con el zstd 1.5.2 y el xxHash internos. Sus hilos de Windows pasan
+por `contrib/WinLibcShim/WinThreadImports.pas` (los `__imp_*` de kernel32 y `_beginthreadex` sobre
+`BeginThread` de FPC). Esto destapó un bug de 0.9.9a-f: **sin `libfast-lzma2` al lado, ningún `.ytp`
+hecho con `-l` decodificaba** (access violation; casi todos usan `-l`); ahora no hace falta, y la suite
+prueba ytool solo en una carpeta vacía. Y un codec cuya biblioteca falta da el error que la nombra en
+vez de un access violation (preflate lo daba). Faltan: FLAC y WavPack dentro del binario, las de C++
+(preflate, pja, brunsli) y LZO→plzo.
 **zstd y fast-lzma2 usan hilos propios** (zstd con `ZSTD_MULTITHREAD`, necesario para reproducir frames
 que el CLI escribe con un worker): en Linux van sobre pthreads sin problema, pero en Windows sus hilos
 nacerían fuera de FPC y pedirían memoria al heap de FPC por los shims de malloc; hace falta crear esos
