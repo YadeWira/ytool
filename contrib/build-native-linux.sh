@@ -135,6 +135,20 @@ if [ "$ARCH" = x64 ]; then
 else
   LDEMU="-m elf_i386" build_flzma2 StaticLibs linux.x86 gcc nm objcopy ld none $M -fPIC -pthread || exit 1
 fi
+# libFLAC and WavPack built in (0.9.9g; the -plugins packages, built with
+# -dYTOOL_PLUGINS, still load them): from the pins and cmake options of the
+# libraries shipped until then, prefixed yflac_/ywv_ (pin-repo.sh:
+# build_flac, build_wavpack). x86: -mincoming-stack-boundary=2, as on
+# Windows (FLAC's SSE code wants a 16-byte aligned stack, which FPC's threads
+# do not promise), and WavPack without its x86-64 asm.
+echo "==> StaticLibs/flac, wavpack.linux.$ARCH.o"
+if [ "$ARCH" = x64 ]; then
+  build_flac StaticLibs linux.x64 - nm objcopy ld "-fPIC" || exit 1
+  build_wavpack StaticLibs linux.x64 - nm objcopy ld "-fPIC" || exit 1
+else
+  LDEMU="-m elf_i386" build_flac StaticLibs linux.x86 - nm objcopy ld "$M -fPIC -mincoming-stack-boundary=2" || exit 1
+  LDEMU="-m elf_i386" build_wavpack StaticLibs linux.x86 - nm objcopy ld "$M -fPIC -mincoming-stack-boundary=2" -DWAVPACK_ENABLE_ASM=OFF || exit 1
+fi
 
 
 echo "OK: objetos Linux generados."

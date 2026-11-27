@@ -26,7 +26,9 @@
 #                         sobre el paquete ya extraido.
 #
 # Uso:
-#   contrib/package-release.sh <outdir> [--x86] [--win-bin <dir-con-ytool.exe-y-ytool-x86.exe>]
+#   contrib/package-release.sh <outdir> [--x86] [--win-bin <dir>]
+#   <dir>: ytool.exe, ytool-x86.exe, ytool-plugins.exe y ytool-x86-plugins.exe
+#   (winbuild.ps1 / winbuild-x86.ps1, con -Plugins las dos ultimas)
 #
 # --x86 tambien arma ytool-linux-x86.tar.gz con contrib/build-linux-x86.sh
 # (hace falta FPC386=<FPC 3.2.2 i386-linux>, y ZLIB32 si no hay lib32z1-dev).
@@ -61,10 +63,15 @@ trap 'rm -rf "$STAGE"' EXIT
 
 # Manifiesto explicito. Si un artefacto no esta aca no viaja, y si esta y falta
 # el script aborta -- que es como se detecta una DLL que nadie empaqueto.
-LINUX_FILES="ytool libbrunsli.so libpja.so libpreflate.so libFLAC.so libwavpack.so liblzo2.so"
+# Dos variantes (0.9.9g): ytool-<os>-<arch> con FLAC y WavPack dentro, y
+# ytool-<os>-<arch>-plugins (-dYTOOL_PLUGINS) que los carga de su biblioteca.
+# Las demas bibliotecas (C++, LZO por GPL) van al lado en las dos.
+LINUX_FILES="ytool libbrunsli.so libpja.so libpreflate.so liblzo2.so"
+LINUX_FILES_PLUGINS="$LINUX_FILES libFLAC.so libwavpack.so"
 # Programas que viajan junto a ytool.exe en los zips (OSREP para -ddo, MIT)
 WIN_EXES=""   # 0.9.9f: OSREP is built into ytool (imports/OsrepLib.pas)
-WIN_DLLS="lzo2 pja brunsli libFLAC_dynamic wavpackdll preflate_dll"
+WIN_DLLS="lzo2 pja brunsli preflate_dll"
+WIN_DLLS_PLUGINS="$WIN_DLLS libFLAC_dynamic wavpackdll"
 
 # DLLs del sistema que Windows trae de fabrica. Cualquier otra cosa en la tabla
 # de imports es una dependencia que el usuario no tiene.
@@ -93,16 +100,23 @@ fpc -Mdelphi -Sg -O2 -FU.fpcout -Fucompat -Fucommon -Fuprecompressor -Fuio \
     -Fuimports -Fusources -Fucontrib/mORMot -Fucontrib/LZ4Delphi -Fucontrib/ZSTD4Delphi \
     -Fucontrib/XXHASH4Delphi -Fucontrib/ParseExpression -Fucontrib/LZMADelphi -Fucontrib/StaticLibs -Fucontrib/osrep \
     -oytool ytool.dpr >/dev/null 2>&1 || die "fpc fallo"
-ok "construido"
+mkdir -p .fpcout-plugins
+fpc -Mdelphi -Sg -O2 -dYTOOL_PLUGINS -FU.fpcout-plugins -Fucompat -Fucommon -Fuprecompressor -Fuio \
+    -Fuimports -Fusources -Fucontrib/mORMot -Fucontrib/LZ4Delphi -Fucontrib/ZSTD4Delphi \
+    -Fucontrib/XXHASH4Delphi -Fucontrib/ParseExpression -Fucontrib/LZMADelphi -Fucontrib/StaticLibs -Fucontrib/osrep \
+    -oytool-plugins ytool.dpr >/dev/null 2>&1 || die "fpc fallo (plugins)"
+ok "construido (ytool y ytool-plugins)"
 
 step "frescura: cada artefacto mas nuevo que la fuente mas nueva"
 NEWEST_SRC="$(find . -name '*.pas' -o -name '*.dpr' 2>/dev/null | grep -v '/\.csrc/' | xargs ls -t 2>/dev/null | head -1)"
 [ -n "$NEWEST_SRC" ] || die "no se encontro ninguna fuente"
-for f in $LINUX_FILES; do
+for f in $LINUX_FILES_PLUGINS ytool-plugins; do
   [ -f "$f" ] || die "falta el artefacto $f (esta en el manifiesto pero no en el arbol)"
 done
-[ ytool -nt "$NEWEST_SRC" ] || die "ytool es mas viejo que $NEWEST_SRC -- binario rancio"
-ok "ytool mas nuevo que $NEWEST_SRC"
+for f in ytool ytool-plugins; do
+  [ "$f" -nt "$NEWEST_SRC" ] || die "$f es mas viejo que $NEWEST_SRC -- binario rancio"
+done
+ok "ytool y ytool-plugins mas nuevos que $NEWEST_SRC"
 
 step "suite de regresion en modo ESTRICTO"
 # Sin ALLOW_MISSING_CODECS a proposito: aca SI se le exige a cada codec que
@@ -115,6 +129,13 @@ grep -q 'codec muerto' "$STAGE/regression.log" && \
   grep -q '0 por codec muerto' "$STAGE/regression.log" || die "la suite no reporto el conteo de codecs muertos"
 tail -2 "$STAGE/regression.log" | sed 's/^/   /'
 ok "suite verde en estricto"
+# la variante con plugins, con las bibliotecas del arbol al lado
+if ! YTOOL_PLUGINS=1 XTOOL="$ROOT/ytool-plugins" NO_BUILD=1 bash tests/regression.sh > "$STAGE/regression-plugins.log" 2>&1; then
+  tail -25 "$STAGE/regression-plugins.log" >&2
+  die "la suite fallo con ytool-plugins -- no se empaqueta"
+fi
+tail -1 "$STAGE/regression-plugins.log" | sed 's/^/   /'
+ok "suite verde en estricto (ytool-plugins)"
 
 step "README linux: cruzar lo que dice contra lo que hay"
 RM_LINUX="$ROOT/contrib/release-notes/README.linux.txt"
@@ -125,13 +146,17 @@ ok "README linux revisado"
 
 # Arma ytool-linux-<arch>.tar.gz desde <dir> (donde estan ytool y sus .so) y
 # prueba el paquete ya extraido: engagement, no solo round-trip.
-package_linux() { # arch dir
-  local arch="$1" src="$2"
+package_linux() { # arch dir [plugins]
+  local arch="$1" src="$2" var="${3:-}"
+  local files="$LINUX_FILES" bin="ytool" sfx=""
+  [ "$var" = plugins ] && { files="$LINUX_FILES_PLUGINS"; bin="ytool-plugins"; sfx="-plugins"; }
+  arch="$arch$sfx"
   step "armar tarball linux $arch"
   local D="$STAGE/ytool-linux-$arch"; mkdir -p "$D"
-  for f in $LINUX_FILES; do
-    [ -f "$src/$f" ] || die "falta $src/$f"
-    cp "$src/$f" "$D/"
+  for f in $files; do
+    local from="$src/$f"; [ "$f" = ytool ] && from="$src/$bin"
+    [ -f "$from" ] || die "falta $from"
+    cp "$from" "$D/$f"
   done
   cp "$RM_LINUX" "$D/README.txt"
   chmod +x "$D/ytool"
@@ -153,6 +178,8 @@ package_linux() { # arch dir
   smoke zstd    76_zstd_levels.bin
   smoke zlib    20_zlib_streams.bin
   smoke preflate 20_zlib_streams.bin
+  smokem flac    60_wav_pcm.bin
+  smokem wavpack 60_wav_pcm.bin
   # -ddo con el OSREP interno (0.9.9f, sin el programa osrep): ida y vuelta, y que haya corrido (una
   # etapa mas en el resumen de tamanos que sin -ddo)
   if [ -f "$CORPUS/23_dup_streams.bin" ]; then
@@ -195,17 +222,40 @@ smoke() { # codec archivo
   printf '   ok: -m%-9s %-20s pmp=%-8s literal=%s\n' "$m" "$f" "$r" "$l"
 }
 
+# smokem: como smoke, para los codecs de audio (-mflac sobre otra cosa ya no
+# sirve de literal): el literal es el mismo archivo sin metodo
+smokem() { # codec archivo
+  local m="$1" f="$2"
+  [ -f "$CORPUS/$f" ] || { echo "   (sin material para -m$m, salteado)"; return; }
+  cp "$CORPUS/$f" "$P/in.bin"
+  ( cd "$P" && ./ytool precomp "-m$m" in.bin real.ytp >/dev/null 2>&1
+                ./ytool precomp -mzlib in.bin lit.ytp  >/dev/null 2>&1
+                ./ytool decode real.ytp back.bin       >/dev/null 2>&1 )
+  local r l rt
+  r="$(stat -c %s "$P/real.ytp" 2>/dev/null || echo 0)"
+  l="$(stat -c %s "$P/lit.ytp"  2>/dev/null || echo 0)"
+  cmp -s "$P/in.bin" "$P/back.bin" && rt=ok || rt=MISMATCH
+  rm -f "$P"/real.ytp "$P"/lit.ytp "$P"/back.bin "$P"/in.bin
+  if [ "$rt" != ok ]; then echo "   FALLA -m$m sobre $f: round-trip $rt"; FAILED=1; return; fi
+  if [ "$r" = "$l" ]; then echo "   FALLA -m$m sobre $f: no engancho (pmp=$r == literal=$l)"; FAILED=1; return; fi
+  printf '   ok: -m%-9s %-20s pmp=%-8s literal=%s\n' "$m" "$f" "$r" "$l"
+}
+
 package_linux x64 "$ROOT"
+package_linux x64 "$ROOT" plugins
 
 if [ "$X86" = 1 ]; then
   step "build linux x86"
   bash contrib/build-linux-x86.sh > "$STAGE/build-x86.log" 2>&1 || { tail -15 "$STAGE/build-x86.log" >&2; die "build-linux-x86.sh fallo"; }
-  [ build-x86/ytool -nt "$NEWEST_SRC" ] || die "build-x86/ytool es mas viejo que $NEWEST_SRC"
+  for f in ytool ytool-plugins; do
+    [ "build-x86/$f" -nt "$NEWEST_SRC" ] || die "build-x86/$f es mas viejo que $NEWEST_SRC"
+  done
   ok "construido"
   # Un host x86-64 suele no tener libz de 32 bits instalada: la que se uso
   # para enlazar sirve para correr el smoke.
   [ -n "${ZLIB32:-}" ] && export LD_LIBRARY_PATH="$ZLIB32${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   package_linux x86 "$ROOT/build-x86"
+  package_linux x86 "$ROOT/build-x86" plugins
 fi
 
 if [ -z "$WINBIN" ]; then
@@ -217,8 +267,9 @@ fi
 
 step "paquetes windows"
 [ -d "$WINBIN" ] || die "no existe $WINBIN"
-[ -f "$WINBIN/ytool.exe" ]     || die "falta $WINBIN/ytool.exe"
-[ -f "$WINBIN/ytool-x86.exe" ] || die "falta $WINBIN/ytool-x86.exe"
+for e in ytool ytool-x86 ytool-plugins ytool-x86-plugins; do
+  [ -f "$WINBIN/$e.exe" ] || die "falta $WINBIN/$e.exe"
+done
 RM_WIN="$ROOT/contrib/release-notes/README.windows.txt"
 [ -f "$RM_WIN" ] || die "falta $RM_WIN"
 
@@ -236,7 +287,7 @@ check_imports() { # archivo
   while IFS= read -r d; do
     [ -n "$d" ] || continue
     # una DLL del propio paquete es una dependencia legitima
-    case " $WIN_DLLS " in *" ${d%.dll} "*) continue ;; esac
+    case " $WIN_DLLS_PLUGINS " in *" ${d%.dll} "*) continue ;; esac
     local hit=0
     for a in $WIN_ALLOWED_IMPORTS; do
       [ "$(echo "$d" | tr 'A-Z' 'a-z')" = "$(echo "$a" | tr 'A-Z' 'a-z')" ] && hit=1 && break
@@ -248,11 +299,14 @@ check_imports() { # archivo
 }
 
 WFAIL=0
+for vspec in ":$WIN_DLLS" "-plugins:$WIN_DLLS_PLUGINS"; do
+vsfx="${vspec%%:*}"; dlls="${vspec#*:}"
 for spec in "x64:" "x86:-x86"; do
   arch="${spec%%:*}"; sfx="${spec#*:}"
+  arch="$arch$vsfx"
   D="$STAGE/ytool-windows-$arch"; rm -rf "$D"; mkdir -p "$D"
-  cp "$WINBIN/ytool${sfx}.exe" "$D/ytool.exe"
-  for d in $WIN_DLLS; do
+  cp "$WINBIN/ytool${sfx}${vsfx}.exe" "$D/ytool.exe"
+  for d in $dlls; do
     if   [ -f "$ROOT/${d}${sfx}.dll" ]; then cp "$ROOT/${d}${sfx}.dll" "$D/${d}.dll"
     elif [ -z "$sfx" ] && [ -f "$ROOT/${d}.dll" ]; then cp "$ROOT/${d}.dll" "$D/${d}.dll"
     else die "falta la DLL ${d} para $arch (buscada como ${d}${sfx}.dll)"
@@ -276,6 +330,7 @@ for spec in "x64:" "x86:-x86"; do
   LV="$(unzip -l "$OUT/ytool-windows-$arch.zip" | awk '$4!=""{n=gsub("/","/",$4); print n}' | sort -u | tr '\n' ' ')"
   [ "$LV" = "0 1 " ] || die "el zip $arch tiene anidamiento '$LV', se esperaba '0 1'"
   ok "ytool-windows-$arch.zip ($(stat -c %s "$OUT/ytool-windows-$arch.zip") bytes, un nivel, imports limpios)"
+done
 done
 [ "$WFAIL" = 0 ] || die "hay DLLs con dependencias que Windows no provee"
 

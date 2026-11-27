@@ -1038,7 +1038,11 @@ fi
 if [ -x "$XTOOL" ] && [ -d "$ROOT/tests/golden/0.9.9e" ]; then
   SO="$WORK/solo"; rm -rf "$SO"; mkdir -p "$SO"; cp "$XTOOL" "$SO/ytool"
   sok=0; sbad=""
-  for gname in zlib_l3 zlib_many_t4_l3 raw_deflate_l3 libdeflate_l3 zstd_l3 lz4f_l3 lz4f_fast_l3 lzma_l3 lzip_l3 dedup_osrep_l3; do
+  # FLAC y WavPack van dentro desde 0.9.9g, salvo en la variante con plugins
+  # (YTOOL_PLUGINS=1, el binario de -dYTOOL_PLUGINS)
+  SOLO="zlib_l3 zlib_many_t4_l3 raw_deflate_l3 libdeflate_l3 zstd_l3 lz4f_l3 lz4f_fast_l3 lzma_l3 lzip_l3 dedup_osrep_l3"
+  [ "${YTOOL_PLUGINS:-0}" = 1 ] || SOLO="$SOLO flac_l3 wavpack_l3"
+  for gname in $SOLO; do
     gline="$(grep "^$gname|" "$ROOT/tests/golden/0.9.9e/MANIFEST")" || continue
     gi="$ROOT/tests/golden/inputs/$(echo "$gline" | cut -d'|' -f2)"
     rm -f "$SO/o.out"

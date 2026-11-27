@@ -116,6 +116,26 @@ build_zstd16 "StaticLibs/zstd16.win64.x64.o" "$CC" x86_64-w64-mingw32-nm x86_64-
 # breaks mingw relocations).
 echo "==> StaticLibs/flzma2_*.win64.x64.o"
 build_flzma2 StaticLibs win64.x64 "$CC" x86_64-w64-mingw32-nm x86_64-w64-mingw32-objcopy - ms -mcmodel=small || exit 1
+# libFLAC and WavPack built in (0.9.9g; the -plugins packages still load
+# them): see build-native-linux.sh. __USE_MINGW_ANSI_STDIO=0: their sprintf
+# and vsnprintf come from msvcrt, and strtod (see mingw-closure.py's ALIAS).
+echo "==> StaticLibs/flac_*, wavpack_*.win64.x64.o"
+mingw_toolchain "$CSRC/mingw-toolchain-native-x64.cmake" x86_64-w64-mingw32 x86_64
+build_flac StaticLibs win64.x64 "$CSRC/mingw-toolchain-native-x64.cmake" x86_64-w64-mingw32-nm x86_64-w64-mingw32-objcopy - \
+  "-mcmodel=small -D__USE_MINGW_ANSI_STDIO=0" -DWITH_FORTIFY_SOURCE=OFF -DWITH_STACK_PROTECTOR=OFF || exit 1
+build_wavpack StaticLibs win64.x64 "$CSRC/mingw-toolchain-native-x64.cmake" x86_64-w64-mingw32-nm x86_64-w64-mingw32-objcopy - \
+  "-mcmodel=small -D__USE_MINGW_ANSI_STDIO=0" || exit 1
+# What mingw's linker would add to all those C objects (its math, the
+# msvcrt/kernel32 imports): WinLibcShim/crt_*.win64.x64.o and crt.win64.x64.inc, for
+# WinCrtImports.pas. The names in the regex are ytool's own (xxhashlib.pas).
+echo "==> WinLibcShim/crt.win64.x64.inc"
+MGW="$(dirname "$(x86_64-w64-mingw32-gcc -print-file-name=libmingwex.a)")"
+ALIAS=__strtod=strtod,__mingw_vsnprintf=_vsnprintf OVERRIDE=_beginthreadex=crt_beginthreadex \
+  python3 mingw-closure.py x86_64-w64-mingw32-nm WinLibcShim win64.x64 '^(malloc|calloc|realloc|free|memcpy|memmove|memset|memcmp|___chkstk_ms|atexit)$|^(yflac_|ywv_|z16_|yfl2_)' \
+  "$MGW/libmingw32.a" "$MGW/libmsvcrt.a" "$MGW/libmingwex.a" "$(x86_64-w64-mingw32-gcc -print-libgcc-file-name)" "$MGW/libkernel32.a" -- \
+  $(find StaticLibs -name 'flac_*.win64.x64.o' -o -name 'wavpack_*.win64.x64.o' -o -name 'flzma2_*.win64.x64.o') \
+  StaticLibs/zstd16.win64.x64.o > "$CSRC/crt.win64.x64.log" || exit 1
+grep missing "$CSRC/crt.win64.x64.log" && { echo "   (sin resolver: arriba)"; exit 1; }
 
 
 echo "OK: objetos Windows generados."

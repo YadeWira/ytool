@@ -6,7 +6,7 @@ uses
   InitCode,
   Utils, LibImport,
 {$IFDEF MSWINDOWS}
-  Windows,
+  Windows, WinCrtImports,
 {$ENDIF}
   SysUtils, Classes;
 
@@ -187,6 +187,75 @@ begin
   end;
 end;
 
+{$IFNDEF YTOOL_PLUGINS}
+// 0.9.9g: libFLAC built in (contrib/pin-repo.sh build_flac -> StaticLibs/flac*),
+// from the pin and the cmake options of the library shipped until then, every
+// symbol prefixed yflac_. The plugin build (-dYTOOL_PLUGINS, the *-plugins
+// packages) still loads the library. Its encoder rounds with libm: on Linux
+// the system's, as the shipped .so did; on Windows msvcrt's, as the DLL did
+// (WinThreadImports, WinLibcShim). Untyped externals: only addresses taken.
+{$IFDEF LINUX}
+{$LINKLIB m}
+{$IFDEF CPUX86_64}
+{$L flac.linux.x64.o}
+{$ENDIF}
+{$IFDEF CPUI386}
+{$L flac.linux.x86.o}
+{$ENDIF}
+{$ENDIF}
+{$IFDEF WIN64}
+{$I ../contrib/StaticLibs/flac.win64.x64.inc}
+{$ENDIF}
+{$IFDEF WIN32}
+{$I ../contrib/StaticLibs/flac.win32.x86.inc}
+{$ENDIF}
+procedure b_FLAC__stream_encoder_new; cdecl; external name 'yflac_FLAC__stream_encoder_new';
+procedure b_FLAC__stream_encoder_set_verify; cdecl; external name 'yflac_FLAC__stream_encoder_set_verify';
+procedure b_FLAC__stream_encoder_set_channels; cdecl; external name 'yflac_FLAC__stream_encoder_set_channels';
+procedure b_FLAC__stream_encoder_set_compression_level; cdecl; external name 'yflac_FLAC__stream_encoder_set_compression_level';
+procedure b_FLAC__stream_encoder_set_bits_per_sample; cdecl; external name 'yflac_FLAC__stream_encoder_set_bits_per_sample';
+procedure b_FLAC__stream_encoder_set_sample_rate; cdecl; external name 'yflac_FLAC__stream_encoder_set_sample_rate';
+procedure b_FLAC__stream_encoder_set_total_samples_estimate; cdecl; external name 'yflac_FLAC__stream_encoder_set_total_samples_estimate';
+procedure b_FLAC__stream_encoder_init_stream; cdecl; external name 'yflac_FLAC__stream_encoder_init_stream';
+procedure b_FLAC__stream_encoder_init_file; cdecl; external name 'yflac_FLAC__stream_encoder_init_file';
+procedure b_FLAC__stream_encoder_process_interleaved; cdecl; external name 'yflac_FLAC__stream_encoder_process_interleaved';
+procedure b_FLAC__stream_encoder_finish; cdecl; external name 'yflac_FLAC__stream_encoder_finish';
+procedure b_FLAC__stream_encoder_delete; cdecl; external name 'yflac_FLAC__stream_encoder_delete';
+procedure b_FLAC__stream_decoder_new; cdecl; external name 'yflac_FLAC__stream_decoder_new';
+procedure b_FLAC__stream_decoder_init_stream; cdecl; external name 'yflac_FLAC__stream_decoder_init_stream';
+procedure b_FLAC__stream_decoder_init_file; cdecl; external name 'yflac_FLAC__stream_decoder_init_file';
+procedure b_FLAC__stream_decoder_get_channels; cdecl; external name 'yflac_FLAC__stream_decoder_get_channels';
+procedure b_FLAC__stream_decoder_get_bits_per_sample; cdecl; external name 'yflac_FLAC__stream_decoder_get_bits_per_sample';
+procedure b_FLAC__stream_decoder_process_until_end_of_stream; cdecl; external name 'yflac_FLAC__stream_decoder_process_until_end_of_stream';
+procedure b_FLAC__stream_decoder_finish; cdecl; external name 'yflac_FLAC__stream_decoder_finish';
+procedure b_FLAC__stream_decoder_delete; cdecl; external name 'yflac_FLAC__stream_decoder_delete';
+
+procedure InitBuiltin;
+begin
+  @FLAC__stream_encoder_new := @b_FLAC__stream_encoder_new;
+  @FLAC__stream_encoder_set_verify := @b_FLAC__stream_encoder_set_verify;
+  @FLAC__stream_encoder_set_channels := @b_FLAC__stream_encoder_set_channels;
+  @FLAC__stream_encoder_set_compression_level := @b_FLAC__stream_encoder_set_compression_level;
+  @FLAC__stream_encoder_set_bits_per_sample := @b_FLAC__stream_encoder_set_bits_per_sample;
+  @FLAC__stream_encoder_set_sample_rate := @b_FLAC__stream_encoder_set_sample_rate;
+  @FLAC__stream_encoder_set_total_samples_estimate := @b_FLAC__stream_encoder_set_total_samples_estimate;
+  @FLAC__stream_encoder_init_stream := @b_FLAC__stream_encoder_init_stream;
+  @FLAC__stream_encoder_init_file := @b_FLAC__stream_encoder_init_file;
+  @FLAC__stream_encoder_process_interleaved := @b_FLAC__stream_encoder_process_interleaved;
+  @FLAC__stream_encoder_finish := @b_FLAC__stream_encoder_finish;
+  @FLAC__stream_encoder_delete := @b_FLAC__stream_encoder_delete;
+  @FLAC__stream_decoder_new := @b_FLAC__stream_decoder_new;
+  @FLAC__stream_decoder_init_stream := @b_FLAC__stream_decoder_init_stream;
+  @FLAC__stream_decoder_init_file := @b_FLAC__stream_decoder_init_file;
+  @FLAC__stream_decoder_get_channels := @b_FLAC__stream_decoder_get_channels;
+  @FLAC__stream_decoder_get_bits_per_sample := @b_FLAC__stream_decoder_get_bits_per_sample;
+  @FLAC__stream_decoder_process_until_end_of_stream := @b_FLAC__stream_decoder_process_until_end_of_stream;
+  @FLAC__stream_decoder_finish := @b_FLAC__stream_decoder_finish;
+  @FLAC__stream_decoder_delete := @b_FLAC__stream_decoder_delete;
+  DLLLoaded := True;
+end;
+{$ENDIF}
+
 procedure Deinit;
 begin
   Lib.Free;
@@ -194,7 +263,11 @@ end;
 
 initialization
 
+{$IFDEF YTOOL_PLUGINS}
 Init;
+{$ELSE}
+InitBuiltin;
+{$ENDIF}
 
 finalization
 

@@ -24,6 +24,9 @@ found, and no grant of rights should be read into the silence.
 | libdeflate (compressor) | idem, github.com/ebiggers/libdeflate (v1.26); since 0.9.9f | Eric Biggers | MIT |
 | lzlib | idem, nongnu.org/lzip/lzlib.html (1.16, SHA-256 checked); since 0.9.9f | Antonio Diaz Diaz | BSD 2-Clause |
 | fast-lzma2 1.2.0 | `contrib/StaticLibs/flzma2*`, built by `contrib/build-native-*.sh` (`contrib/pin-repo.sh` build_flzma2) from github.com/YadeWira/ultra-fast-lzma2 (its `fast-lzma2/` folder), maintained fork of github.com/conor42/fast-lzma2; every symbol prefixed `yfl2_`; built in since 0.9.9g (until 0.9.9f the shipped `fast-lzma2` library) | Conor McCarthy; fork by YadeWira | BSD 3-Clause (dual GPL-2.0; used under BSD) |
+| libFLAC | `contrib/StaticLibs/flac*`, built by `contrib/build-native-*.sh` (`contrib/pin-repo.sh` build_flac) from github.com/xiph/flac (pinned commit), every symbol prefixed `yflac_`; built in since 0.9.9g. The `-plugins` packages load it as a library instead (`libFLAC.so` / `libFLAC_dynamic.dll`, shipped) | Josh Coalson, Xiph.Org Foundation | BSD 3-Clause (Xiph) for libFLAC |
+| WavPack | idem (build_wavpack), github.com/dbry/WavPack (pinned commit), prefixed `ywv_`; built in since 0.9.9g, a library in the `-plugins` packages | David Bryant | BSD 3-Clause |
+| mingw-w64 runtime (Windows only) | `contrib/WinLibcShim/crt_*` and `crt.*.inc`, taken from mingw-w64's own `libmsvcrt.a`, `libmingwex.a`, `libmingw32.a` and libgcc by `contrib/mingw-closure.py`: the math (exp, log, pow, lround...) and helpers the C code above is linked with, as in the DLLs it replaces | mingw-w64 project; GCC (libgcc) | mingw-w64 runtime: ZPL 2.1 / public domain parts (its COPYING.MinGW-w64-runtime); libgcc: GPL 3 with the GCC Runtime Library Exception, which allows linking it into any program |
 | OSREP | `contrib/osrep/`: its embeddable unit 0.0.19 (`contrib/fetch-osrep-unit.sh`); `-ddo` runs it in process since 0.9.9f | YadeWira | MIT (`contrib/osrep/LICENSE`) |
 
 ## Plugins (separate libraries, loaded at run time, not linked)
@@ -33,8 +36,6 @@ found, and no grant of rights should be read into the silence.
 | preflate | `contrib/preflate/`, github.com/deus-libri/preflate | Dirk Steinke | Apache 2.0 |
 | brunsli | github.com/google/brunsli | Google LLC | MIT |
 | PJA (`libpja`, released binary) | github.com/YadeWira/PJA | Yade E. Bravo (YadeWira) | MIT. Its `NOTICE`: the arithmetic-coded JPEG coder follows libjpeg (IJG); JPEG-LS follows CharLS 2.4.2 (BSD 3-Clause) |
-| libFLAC | github.com/xiph/flac (pinned commit; shipped on Linux too since 0.9.9f) | Josh Coalson, Xiph.Org Foundation | BSD 3-Clause (Xiph) for libFLAC |
-| WavPack | github.com/dbry/WavPack (pinned commit; shipped on Linux too since 0.9.9f) | David Bryant | BSD 3-Clause |
 | LZO | oberhumer.com, lzo-2.10 (SHA-256 checked; shipped on Linux too since 0.9.9f) | Markus F.X.J. Oberhumer | **GPL 2.0**. The shipped `lzo2` library is GPL: whoever redistributes it must also offer its source (the unmodified 2.10 tarball). Kept a separate library on purpose: linked into the MIT `ytool` binary it would make the whole binary a GPL work. |
 
 ## Not included: SREP

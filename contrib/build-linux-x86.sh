@@ -36,13 +36,20 @@ ARCH=x86 OUT="$OUT" bash contrib/build-plugins-linux.sh | grep -E 'OK ->|fallo|f
 printf 'void __libc_csu_init(void) {}\nvoid __libc_csu_fini(void) {}\n' > "$OUT/csu.c"
 gcc -m32 -O2 -c "$OUT/csu.c" -o "$OUT/csu.o"
 
-echo "==> ytool (i386)"
 GL="$(dirname "$(gcc -m32 -print-libgcc-file-name)")"
-# -n: not the system fpc.cfg, which points at the x86-64 units
-"$PPC" -n -Mdelphi -Sg -O2 -Fu"$FPC386/units/i386-linux/*" -Fl/usr/lib32 $ZL -Fl"$GL" \
-  -k"$OUT/csu.o" -FU"$OUT/fu" -Fucompat -Fucommon -Fuprecompressor -Fuio -Fuimports \
-  -Fusources -Fudbgenerator -Fucontrib/mORMot -Fucontrib/LZ4Delphi -Fucontrib/ZSTD4Delphi \
-  -Fucontrib/XXHASH4Delphi -Fucontrib/ParseExpression -Fucontrib/LZMADelphi -Fucontrib/StaticLibs -Fucontrib/osrep \
-  -o"$OUT/ytool" ytool.dpr >"$OUT/fpc.log" 2>&1 || { grep -E 'Error|Fatal|undefined' "$OUT/fpc.log" >&2; exit 1; }
-file "$OUT/ytool" | grep -q 'Intel 80386\|Intel i386' || { echo "build-x86/ytool is not i386" >&2; exit 1; }
-echo "OK: $OUT/ytool"
+# ytool (everything built in) and ytool-plugins (-dYTOOL_PLUGINS: FLAC and
+# WavPack loaded from libraries, the -plugins packages). Units apart: FPC
+# does not recompile a unit because a define changed.
+for v in ytool ytool-plugins; do
+  echo "==> $v (i386)"
+  D=""; FU="$OUT/fu"
+  [ "$v" = ytool-plugins ] && { D="-dYTOOL_PLUGINS"; FU="$OUT/fu-plugins"; }
+  mkdir -p "$FU"
+  "$PPC" -n -Mdelphi -Sg -O2 $D -Fu"$FPC386/units/i386-linux/*" -Fl/usr/lib32 $ZL -Fl"$GL" \
+    -k"$OUT/csu.o" -FU"$FU" -Fucompat -Fucommon -Fuprecompressor -Fuio -Fuimports \
+    -Fusources -Fudbgenerator -Fucontrib/mORMot -Fucontrib/LZ4Delphi -Fucontrib/ZSTD4Delphi \
+    -Fucontrib/XXHASH4Delphi -Fucontrib/ParseExpression -Fucontrib/LZMADelphi -Fucontrib/StaticLibs -Fucontrib/osrep \
+    -o"$OUT/$v" ytool.dpr >"$OUT/fpc-$v.log" 2>&1 || { grep -E 'Error|Fatal|undefined' "$OUT/fpc-$v.log" >&2; exit 1; }
+  file "$OUT/$v" | grep -q 'Intel 80386\|Intel i386' || { echo "build-x86/$v is not i386" >&2; exit 1; }
+  echo "OK: $OUT/$v"
+done

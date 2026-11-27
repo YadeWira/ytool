@@ -6,7 +6,7 @@ uses
   InitCode,
   Utils, LibImport,
 {$IFDEF MSWINDOWS}
-  Windows, WinThreadImports,
+  Windows, WinCrtImports,
 {$ENDIF}
   SysUtils, Math, Classes, Types;
 

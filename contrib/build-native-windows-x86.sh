@@ -161,6 +161,30 @@ ZPFX_US=1 build_zstd16 "StaticLibs/zstd16.win32.x86.o" "$CC" i686-w64-mingw32-nm
 # fast-lzma2 1.2.0 built in (0.9.9g): see build-native-windows.sh.
 echo "==> StaticLibs/flzma2_*.win32.x86.o"
 ZPFX_US=1 build_flzma2 StaticLibs win32.x86 "$CC" i686-w64-mingw32-nm i686-w64-mingw32-objcopy - none || exit 1
+# libFLAC and WavPack built in (0.9.9g; the -plugins packages still load
+# them): see build-native-linux.sh. -mincoming-stack-boundary=2: FLAC's SSE
+# code (fixed_intrin_ssse3...) adds from 16-byte aligned stack slots, and
+# FPC's threads on i386 do not keep the stack aligned that way (an access
+# violation in FLAC__stream_encoder_finish); with it gcc realigns in the
+# prologue (-mstackrealign did not), the arithmetic is the same. __USE_MINGW_ANSI_STDIO=0: their sprintf
+# and vsnprintf come from msvcrt, and strtod (see mingw-closure.py's ALIAS).
+echo "==> StaticLibs/flac_*, wavpack_*.win32.x86.o"
+mingw_toolchain "$CSRC/mingw-toolchain-native-x86.cmake" i686-w64-mingw32 i686
+ZPFX_US=1 build_flac StaticLibs win32.x86 "$CSRC/mingw-toolchain-native-x86.cmake" i686-w64-mingw32-nm i686-w64-mingw32-objcopy - \
+  "-mincoming-stack-boundary=2 -D__USE_MINGW_ANSI_STDIO=0" -DWITH_FORTIFY_SOURCE=OFF -DWITH_STACK_PROTECTOR=OFF || exit 1
+ZPFX_US=1 build_wavpack StaticLibs win32.x86 "$CSRC/mingw-toolchain-native-x86.cmake" i686-w64-mingw32-nm i686-w64-mingw32-objcopy - \
+  "-mincoming-stack-boundary=2 -D__USE_MINGW_ANSI_STDIO=0" -DWAVPACK_ENABLE_ASM=OFF || exit 1
+# What mingw's linker would add to all those C objects (its math, the
+# msvcrt/kernel32 imports): WinLibcShim/crt_*.win32.x86.o and crt.win32.x86.inc, for
+# WinCrtImports.pas. The names in the regex are ytool's own (WinLibcShim.pas, its libgcc objects).
+echo "==> WinLibcShim/crt.win32.x86.inc"
+MGW="$(dirname "$(i686-w64-mingw32-gcc -print-file-name=libmingwex.a)")"
+ALIAS=__strtod=strtod,__mingw_vsnprintf=_vsnprintf OVERRIDE=_beginthreadex=crt_beginthreadex \
+  python3 mingw-closure.py i686-w64-mingw32-nm WinLibcShim win32.x86 '^(_malloc|_calloc|_realloc|_free|_memcpy|_memmove|_memset|_memcmp|___chkstk_ms|___chkstk|__alloca|___udivdi3|___divdi3|___umoddi3|___moddi3|___ctzdi2|___ashldi3|___ashrdi3|___lshrdi3|_atexit)$|^_(yflac_|ywv_|z16_|yfl2_)' \
+  "$MGW/libmingw32.a" "$MGW/libmsvcrt.a" "$MGW/libmingwex.a" "$(i686-w64-mingw32-gcc -print-libgcc-file-name)" "$MGW/libkernel32.a" -- \
+  $(find StaticLibs -name 'flac_*.win32.x86.o' -o -name 'wavpack_*.win32.x86.o' -o -name 'flzma2_*.win32.x86.o') \
+  StaticLibs/zstd16.win32.x86.o > "$CSRC/crt.win32.x86.log" || exit 1
+grep missing "$CSRC/crt.win32.x86.log" && { echo "   (sin resolver: arriba)"; exit 1; }
 
 
 echo "OK: objetos Windows x86 generados."

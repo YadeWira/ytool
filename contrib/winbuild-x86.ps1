@@ -21,7 +21,17 @@
 # Sale con codigo != 0 si la compilacion falla o si no produjo un binario
 # nuevo -- ver winbuild.ps1 para por que eso importa (un binario rancio de
 # este mismo mecanismo llego a un release publicado).
+# -Plugins: la variante con plugins (-dYTOOL_PLUGINS, paquetes *-plugins):
+# FLAC y WavPack (y luego las de C++) se cargan como DLL al lado en vez de ir
+# dentro. Unidades en otra carpeta: FPC no recompila una unidad porque cambie
+# un define, y las dos variantes se mezclarian.
+param([switch]$Plugins)
 $ErrorActionPreference = "Stop"
+$variant = @()
+$fu = "-FU.fpcout"
+if ($Plugins) { $variant = @("-dYTOOL_PLUGINS"); $fu = "-FU.fpcout-plugins" }
+# FPC no crea la carpeta de unidades
+New-Item -ItemType Directory -Force $fu.Substring(3) | Out-Null
 $fpc = "C:\fpc-win32\bin\i386-win32\fpc.exe"
 
 if (-not (Test-Path $fpc)) { Write-Error "no existe el compilador: $fpc"; exit 1 }
@@ -29,7 +39,7 @@ if (-not (Test-Path .\ytool.dpr)) { Write-Error "correr desde la raiz del repo (
 
 Remove-Item .\ytool-x86, .\ytool-x86.exe -ErrorAction SilentlyContinue
 
-& $fpc -Mdelphi -Sg -O2 -dABSOLUTEPASCAL -FU.fpcout -Fucompat -Fucommon -Fuprecompressor -Fuio `
+& $fpc -Mdelphi -Sg -O2 -dABSOLUTEPASCAL $fu @variant -Fucompat -Fucommon -Fuprecompressor -Fuio `
   -Fuimports -Fusources -Fucontrib\mORMot -Fucontrib\LZ4Delphi -Fucontrib\ZSTD4Delphi `
   -Fucontrib\XXHASH4Delphi -Fucontrib\ParseExpression -Fucontrib\LZMADelphi -Fucontrib\StaticLibs -Fucontrib\osrep -Fucontrib\WinLibcShim `
   -oytool-x86.exe ytool.dpr

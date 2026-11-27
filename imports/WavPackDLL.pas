@@ -11,7 +11,7 @@ uses
   InitCode,
   Utils, LibImport,
 {$IFDEF MSWINDOWS}
-  Windows,
+  Windows, WinCrtImports,
 {$ENDIF}
   SysUtils;
 
@@ -106,6 +106,57 @@ begin
   end;
 end;
 
+{$IFNDEF YTOOL_PLUGINS}
+// 0.9.9g: WavPack built in (contrib/pin-repo.sh build_wavpack -> StaticLibs/wavpack*),
+// from the pin and the cmake options of the library shipped until then, every
+// symbol prefixed ywv_. The plugin build (-dYTOOL_PLUGINS, the *-plugins
+// packages) still loads the library. Its encoder rounds with libm: on Linux
+// the system's, as the shipped .so did; on Windows msvcrt's, as the DLL did
+// (WinThreadImports, WinLibcShim). Untyped externals: only addresses taken.
+{$IFDEF LINUX}
+{$LINKLIB m}
+{$IFDEF CPUX86_64}
+{$L wavpack.linux.x64.o}
+{$ENDIF}
+{$IFDEF CPUI386}
+{$L wavpack.linux.x86.o}
+{$ENDIF}
+{$ENDIF}
+{$IFDEF WIN64}
+{$I ../contrib/StaticLibs/wavpack.win64.x64.inc}
+{$ENDIF}
+{$IFDEF WIN32}
+{$I ../contrib/StaticLibs/wavpack.win32.x86.inc}
+{$ENDIF}
+procedure b_WavpackOpenFileOutput; cdecl; external name 'ywv_WavpackOpenFileOutput';
+procedure b_WavpackSetConfiguration64; cdecl; external name 'ywv_WavpackSetConfiguration64';
+procedure b_WavpackPackInit; cdecl; external name 'ywv_WavpackPackInit';
+procedure b_WavpackPackSamples; cdecl; external name 'ywv_WavpackPackSamples';
+procedure b_WavpackFlushSamples; cdecl; external name 'ywv_WavpackFlushSamples';
+procedure b_WavpackOpenFileInputEx64; cdecl; external name 'ywv_WavpackOpenFileInputEx64';
+procedure b_WavpackUnpackSamples; cdecl; external name 'ywv_WavpackUnpackSamples';
+procedure b_WavpackGetNumChannels; cdecl; external name 'ywv_WavpackGetNumChannels';
+procedure b_WavpackGetBitsPerSample; cdecl; external name 'ywv_WavpackGetBitsPerSample';
+procedure b_WavpackGetBytesPerSample; cdecl; external name 'ywv_WavpackGetBytesPerSample';
+procedure b_WavpackCloseFile; cdecl; external name 'ywv_WavpackCloseFile';
+
+procedure InitBuiltin;
+begin
+  @WavpackOpenFileOutput := @b_WavpackOpenFileOutput;
+  @WavpackSetConfiguration64 := @b_WavpackSetConfiguration64;
+  @WavpackPackInit := @b_WavpackPackInit;
+  @WavpackPackSamples := @b_WavpackPackSamples;
+  @WavpackFlushSamples := @b_WavpackFlushSamples;
+  @WavpackOpenFileInputEx64 := @b_WavpackOpenFileInputEx64;
+  @WavpackUnpackSamples := @b_WavpackUnpackSamples;
+  @WavpackGetNumChannels := @b_WavpackGetNumChannels;
+  @WavpackGetBitsPerSample := @b_WavpackGetBitsPerSample;
+  @WavpackGetBytesPerSample := @b_WavpackGetBytesPerSample;
+  @WavpackCloseFile := @b_WavpackCloseFile;
+  DLLLoaded := True;
+end;
+{$ENDIF}
+
 procedure Deinit;
 begin
   Lib.Free;
@@ -113,7 +164,11 @@ end;
 
 initialization
 
+{$IFDEF YTOOL_PLUGINS}
 Init;
+{$ELSE}
+InitBuiltin;
+{$ENDIF}
 
 finalization
 

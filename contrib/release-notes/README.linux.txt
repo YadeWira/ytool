@@ -6,13 +6,14 @@ ytool        el programa (precomp, decode, extract, erase, execute, find, replac
 libpja.so    PJA 0.9.14: JPEG, JPEG-LS y JPEG 2000 (-mpja)
 libbrunsli.so  brunsli: JPEG, alternativa a PJA (-mbrunsli)
 libpreflate.so preflate: deflate de cualquier compresor (-mpreflate)
-libFLAC.so   FLAC (-mflac)
-libwavpack.so WavPack (-mwavpack)
 liblzo2.so   LZO 2.10 (-mlzo1x, -mlzo1c, -mlzo2a); GPL-2.0, por eso aparte
 
 Van dentro de ytool: zlib 1.4 (-mzlib, -mpng), lz4 1.11.1 (-mlz4*), libdeflate 1.26
-(-mlibdeflate), lzlib 1.16 (-mlzip), zstd 1.6.0 (-mzstd) y fast-lzma2 1.2.0 (la
-compresion final, -l#). Dentro y fijadas a proposito: el .ytp guarda el nivel, no el
+(-mlibdeflate), lzlib 1.16 (-mlzip), zstd 1.6.0 (-mzstd), fast-lzma2 1.2.0 (la
+compresion final, -l#), FLAC (-mflac) y WavPack (-mwavpack).
+
+El paquete ytool-linux-*-plugins es el mismo ytool con FLAC y WavPack aparte, como
+libFLAC.so y libwavpack.so junto al programa. Los dos escriben y leen los mismos .ytp. Dentro y fijadas a proposito: el .ytp guarda el nivel, no el
 stream, y cada version de un codec puede comprimir distinto; con otra version un .ytp
 podria no restaurarse en otra maquina.
 

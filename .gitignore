@@ -58,3 +58,9 @@ xtool_*.7z
 # ── Editor / SO ─────────────────────────────────────────────────────────────
 *~
 .DS_Store
+
+# 0.9.9g: the plugin variant (-dYTOOL_PLUGINS) and its units
+/ytool-plugins
+/ytool-plugins.exe
+/ytool-x86-plugins.exe
+.fpcout-plugins/

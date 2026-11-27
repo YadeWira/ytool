@@ -95,7 +95,7 @@ restaurar un stream es **volver a comprimirlo** con la misma biblioteca que lo p
 | preflate (`-mpreflate`, `-mpng`) | `libpreflate` / `preflate_dll.dll` (C++) |
 | lz4, zstd, lzo | `liblz4`, `libzstd`, `liblzo2` (zstd y lz4 van dentro desde 0.9.9g/0.9.9f) |
 | pja, brunsli (JPEG) | `libpja`, `libbrunsli` (C++) |
-| FLAC, WavPack | `libFLAC`, `libwavpack` |
+| FLAC, WavPack | `libFLAC`, `libwavpack` (dentro desde 0.9.9g; aparte en los paquetes `-plugins`) |
 | `-l#` (fast-lzma2) | `libfast-lzma2` (dentro desde 0.9.9g) |
 | `-ddo`, `-dd1`..`-dd5` | los programas `osrep` / `srep` (o `libsrep`) |
 
@@ -134,8 +134,25 @@ por `contrib/WinLibcShim/WinThreadImports.pas` (los `__imp_*` de kernel32 y `_be
 `BeginThread` de FPC). Esto destapó un bug de 0.9.9a-f: **sin `libfast-lzma2` al lado, ningún `.ytp`
 hecho con `-l` decodificaba** (access violation; casi todos usan `-l`); ahora no hace falta, y la suite
 prueba ytool solo en una carpeta vacía. Y un codec cuya biblioteca falta da el error que la nombra en
-vez de un access violation (preflate lo daba). Faltan: FLAC y WavPack dentro del binario, las de C++
-(preflate, pja, brunsli) y LZO→plzo.
+vez de un access violation (preflate lo daba).
+
+También en 0.9.9g: **FLAC y WavPack** van dentro, con los mismos bytes que las bibliotecas de 0.9.9f
+en las cuatro plataformas (Windows 10 y 7 verificados). En Windows eso exigía la misma matemática que
+usan sus DLL (exp, log, pow, lround de mingw, que van compilados dentro de la DLL, no importados de
+msvcrt): `contrib/mingw-closure.py` toma de las bibliotecas de mingw exactamente los objetos que su
+linker habría agregado y genera, para las funciones de msvcrt.dll/kernel32.dll, los punteros `__imp_`
+y los thunks que el linker de FPC no arma (`contrib/WinLibcShim/WinCrtImports.pas`). Lecciones: el
+`strtod`/`vsnprintf` de mingw (gdtoa) trae secciones `.refptr` que el linker de FPC descarta (internal
+error 200603061), así que esos dos van a los de msvcrt; y en i386 el código SSE de FLAC necesita la pila
+alineada a 16 y los hilos de FPC no la garantizan: `-mincoming-stack-boundary=2` (no `-mstackrealign`,
+que no hizo nada).
+
+**Dos variantes por plataforma** (pedido de Wira, 2026-11-27, como zpaq-std): `ytool-<os>-<arch>` con
+todo lo posible dentro, y `ytool-<os>-<arch>-plugins` (`-dYTOOL_PLUGINS`) que carga FLAC y WavPack (y
+luego las de C++) de su biblioteca. Los códecs chicos (zlib, lz4, zstd, libdeflate, lzlib, fast-lzma2,
+OSREP) van dentro en las dos. Mismos `.ytp`.
+
+Faltan: las de C++ (preflate, pja, brunsli) y LZO→plzo.
 **zstd y fast-lzma2 usan hilos propios** (zstd con `ZSTD_MULTITHREAD`, necesario para reproducir frames
 que el CLI escribe con un worker): en Linux van sobre pthreads sin problema, pero en Windows sus hilos
 nacerían fuera de FPC y pedirían memoria al heap de FPC por los shims de malloc; hace falta crear esos
