@@ -1,0 +1,1206 @@
+unit GuiMain;
+
+{ ytool-gui's window. Everything is built in code (no .lfm), laid out with
+  anchors and auto-size, so it reads as text and follows the system's font.
+
+  Three pages:
+  - Pack: a file or folder in, a .ytp out. Codecs grouped by the kind of data
+    they handle, a Detect button that runs `ytool analyze` and ticks what it
+    recommends, two plain choices (final compression, repeated data), and an
+    Advanced box for the rest.
+  - Unpack: a .ytp in, the original out.
+  - Analyze: the whole `ytool analyze` report for a file.
+  The command line each page would run is always shown, and can be copied. }
+
+{$mode objfpc}{$H+}
+
+interface
+
+uses
+  Classes, SysUtils, Forms, Controls, StdCtrls, ExtCtrls, ComCtrls, Dialogs,
+  Spin, Graphics, Clipbrd, Process, LCLType;
+
+type
+  TJobKind = (jkNone, jkPack, jkUnpack, jkAnalyze, jkDetect);
+
+  TCodecBox = record
+    Name: string;
+    Box: TCheckBox;
+  end;
+
+  { TMainForm }
+
+  TMainForm = class(TForm)
+  private
+    Pages: TPageControl;
+    // Pack
+    PackIn, PackOut: TEdit;
+    Codecs: array of TCodecBox;
+    LevelBox, DedupBox: TComboBox;
+    AdvBox: TGroupBox;
+    AdvToggle: TCheckBox;
+    ThreadsAuto: TCheckBox;
+    Threads, Depth: TSpinEdit;
+    Extra: TEdit;
+    DetectBtn: TButton;
+    // Unpack
+    UnIn, UnOut: TEdit;
+    UnThreadsAuto: TCheckBox;
+    UnThreads: TSpinEdit;
+    // Analyze
+    AnIn: TEdit;
+    AnReport: TMemo;
+    // bottom
+    Cmd: TEdit;
+    CopyBtn, StartBtn: TButton;
+    Bar: TProgressBar;
+    Status: TLabel;
+    Log: TMemo;
+    // running job
+    Proc: TProcess;
+    Timer: TTimer;
+    Job: TJobKind;
+    JobOutput: string;
+    JobTotal: Int64;
+    Cancelled: Boolean;
+    Pending: string;
+    Captured: TStringList;
+    Missing: TStringList;
+    FUpdating: Boolean;
+    function YtoolPath: string;
+    procedure BuildPack(Tab: TTabSheet);
+    procedure BuildUnpack(Tab: TTabSheet);
+    procedure BuildAnalyze(Tab: TTabSheet);
+    procedure BuildBottom;
+    function PathRow(AParent: TWinControl; const ACaption: string; out Ed: TEdit;
+      Folder, Save: Boolean; ATag: Integer): TPanel;
+    procedure BrowseClick(Sender: TObject);
+    procedure BrowseFolderClick(Sender: TObject);
+    procedure AnyChange(Sender: TObject);
+    procedure PackInChange(Sender: TObject);
+    procedure UnInChange(Sender: TObject);
+    procedure AdvToggleClick(Sender: TObject);
+    procedure DetectClick(Sender: TObject);
+    procedure CopyClick(Sender: TObject);
+    procedure StartClick(Sender: TObject);
+    procedure TimerTick(Sender: TObject);
+    procedure FilesDropped(Sender: TObject; const FileNames: array of string);
+    procedure FormCloseQuery(Sender: TObject; var CanClose: Boolean);
+    function Args(Kind: TJobKind): TStringList;
+    procedure RefreshCommand;
+    procedure RunJob(Kind: TJobKind; A: TStringList; const OutPath: string; Total: Int64);
+    procedure EndJob(ExitCode: Integer);
+    procedure HandleLine(const L: string);
+    procedure ApplyRecommendation(const L: string);
+    procedure SetRunning(R: Boolean);
+    procedure ProbeCodecs;
+  public
+    constructor Create(TheOwner: TComponent); override;
+    destructor Destroy; override;
+  end;
+
+var
+  MainForm: TMainForm;
+
+implementation
+
+const
+  // codec groups: what kind of data, and the codecs for it (ytool help precomp)
+  GroupTitles: array[0..5] of string = (
+    'Deflate - zip, png, pdf, docx, apk, gzip...',
+    'JPEG photos',
+    'Zstandard and LZ4',
+    'LZMA and lzip',
+    'LZO',
+    'WAV audio');
+  GroupCodecs: array[0..5] of string = (
+    'zlib:fast, for most deflate|preflate:any deflate encoder, slower|libdeflate:libdeflate''s own deflate|png:PNG images',
+    'pja:smallest (PJA)|brunsli:Google''s brunsli',
+    'zstd:Zstandard|lz4:LZ4 blocks|lz4hc:LZ4 HC|lz4f:LZ4 frames',
+    'lzma:LZMA (.lzma, 7z data)|lzip:lzip',
+    'lzo1x:LZO1X|lzo1c:LZO1C|lzo2a:LZO2A',
+    'flac:FLAC|wavpack:WavPack');
+  // the final compression: ytool's -l
+  LevelNames: array[0..5] of string = (
+    'Off - leave the .ytp for another compressor (7-Zip, zpaq...)',
+    'Fast (-l1)', 'Normal (-l3)', 'Good (-l5)', 'Strong (-l7)', 'Maximum (-l9)');
+  LevelArgs: array[0..5] of string = ('', '-l1', '-l3', '-l5', '-l7', '-l9');
+  DedupNames: array[0..2] of string = (
+    'Off', 'Store repeated streams once (-dd)', 'Also repeated data, with OSREP (-ddo)');
+  DedupArgs: array[0..2] of string = ('', '-dd', '-ddo');
+
+function Quote(const S: string): string;
+begin
+  if (S = '') or (Pos(' ', S) > 0) then
+    Result := '"' + S + '"'
+  else
+    Result := S;
+end;
+
+function HumanSize(N: Int64): string;
+begin
+  if N >= 1 shl 30 then Result := Format('%.2f GB', [N / (1 shl 30)])
+  else if N >= 1 shl 20 then Result := Format('%.1f MB', [N / (1 shl 20)])
+  else if N >= 1 shl 10 then Result := Format('%.1f KB', [N / (1 shl 10)])
+  else Result := IntToStr(N) + ' bytes';
+end;
+
+function PathSize(const P: string): Int64;
+var
+  SR: TSearchRec;
+begin
+  Result := 0;
+  if FileExists(P) then
+  begin
+    if FindFirst(P, faAnyFile, SR) = 0 then
+    begin
+      Result := SR.Size;
+      FindClose(SR);
+    end;
+  end
+  else if DirectoryExists(P) then
+  begin
+    if FindFirst(IncludeTrailingPathDelimiter(P) + '*', faAnyFile, SR) = 0 then
+    begin
+      repeat
+        if (SR.Name <> '.') and (SR.Name <> '..') then
+          if (SR.Attr and faDirectory) <> 0 then
+            Inc(Result, PathSize(IncludeTrailingPathDelimiter(P) + SR.Name))
+          else
+            Inc(Result, SR.Size);
+      until FindNext(SR) <> 0;
+      FindClose(SR);
+    end;
+  end;
+end;
+
+var
+  StackTop: Integer = 0;
+
+// LCL puts a new alTop control above the ones already there; an ever
+// growing Top keeps them in the order they are created
+procedure Stack(C: TControl);
+begin
+  Inc(StackTop, 1000);
+  C.Top := StackTop;
+end;
+
+{ TMainForm }
+
+function TMainForm.YtoolPath: string;
+begin
+  Result := ExtractFilePath(Application.ExeName) + 'ytool' +
+    {$IFDEF WINDOWS}'.exe'{$ELSE}''{$ENDIF};
+end;
+
+function TMainForm.PathRow(AParent: TWinControl; const ACaption: string;
+  out Ed: TEdit; Folder, Save: Boolean; ATag: Integer): TPanel;
+var
+  L: TLabel;
+  B: TButton;
+begin
+  Result := TPanel.Create(Self);
+  Result.Parent := AParent;
+  Result.Align := alTop;
+  Stack(Result);
+  Result.BevelOuter := bvNone;
+  Result.AutoSize := True;
+  Result.BorderSpacing.Bottom := 6;
+  L := TLabel.Create(Self);
+  L.Parent := Result;
+  L.Caption := ACaption;
+  L.Align := alTop;
+  Stack(L);
+  L.BorderSpacing.Bottom := 2;
+  B := TButton.Create(Self);
+  B.Parent := Result;
+  B.Caption := 'Browse...';
+  B.Tag := ATag;
+  B.AutoSize := True;
+  B.Align := alRight;
+  B.BorderSpacing.Left := 4;
+  if Save then
+    B.Hint := 'save'
+  else
+    B.Hint := 'open';
+  B.OnClick := @BrowseClick;
+  if Folder then
+  begin
+    B := TButton.Create(Self);
+    B.Parent := Result;
+    B.Caption := 'Folder...';
+    B.Tag := ATag;
+    B.AutoSize := True;
+    B.Align := alRight;
+    B.BorderSpacing.Left := 4;
+    B.OnClick := @BrowseFolderClick;
+  end;
+  Ed := TEdit.Create(Self);
+  Ed.Parent := Result;
+  Ed.Align := alClient;
+  Ed.Tag := ATag;
+end;
+
+procedure TMainForm.BuildPack(Tab: TTabSheet);
+var
+  SB: TScrollBox;
+  G, I, K: Integer;
+  Box: TGroupBox;
+  Parts: TStringList;
+  Row: TPanel;
+  Grid: TPanel;
+  L: TLabel;
+  S: string;
+begin
+  // the page scrolls when Advanced options do not fit
+  SB := TScrollBox.Create(Self);
+  SB.Parent := Tab;
+  SB.Align := alClient;
+  SB.BorderStyle := bsNone;
+  SB.HorzScrollBar.Visible := False;
+  SB.VertScrollBar.Tracking := True;
+  SB.ChildSizing.LeftRightSpacing := 10;
+  SB.ChildSizing.TopBottomSpacing := 8;
+  Tab := nil;
+
+  PathRow(SB, 'File or folder to pack (or drop it on the window)', PackIn, True, False, 1);
+  PackIn.OnChange := @PackInChange;
+  PathRow(SB, 'Save as', PackOut, False, True, 2);
+  PackOut.OnChange := @AnyChange;
+
+  // codecs
+  Box := TGroupBox.Create(Self);
+  Box.Parent := SB;
+  Box.Align := alTop;
+  Stack(Box);
+  Box.AutoSize := True;
+  Box.Caption := ' What to look for inside ';
+  Box.BorderSpacing.Bottom := 6;
+  Box.ChildSizing.LeftRightSpacing := 8;
+  Box.ChildSizing.TopBottomSpacing := 4;
+
+  Row := TPanel.Create(Self);
+  Row.Parent := Box;
+  Row.Align := alTop;
+  Stack(Row);
+  Row.BevelOuter := bvNone;
+  Row.AutoSize := True;
+  DetectBtn := TButton.Create(Self);
+  DetectBtn.Parent := Row;
+  DetectBtn.Caption := 'Detect for this file';
+  DetectBtn.AutoSize := True;
+  DetectBtn.Align := alLeft;
+  DetectBtn.OnClick := @DetectClick;
+  L := TLabel.Create(Self);
+  L.Parent := Row;
+  L.Align := alClient;
+  L.Layout := tlCenter;
+  L.BorderSpacing.Left := 8;
+  L.WordWrap := True;
+  L.Caption := 'tries every codec on the file and ticks the ones that help';
+
+  Grid := TPanel.Create(Self);
+  Grid.Parent := Box;
+  Grid.Align := alTop;
+  Stack(Grid);
+  Grid.BevelOuter := bvNone;
+  Grid.AutoSize := True;
+  Grid.BorderSpacing.Top := 6;
+  Grid.ChildSizing.Layout := cclLeftToRightThenTopToBottom;
+  Grid.ChildSizing.ControlsPerLine := 2;
+  Grid.ChildSizing.HorizontalSpacing := 16;
+  Grid.ChildSizing.VerticalSpacing := 2;
+
+  Parts := TStringList.Create;
+  try
+    Parts.Delimiter := '|';
+    Parts.StrictDelimiter := True;
+    for G := 0 to High(GroupTitles) do
+    begin
+      L := TLabel.Create(Self);
+      L.Parent := Grid;
+      L.Caption := GroupTitles[G];
+      L.Font.Style := [fsBold];
+      Row := TPanel.Create(Self);
+      Row.Parent := Grid;
+      Row.BevelOuter := bvNone;
+      Row.AutoSize := True;
+      Row.ChildSizing.Layout := cclLeftToRightThenTopToBottom;
+      Row.ChildSizing.ControlsPerLine := 4;
+      Row.ChildSizing.HorizontalSpacing := 10;
+      Parts.DelimitedText := GroupCodecs[G];
+      for I := 0 to Parts.Count - 1 do
+      begin
+        S := Parts[I];
+        K := Length(Codecs);
+        SetLength(Codecs, K + 1);
+        Codecs[K].Name := Copy(S, 1, Pos(':', S) - 1);
+        Codecs[K].Box := TCheckBox.Create(Self);
+        Codecs[K].Box.Parent := Row;
+        Codecs[K].Box.Caption := Codecs[K].Name;
+        Codecs[K].Box.Hint := Copy(S, Pos(':', S) + 1, MaxInt);
+        Codecs[K].Box.ShowHint := True;
+        Codecs[K].Box.OnChange := @AnyChange;
+      end;
+    end;
+  finally
+    Parts.Free;
+  end;
+
+  // the two plain choices
+  Box := TGroupBox.Create(Self);
+  Box.Parent := SB;
+  Box.Align := alTop;
+  Stack(Box);
+  Box.AutoSize := True;
+  Box.Caption := ' Result ';
+  Box.BorderSpacing.Bottom := 6;
+  Box.ChildSizing.LeftRightSpacing := 8;
+  Box.ChildSizing.TopBottomSpacing := 4;
+  Box.ChildSizing.Layout := cclLeftToRightThenTopToBottom;
+  Box.ChildSizing.ControlsPerLine := 2;
+  Box.ChildSizing.HorizontalSpacing := 8;
+  Box.ChildSizing.VerticalSpacing := 4;
+  L := TLabel.Create(Self);
+  L.Parent := Box;
+  L.Caption := 'Compress the result';
+  LevelBox := TComboBox.Create(Self);
+  LevelBox.Parent := Box;
+  LevelBox.Style := csDropDownList;
+  LevelBox.Constraints.MinWidth := 440;
+  for S in LevelNames do
+    LevelBox.Items.Add(S);
+  LevelBox.ItemIndex := 2;
+  LevelBox.OnChange := @AnyChange;
+  L := TLabel.Create(Self);
+  L.Parent := Box;
+  L.Caption := 'Repeated data';
+  DedupBox := TComboBox.Create(Self);
+  DedupBox.Parent := Box;
+  DedupBox.Style := csDropDownList;
+  DedupBox.Constraints.MinWidth := 440;
+  for S in DedupNames do
+    DedupBox.Items.Add(S);
+  DedupBox.ItemIndex := 0;
+  DedupBox.OnChange := @AnyChange;
+
+  // advanced
+  AdvToggle := TCheckBox.Create(Self);
+  AdvToggle.Parent := SB;
+  AdvToggle.Align := alTop;
+  Stack(AdvToggle);
+  AdvToggle.Caption := 'Advanced options';
+  AdvToggle.OnChange := @AdvToggleClick;
+  AdvBox := TGroupBox.Create(Self);
+  AdvBox.Parent := SB;
+  AdvBox.Align := alTop;
+  Stack(AdvBox);
+  AdvBox.AutoSize := True;
+  AdvBox.Visible := False;
+  AdvBox.ChildSizing.LeftRightSpacing := 8;
+  AdvBox.ChildSizing.TopBottomSpacing := 4;
+  AdvBox.ChildSizing.Layout := cclLeftToRightThenTopToBottom;
+  AdvBox.ChildSizing.ControlsPerLine := 3;
+  AdvBox.ChildSizing.HorizontalSpacing := 8;
+  AdvBox.ChildSizing.VerticalSpacing := 4;
+  L := TLabel.Create(Self);
+  L.Parent := AdvBox;
+  L.Caption := 'Threads';
+  ThreadsAuto := TCheckBox.Create(Self);
+  ThreadsAuto.Parent := AdvBox;
+  ThreadsAuto.Caption := 'Automatic (half the CPUs)';
+  ThreadsAuto.Checked := True;
+  ThreadsAuto.OnChange := @AnyChange;
+  Threads := TSpinEdit.Create(Self);
+  Threads.Parent := AdvBox;
+  Threads.MinValue := 1;
+  Threads.MaxValue := 256;
+  Threads.Value := 4;
+  Threads.OnChange := @AnyChange;
+  L := TLabel.Create(Self);
+  L.Parent := AdvBox;
+  L.Caption := 'Depth';
+  Depth := TSpinEdit.Create(Self);
+  Depth.Parent := AdvBox;
+  Depth.MinValue := 0;
+  Depth.MaxValue := 10;
+  Depth.Value := 0;
+  Depth.OnChange := @AnyChange;
+  L := TLabel.Create(Self);
+  L.Parent := AdvBox;
+  L.Caption := 'also look inside what it unpacks';
+  L := TLabel.Create(Self);
+  L.Parent := AdvBox;
+  L.Caption := 'Other options';
+  Extra := TEdit.Create(Self);
+  Extra.Parent := AdvBox;
+  Extra.Width := 220;
+  Extra.OnChange := @AnyChange;
+  L := TLabel.Create(Self);
+  L.Parent := AdvBox;
+  L.Caption := 'as on the command line (ytool help precomp)';
+end;
+
+procedure TMainForm.BuildUnpack(Tab: TTabSheet);
+var
+  Box: TGroupBox;
+begin
+  Tab.ChildSizing.LeftRightSpacing := 10;
+  Tab.ChildSizing.TopBottomSpacing := 8;
+  PathRow(Tab, '.ytp file to unpack (or drop it on the window)', UnIn, False, False, 3);
+  UnIn.OnChange := @UnInChange;
+  PathRow(Tab, 'Save the original as', UnOut, False, True, 4);
+  UnOut.OnChange := @AnyChange;
+  Box := TGroupBox.Create(Self);
+  Box.Parent := Tab;
+  Box.Align := alTop;
+  Stack(Box);
+  Box.AutoSize := True;
+  Box.Caption := ' Options ';
+  Box.ChildSizing.LeftRightSpacing := 8;
+  Box.ChildSizing.TopBottomSpacing := 4;
+  Box.ChildSizing.Layout := cclLeftToRightThenTopToBottom;
+  Box.ChildSizing.ControlsPerLine := 2;
+  Box.ChildSizing.HorizontalSpacing := 8;
+  UnThreadsAuto := TCheckBox.Create(Self);
+  UnThreadsAuto.Parent := Box;
+  UnThreadsAuto.Caption := 'Threads: automatic';
+  UnThreadsAuto.Checked := True;
+  UnThreadsAuto.OnChange := @AnyChange;
+  UnThreads := TSpinEdit.Create(Self);
+  UnThreads.Parent := Box;
+  UnThreads.MinValue := 1;
+  UnThreads.MaxValue := 256;
+  UnThreads.Value := 4;
+  UnThreads.OnChange := @AnyChange;
+end;
+
+procedure TMainForm.BuildAnalyze(Tab: TTabSheet);
+var
+  L: TLabel;
+begin
+  Tab.ChildSizing.LeftRightSpacing := 10;
+  Tab.ChildSizing.TopBottomSpacing := 8;
+  PathRow(Tab, 'File to analyze', AnIn, False, False, 5);
+  AnIn.OnChange := @AnyChange;
+  L := TLabel.Create(Self);
+  L.Parent := Tab;
+  L.Align := alTop;
+  Stack(L);
+  L.WordWrap := True;
+  L.Caption := 'Tries each codec on the file, measures what it saves, and recommends a combination. ' +
+    'The Pack page''s Detect button does the same and ticks the result for you.';
+  L.BorderSpacing.Bottom := 6;
+  AnReport := TMemo.Create(Self);
+  AnReport.Parent := Tab;
+  AnReport.Align := alClient;
+  AnReport.ReadOnly := True;
+  AnReport.ScrollBars := ssAutoBoth;
+  AnReport.Font.Name := {$IFDEF WINDOWS}'Consolas'{$ELSE}'Monospace'{$ENDIF};
+end;
+
+procedure TMainForm.BuildBottom;
+var
+  P, Row: TPanel;
+  L: TLabel;
+begin
+  P := TPanel.Create(Self);
+  P.Parent := Self;
+  P.Align := alBottom;
+  P.BevelOuter := bvNone;
+  P.AutoSize := True;
+  P.ChildSizing.LeftRightSpacing := 10;
+  P.ChildSizing.TopBottomSpacing := 6;
+
+  Row := TPanel.Create(Self);
+  Row.Parent := P;
+  Row.Align := alTop;
+  Stack(Row);
+  Row.BevelOuter := bvNone;
+  Row.AutoSize := True;
+  Row.BorderSpacing.Top := 6;
+  Status := TLabel.Create(Self);
+  Status.Parent := Row;
+  Status.Align := alTop;
+  Stack(Status);
+  Status.Caption := 'Ready.';
+  Bar := TProgressBar.Create(Self);
+  Bar.Parent := Row;
+  Bar.Align := alTop;
+  Stack(Bar);
+  Bar.Max := 1000;
+  Bar.BorderSpacing.Top := 2;
+
+  Row := TPanel.Create(Self);
+  Row.Parent := P;
+  Row.Align := alTop;
+  Stack(Row);
+  Row.BevelOuter := bvNone;
+  Row.AutoSize := True;
+  Row.BorderSpacing.Top := 6;
+  CopyBtn := TButton.Create(Self);
+  CopyBtn.Parent := Row;
+  CopyBtn.Align := alRight;
+  CopyBtn.AutoSize := True;
+  CopyBtn.Caption := 'Copy';
+  CopyBtn.BorderSpacing.Left := 4;
+  CopyBtn.OnClick := @CopyClick;
+  StartBtn := TButton.Create(Self);
+  StartBtn.Parent := Row;
+  StartBtn.Align := alRight;
+  StartBtn.AutoSize := True;
+  StartBtn.Constraints.MinWidth := 110;
+  StartBtn.Caption := 'Pack';
+  StartBtn.Default := True;
+  StartBtn.BorderSpacing.Left := 6;
+  StartBtn.OnClick := @StartClick;
+  L := TLabel.Create(Self);
+  L.Parent := Row;
+  L.Align := alLeft;
+  L.Layout := tlCenter;
+  L.Caption := 'Command: ';
+  Cmd := TEdit.Create(Self);
+  Cmd.Parent := Row;
+  Cmd.Align := alClient;
+  Cmd.ReadOnly := True;
+  Cmd.Font.Name := {$IFDEF WINDOWS}'Consolas'{$ELSE}'Monospace'{$ENDIF};
+  Log := TMemo.Create(Self);
+  Log.Parent := P;
+  Log.Align := alTop;
+  Stack(Log);
+  Log.Height := 130;
+  Log.BorderSpacing.Top := 6;
+  Log.ReadOnly := True;
+  Log.ScrollBars := ssAutoVertical;
+  Log.Font.Name := {$IFDEF WINDOWS}'Consolas'{$ELSE}'Monospace'{$ENDIF};
+end;
+
+constructor TMainForm.Create(TheOwner: TComponent);
+var
+  T: TTabSheet;
+begin
+  inherited CreateNew(TheOwner, 1);
+  Caption := 'ytool';
+  Width := 820;
+  Height := 820;
+  // never taller than the screen's work area
+  if Height > Screen.WorkAreaHeight - 40 then
+    Height := Screen.WorkAreaHeight - 40;
+  Position := poScreenCenter;
+  ShowHint := True;
+  AllowDropFiles := True;
+  OnDropFiles := @FilesDropped;
+  OnCloseQuery := @FormCloseQuery;
+  Captured := TStringList.Create;
+  Missing := TStringList.Create;
+  FUpdating := True;
+
+  BuildBottom;
+  Pages := TPageControl.Create(Self);
+  Pages.Parent := Self;
+  Pages.Align := alClient;
+  Pages.BorderSpacing.Around := 6;
+  Pages.OnChange := @AnyChange;
+  T := Pages.AddTabSheet;
+  T.Caption := '  Pack  ';
+  BuildPack(T);
+  T := Pages.AddTabSheet;
+  T.Caption := '  Unpack  ';
+  BuildUnpack(T);
+  T := Pages.AddTabSheet;
+  T.Caption := '  Analyze  ';
+  BuildAnalyze(T);
+
+  Timer := TTimer.Create(Self);
+  Timer.Interval := 100;
+  Timer.Enabled := False;
+  Timer.OnTimer := @TimerTick;
+
+  FUpdating := False;
+  ProbeCodecs;
+  if not FileExists(YtoolPath) then
+    Log.Lines.Add('ytool was not found next to this program (' + YtoolPath +
+      '): put ytool-gui in ytool''s folder.');
+  RefreshCommand;
+end;
+
+destructor TMainForm.Destroy;
+begin
+  Captured.Free;
+  Missing.Free;
+  inherited Destroy;
+end;
+
+// which codecs this ytool lacks a library for: `ytool help precomp` marks
+// them with a *; their boxes are disabled
+procedure TMainForm.ProbeCodecs;
+var
+  Txt: string;
+  S, W: TStringList;
+  I, J: Integer;
+begin
+  if not FileExists(YtoolPath) then
+    exit;
+  // RunCommand reads while ytool writes: waiting for it to exit first
+  // deadlocks once the help outgrows the pipe (4 KB on Windows)
+  if not RunCommand(YtoolPath, ['help', 'precomp'], Txt, [poNoConsole]) then
+    exit;
+  S := TStringList.Create;
+  W := TStringList.Create;
+  try
+    S.Text := Txt;
+    W.Delimiter := ' ';
+    for I := 0 to S.Count - 1 do
+      if Pos('*', S[I]) > 0 then
+      begin
+        W.DelimitedText := S[I];
+        for J := 0 to W.Count - 1 do
+          if (Length(W[J]) > 1) and (W[J][Length(W[J])] = '*') then
+            Missing.Add(Copy(W[J], 1, Length(W[J]) - 1));
+      end;
+    for I := 0 to High(Codecs) do
+      if Missing.IndexOf(Codecs[I].Name) >= 0 then
+      begin
+        Codecs[I].Box.Enabled := False;
+        Codecs[I].Box.Hint := Codecs[I].Box.Hint + ' (its library is not next to ytool)';
+      end;
+  finally
+    W.Free;
+    S.Free;
+  end;
+end;
+
+function TMainForm.Args(Kind: TJobKind): TStringList;
+var
+  I: Integer;
+  M: string;
+begin
+  Result := TStringList.Create;
+  case Kind of
+    jkPack:
+      begin
+        Result.Add('precomp');
+        M := '';
+        for I := 0 to High(Codecs) do
+          if Codecs[I].Box.Checked and Codecs[I].Box.Enabled then
+          begin
+            if M <> '' then M := M + '+';
+            M := M + Codecs[I].Name;
+          end;
+        if M <> '' then
+          Result.Add('-m' + M);
+        if DedupArgs[DedupBox.ItemIndex] <> '' then
+          Result.Add(DedupArgs[DedupBox.ItemIndex]);
+        if LevelArgs[LevelBox.ItemIndex] <> '' then
+          Result.Add(LevelArgs[LevelBox.ItemIndex]);
+        if not ThreadsAuto.Checked then
+          Result.Add('-t' + IntToStr(Threads.Value));
+        if Depth.Value > 0 then
+          Result.Add('-d' + IntToStr(Depth.Value));
+        if Trim(Extra.Text) <> '' then
+          Result.AddDelimitedText(Trim(Extra.Text), ' ', True);
+        Result.Add(PackIn.Text);
+        Result.Add(PackOut.Text);
+      end;
+    jkUnpack:
+      begin
+        Result.Add('decode');
+        if not UnThreadsAuto.Checked then
+          Result.Add('-t' + IntToStr(UnThreads.Value));
+        Result.Add(UnIn.Text);
+        Result.Add(UnOut.Text);
+      end;
+    jkAnalyze, jkDetect:
+      begin
+        Result.Add('analyze');
+        if Kind = jkDetect then
+          Result.Add(PackIn.Text)
+        else
+          Result.Add(AnIn.Text);
+      end;
+  end;
+end;
+
+procedure TMainForm.RefreshCommand;
+var
+  A: TStringList;
+  S: string;
+  I: Integer;
+  K: TJobKind;
+begin
+  if FUpdating or (Cmd = nil) then
+    exit;
+  case Pages.ActivePageIndex of
+    0: K := jkPack;
+    1: K := jkUnpack;
+  else
+    K := jkAnalyze;
+  end;
+  A := Args(K);
+  try
+    S := 'ytool';
+    for I := 0 to A.Count - 1 do
+      S := S + ' ' + Quote(A[I]);
+    Cmd.Text := S;
+  finally
+    A.Free;
+  end;
+  if Job = jkNone then
+    case K of
+      jkPack: StartBtn.Caption := 'Pack';
+      jkUnpack: StartBtn.Caption := 'Unpack';
+    else
+      StartBtn.Caption := 'Analyze';
+    end;
+  ThreadsAuto.Enabled := True;
+  Threads.Enabled := not ThreadsAuto.Checked;
+  UnThreads.Enabled := not UnThreadsAuto.Checked;
+end;
+
+procedure TMainForm.AnyChange(Sender: TObject);
+begin
+  RefreshCommand;
+end;
+
+procedure TMainForm.PackInChange(Sender: TObject);
+var
+  S: string;
+begin
+  S := ExcludeTrailingPathDelimiter(PackIn.Text);
+  if S <> '' then
+    PackOut.Text := S + '.ytp';
+  RefreshCommand;
+end;
+
+procedure TMainForm.UnInChange(Sender: TObject);
+var
+  S: string;
+begin
+  S := UnIn.Text;
+  if SameText(ExtractFileExt(S), '.ytp') then
+    S := ChangeFileExt(S, '')
+  else if S <> '' then
+    S := S + '.out';
+  // never suggest a file that is there (often the very original): name.ext
+  // -> "name (restored).ext"
+  if (S <> '') and (FileExists(S) or DirectoryExists(S)) then
+    S := ChangeFileExt(S, '') + ' (restored)' + ExtractFileExt(S);
+  UnOut.Text := S;
+  RefreshCommand;
+end;
+
+procedure TMainForm.AdvToggleClick(Sender: TObject);
+begin
+  AdvBox.Visible := AdvToggle.Checked;
+end;
+
+procedure TMainForm.BrowseClick(Sender: TObject);
+var
+  O: TOpenDialog;
+  SD: TSaveDialog;
+  Ed: TEdit;
+begin
+  case TButton(Sender).Tag of
+    1: Ed := PackIn;
+    2: Ed := PackOut;
+    3: Ed := UnIn;
+    4: Ed := UnOut;
+  else
+    Ed := AnIn;
+  end;
+  if TButton(Sender).Hint = 'save' then
+  begin
+    SD := TSaveDialog.Create(Self);
+    try
+      SD.FileName := Ed.Text;
+      if Ed = PackOut then
+        SD.Filter := 'ytool files (*.ytp)|*.ytp|All files|*';
+      if SD.Execute then
+        Ed.Text := SD.FileName;
+    finally
+      SD.Free;
+    end;
+  end
+  else
+  begin
+    O := TOpenDialog.Create(Self);
+    try
+      if Ed = UnIn then
+        O.Filter := 'ytool files (*.ytp)|*.ytp|All files|*';
+      if O.Execute then
+        Ed.Text := O.FileName;
+    finally
+      O.Free;
+    end;
+  end;
+end;
+
+procedure TMainForm.BrowseFolderClick(Sender: TObject);
+var
+  D: TSelectDirectoryDialog;
+begin
+  D := TSelectDirectoryDialog.Create(Self);
+  try
+    if D.Execute then
+      PackIn.Text := D.FileName;
+  finally
+    D.Free;
+  end;
+end;
+
+procedure TMainForm.FilesDropped(Sender: TObject; const FileNames: array of string);
+var
+  F: string;
+begin
+  if (Length(FileNames) = 0) or (Job <> jkNone) then
+    exit;
+  F := FileNames[0];
+  if SameText(ExtractFileExt(F), '.ytp') then
+  begin
+    Pages.ActivePageIndex := 1;
+    UnIn.Text := F;
+  end
+  else if Pages.ActivePageIndex = 2 then
+    AnIn.Text := F
+  else
+  begin
+    Pages.ActivePageIndex := 0;
+    PackIn.Text := F;
+  end;
+  RefreshCommand;
+end;
+
+procedure TMainForm.CopyClick(Sender: TObject);
+begin
+  Clipboard.AsText := Cmd.Text;
+end;
+
+procedure TMainForm.DetectClick(Sender: TObject);
+var
+  A: TStringList;
+begin
+  if Job <> jkNone then
+    exit;
+  if not FileExists(PackIn.Text) then
+  begin
+    MessageDlg('Detect works on a file: choose one above.', mtInformation, [mbOK], 0);
+    exit;
+  end;
+  A := Args(jkDetect);
+  RunJob(jkDetect, A, '', 0);
+end;
+
+procedure TMainForm.StartClick(Sender: TObject);
+var
+  K: TJobKind;
+  A: TStringList;
+  InP, OutP: string;
+begin
+  if Job <> jkNone then
+  begin
+    // Cancel. A killed process may still report exit code 0 (a signal on
+    // Linux), so the job remembers it was cancelled.
+    Cancelled := True;
+    if Assigned(Proc) and Proc.Running then
+      Proc.Terminate(1);
+    exit;
+  end;
+  case Pages.ActivePageIndex of
+    0: K := jkPack;
+    1: K := jkUnpack;
+  else
+    K := jkAnalyze;
+  end;
+  case K of
+    jkPack: begin InP := PackIn.Text; OutP := PackOut.Text; end;
+    jkUnpack: begin InP := UnIn.Text; OutP := UnOut.Text; end;
+  else
+    begin InP := AnIn.Text; OutP := ''; end;
+  end;
+  if (InP = '') or not (FileExists(InP) or DirectoryExists(InP)) then
+  begin
+    MessageDlg('Choose what to ' + LowerCase(StartBtn.Caption) + ' first.', mtInformation, [mbOK], 0);
+    exit;
+  end;
+  if (K = jkPack) then
+  begin
+    A := Args(K);
+    try
+      if Pos('-m', A.Text) = 0 then
+      begin
+        MessageDlg('Tick at least one codec, or press "Detect for this file".', mtInformation, [mbOK], 0);
+        exit;
+      end;
+    finally
+      A.Free;
+    end;
+  end;
+  if (OutP <> '') and (FileExists(OutP) or DirectoryExists(OutP)) then
+    if MessageDlg(OutP + ' already exists. Replace it?', mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
+      exit
+    else if FileExists(OutP) then
+      DeleteFile(OutP);
+  A := Args(K);
+  RunJob(K, A, OutP, PathSize(InP));
+end;
+
+procedure TMainForm.RunJob(Kind: TJobKind; A: TStringList; const OutPath: string; Total: Int64);
+begin
+  try
+    Proc := TProcess.Create(nil);
+    Proc.Executable := YtoolPath;
+    // -bar: PROGRESS lines for programs; it goes right after the command
+    if Kind in [jkPack, jkUnpack] then
+      A.Insert(1, '-bar');
+    Proc.Parameters.Assign(A);
+    Proc.Options := [poUsePipes, poStderrToOutPut, poNoConsole];
+    Job := Kind;
+    JobOutput := OutPath;
+    JobTotal := Total;
+    Cancelled := False;
+    Pending := '';
+    Captured.Clear;
+    Log.Clear;
+    Log.Lines.Add('> ' + Cmd.Text);
+    if Kind = jkAnalyze then
+      AnReport.Clear;
+    Bar.Position := 0;
+    Bar.Style := pbstNormal;
+    if Kind in [jkAnalyze, jkDetect] then
+      Bar.Style := pbstMarquee;
+    SetRunning(True);
+    Proc.Execute;
+    Timer.Enabled := True;
+  except
+    on E: Exception do
+    begin
+      Log.Lines.Add('could not start ytool: ' + E.Message);
+      FreeAndNil(Proc);
+      Job := jkNone;
+      SetRunning(False);
+    end;
+  end;
+  A.Free;
+end;
+
+procedure TMainForm.SetRunning(R: Boolean);
+begin
+  Pages.Enabled := not R;
+  CopyBtn.Enabled := not R;
+  DetectBtn.Enabled := not R;
+  if R then
+  begin
+    StartBtn.Caption := 'Cancel';
+    case Job of
+      jkPack: Status.Caption := 'Packing...';
+      jkUnpack: Status.Caption := 'Unpacking...';
+      jkDetect: Status.Caption := 'Trying each codec on the file...';
+    else
+      Status.Caption := 'Analyzing...';
+    end;
+  end
+  else
+    RefreshCommand;
+end;
+
+procedure TMainForm.HandleLine(const L: string);
+var
+  W: TStringList;
+  Done: Int64;
+begin
+  if Copy(L, 1, 9) = 'PROGRESS ' then
+  begin
+    W := TStringList.Create;
+    try
+      W.Delimiter := ' ';
+      W.DelimitedText := L;
+      if W.Count >= 3 then
+      begin
+        Done := StrToInt64Def(W[2], 0);
+        if (Job = jkPack) and (JobTotal > 0) then
+        begin
+          Bar.Position := Round(1000 * Done / JobTotal);
+          Status.Caption := Format('Packing... %s of %s', [HumanSize(Done), HumanSize(JobTotal)]);
+        end
+        else if (Job = jkUnpack) and (StrToInt64Def(W[2], 0) > 0) then
+        begin
+          Bar.Position := Round(1000 * StrToInt64Def(W[1], 0) / StrToInt64Def(W[2], 1));
+          Status.Caption := Format('Unpacking... stream %s of %s', [W[1], W[2]]);
+        end;
+      end;
+    finally
+      W.Free;
+    end;
+    exit;
+  end;
+  if Trim(L) = '' then
+    exit;
+  if Copy(L, 1, 6) = 'ytool ' then
+    exit; // the banner
+  Captured.Add(L);
+  if Job = jkAnalyze then
+    AnReport.Lines.Add(L)
+  else
+    Log.Lines.Add(L);
+end;
+
+procedure TMainForm.TimerTick(Sender: TObject);
+var
+  Buf: array[0..65535] of Char;
+  N, P: Integer;
+  Running: Boolean;
+begin
+  if Proc = nil then
+    exit;
+  Running := Proc.Running;
+  while Proc.Output.NumBytesAvailable > 0 do
+  begin
+    N := Proc.Output.Read(Buf, SizeOf(Buf));
+    if N <= 0 then
+      break;
+    Pending := Pending + Copy(Buf, 0, N);
+  end;
+  // lines end in LF; the console's status line uses CR
+  Pending := StringReplace(Pending, #13#10, #10, [rfReplaceAll]);
+  Pending := StringReplace(Pending, #13, #10, [rfReplaceAll]);
+  repeat
+    P := Pos(#10, Pending);
+    if P > 0 then
+    begin
+      HandleLine(Copy(Pending, 1, P - 1));
+      Delete(Pending, 1, P);
+    end;
+  until P = 0;
+  if not Running then
+  begin
+    if Pending <> '' then
+      HandleLine(Pending);
+    Pending := '';
+    Timer.Enabled := False;
+    EndJob(Proc.ExitCode);
+  end;
+end;
+
+procedure TMainForm.ApplyRecommendation(const L: string);
+var
+  W: TStringList;
+  I, J: Integer;
+  M: string;
+begin
+  // "Recommended: ytool precomp -mzlib -dd -l3 input output"
+  W := TStringList.Create;
+  try
+    W.Delimiter := ' ';
+    W.DelimitedText := Copy(L, Pos('precomp', L) + 7, MaxInt);
+    FUpdating := True;
+    for J := 0 to High(Codecs) do
+      Codecs[J].Box.Checked := False;
+    DedupBox.ItemIndex := 0;
+    LevelBox.ItemIndex := 0;
+    for I := 0 to W.Count - 1 do
+    begin
+      if Copy(W[I], 1, 2) = '-m' then
+      begin
+        M := '+' + Copy(W[I], 3, MaxInt) + '+';
+        for J := 0 to High(Codecs) do
+          Codecs[J].Box.Checked := Pos('+' + Codecs[J].Name + '+', M) > 0;
+      end
+      else if W[I] = '-dd' then
+        DedupBox.ItemIndex := 1
+      else if W[I] = '-ddo' then
+        DedupBox.ItemIndex := 2
+      else if Copy(W[I], 1, 2) = '-l' then
+        for J := 1 to High(LevelArgs) do
+          if LevelArgs[J] = W[I] then
+            LevelBox.ItemIndex := J;
+    end;
+    if (LevelBox.ItemIndex = 0) and (Pos(' -l', L) > 0) then
+      LevelBox.ItemIndex := 2;
+  finally
+    FUpdating := False;
+    W.Free;
+  end;
+  RefreshCommand;
+end;
+
+procedure TMainForm.EndJob(ExitCode: Integer);
+var
+  I: Integer;
+  Rec, Msg: string;
+  Kind: TJobKind;
+begin
+  Kind := Job;
+  Job := jkNone;
+  FreeAndNil(Proc);
+  Bar.Style := pbstNormal;
+  SetRunning(False);
+  if Cancelled then
+  begin
+    Bar.Position := 0;
+    Status.Caption := 'Cancelled.';
+    Log.Lines.Add('Cancelled.');
+    // no half-written output left behind
+    if (Kind in [jkPack, jkUnpack]) and FileExists(JobOutput) then
+      DeleteFile(JobOutput);
+  end
+  else if ExitCode = 0 then
+  begin
+    Bar.Position := Bar.Max;
+    case Kind of
+      jkPack, jkUnpack:
+        if FileExists(JobOutput) or DirectoryExists(JobOutput) then
+        begin
+          Status.Caption := Format('Done: %s, %s -> %s.', [ExtractFileName(ExcludeTrailingPathDelimiter(JobOutput)),
+            HumanSize(JobTotal), HumanSize(PathSize(JobOutput))]);
+          Log.Lines.Add('Saved as ' + JobOutput);
+        end
+        else
+          Status.Caption := 'Done.';
+      jkDetect:
+        begin
+          Rec := '';
+          for I := 0 to Captured.Count - 1 do
+            if Copy(Trim(Captured[I]), 1, 12) = 'Recommended:' then
+              Rec := Trim(Captured[I]);
+          if Rec <> '' then
+          begin
+            ApplyRecommendation(Rec);
+            Status.Caption := 'Ticked what helps this file (see below).';
+          end
+          else
+          begin
+            Msg := 'No codec makes this file smaller: it has nothing ytool can unpack.';
+            Status.Caption := Msg;
+          end;
+        end;
+    else
+      Status.Caption := 'Done.';
+    end;
+  end
+  else
+  begin
+    Bar.Position := 0;
+    Status.Caption := Format('Failed (ytool exit code %d): see the messages below.', [ExitCode]);
+    // a cancelled or failed job leaves no half-written output behind
+    if (Kind in [jkPack, jkUnpack]) and FileExists(JobOutput) then
+      DeleteFile(JobOutput);
+  end;
+end;
+
+procedure TMainForm.FormCloseQuery(Sender: TObject; var CanClose: Boolean);
+begin
+  CanClose := True;
+  if Job <> jkNone then
+  begin
+    CanClose := MessageDlg('ytool is still working. Stop it and close?',
+      mtConfirmation, [mbYes, mbNo], 0) = mrYes;
+    if CanClose and Assigned(Proc) and Proc.Running then
+    begin
+      Proc.Terminate(1);
+      if FileExists(JobOutput) then
+        DeleteFile(JobOutput);
+    end;
+  end;
+end;
+
+end.

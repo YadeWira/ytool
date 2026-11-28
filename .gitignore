@@ -66,3 +66,9 @@ xtool_*.7z
 .fpcout-plugins/
 contrib/pja/out/
 contrib/embedded/
+
+# ytool-gui (0.9.9g)
+/ytool-gui
+/ytool-gui.exe
+/ytool-gui-x86.exe
+.fpcout-gui*/
