@@ -27,8 +27,9 @@
 #
 # Uso:
 #   contrib/package-release.sh <outdir> [--x86] [--win-bin <dir>]
-#   <dir>: ytool.exe, ytool-x86.exe, ytool-plugins.exe y ytool-x86-plugins.exe
-#   (winbuild.ps1 / winbuild-x86.ps1, con -Plugins las dos ultimas)
+#   <dir>: ytool.exe, ytool-x86.exe, ytool-plugins.exe, ytool-x86-plugins.exe
+#   (winbuild.ps1 / winbuild-x86.ps1, con -Plugins las dos de plugins),
+#   ytool-gui.exe y ytool-gui-x86.exe (winbuild-gui.ps1)
 #
 # --x86 tambien arma ytool-linux-x86.tar.gz con contrib/build-linux-x86.sh
 # (hace falta FPC386=<FPC 3.2.2 i386-linux>, y ZLIB32 si no hay lib32z1-dev).
@@ -71,6 +72,9 @@ trap 'rm -rf "$STAGE"' EXIT
 # Las demas bibliotecas (C++, LZO por GPL) van al lado en las dos.
 LINUX_FILES="ytool liblzo2.so"
 LINUX_FILES_PLUGINS="$LINUX_FILES libbrunsli.so libpreflate.so libpja.so libFLAC.so libwavpack.so"
+# ytool-gui (0.9.9g, contrib/build-gui.sh): x64 only (there is no i386 LCL
+# here); it goes in every package of an arch where it was built
+LINUX_OPTIONAL="ytool-gui"
 # Programas que viajan junto a ytool.exe en los zips (OSREP para -ddo, MIT)
 WIN_EXES=""   # 0.9.9f: OSREP is built into ytool (imports/OsrepLib.pas)
 WIN_DLLS="lzo2"
@@ -81,7 +85,7 @@ WIN_DLLS_PLUGINS="$WIN_DLLS brunsli preflate_dll pja libFLAC_dynamic wavpackdll"
 # Todas viven en System32 en cualquier Windows soportado. La lista se amplia
 # solo con DLLs que efectivamente vienen con el sistema -- agregar aca lo que
 # sea que aparezca vaciaria el chequeo de contenido.
-WIN_ALLOWED_IMPORTS="KERNEL32.dll USER32.dll msvcrt.dll ADVAPI32.dll SHELL32.dll ole32.dll OLEAUT32.dll VERSION.dll WS2_32.dll GDI32.dll COMDLG32.dll SHLWAPI.dll bcrypt.dll RPCRT4.dll IMM32.dll WINMM.dll ntdll.dll USERENV.dll psapi.dll dbghelp.dll wsock32.dll CRYPT32.dll SECUR32.dll NETAPI32.dll"
+WIN_ALLOWED_IMPORTS="KERNEL32.dll USER32.dll msvcrt.dll ADVAPI32.dll SHELL32.dll ole32.dll OLEAUT32.dll VERSION.dll WS2_32.dll GDI32.dll COMDLG32.dll COMCTL32.dll SHLWAPI.dll bcrypt.dll RPCRT4.dll IMM32.dll WINMM.dll ntdll.dll USERENV.dll psapi.dll dbghelp.dll wsock32.dll CRYPT32.dll SECUR32.dll NETAPI32.dll"
 
 step "preflight"
 command -v fpc  >/dev/null || die "falta fpc"
@@ -111,7 +115,8 @@ fpc -Mdelphi -Sg -O2 -dYTOOL_PLUGINS -FU.fpcout-plugins -Fucompat -Fucommon -Fup
     -Fucontrib/XXHASH4Delphi -Fucontrib/ParseExpression -Fucontrib/LZMADelphi -Fucontrib/StaticLibs -Fucontrib/osrep \
     '-Fucontrib/pja/out/$FPCTARGET/u' '-Focontrib/pja/out/$FPCTARGET/c' \
     -oytool-plugins ytool.dpr >/dev/null 2>&1 || die "fpc fallo (plugins)"
-ok "construido (ytool y ytool-plugins)"
+bash contrib/build-gui.sh >/dev/null || die "build-gui.sh fallo"
+ok "construido (ytool, ytool-plugins y ytool-gui)"
 
 step "frescura: cada artefacto mas nuevo que la fuente mas nueva"
 NEWEST_SRC="$(find . -name '*.pas' -o -name '*.dpr' 2>/dev/null | grep -v '/\.csrc/' | xargs ls -t 2>/dev/null | head -1)"
@@ -163,6 +168,9 @@ package_linux() { # arch dir [plugins]
     local from="$src/$f"; [ "$f" = ytool ] && from="$src/$bin"
     [ -f "$from" ] || die "falta $from"
     cp "$from" "$D/$f"
+  done
+  for f in $LINUX_OPTIONAL; do
+    [ -f "$src/$f" ] && cp "$src/$f" "$D/$f"
   done
   cp "$RM_LINUX" "$D/README.txt"
   chmod +x "$D/ytool"
@@ -273,7 +281,7 @@ fi
 
 step "paquetes windows"
 [ -d "$WINBIN" ] || die "no existe $WINBIN"
-for e in ytool ytool-x86 ytool-plugins ytool-x86-plugins; do
+for e in ytool ytool-x86 ytool-plugins ytool-x86-plugins ytool-gui ytool-gui-x86; do
   [ -f "$WINBIN/$e.exe" ] || die "falta $WINBIN/$e.exe"
 done
 RM_WIN="$ROOT/contrib/release-notes/README.windows.txt"
@@ -312,6 +320,8 @@ for spec in "x64:" "x86:-x86"; do
   arch="$arch$vsfx"
   D="$STAGE/ytool-windows-$arch"; rm -rf "$D"; mkdir -p "$D"
   cp "$WINBIN/ytool${sfx}${vsfx}.exe" "$D/ytool.exe"
+  # the same window in both variants (it runs the ytool next to it)
+  cp "$WINBIN/ytool-gui${sfx}.exe" "$D/ytool-gui.exe"
   for d in $dlls; do
     if   [ -f "$ROOT/${d}${sfx}.dll" ]; then cp "$ROOT/${d}${sfx}.dll" "$D/${d}.dll"
     elif [ -z "$sfx" ] && [ -f "$ROOT/${d}.dll" ]; then cp "$ROOT/${d}.dll" "$D/${d}.dll"

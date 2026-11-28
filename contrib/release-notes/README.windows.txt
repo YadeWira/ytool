@@ -9,6 +9,8 @@ ytool.exe            el programa (precomp, decode, extract, erase, execute, find
                      WavPack (-mwavpack), PJA 0.9.15 (JPEG, JPEG-LS, JPEG 2000: -mpja),
                      y las DLL de preflate (-mpreflate, -mpng) y brunsli (-mbrunsli),
                      comprimidas: al usarlas las escribe en un temporal que borra al salir
+ytool-gui.exe        una ventana para ytool: empaquetar, desempaquetar, analizar y las
+                     herramientas; en inglés, español, portugués o ruso
 lzo2.dll             LZO 2.10 (-mlzo1x, -mlzo1c, -mlzo2a); GPL-2.0, por eso aparte
 
 Sin una DLL, su codec no hace nada: guarda los streams tal cual, sin error.
