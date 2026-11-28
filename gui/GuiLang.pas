@@ -32,7 +32,11 @@ type
     sReady, sPacking, sPackingOf, sUnpacking, sUnpackingOf, sTrying, sAnalyzing,
     sDone, sDoneSizes, sSavedAs, sCancelled, sFailed, sTicked, sNothingHelps,
     sChooseFirst, sTickOne, sDetectFile, sExists, sStillWorking, sNoYtool,
-    sFilterYtp, sFilterAll);
+    sFilterYtp, sFilterAll,
+    sTabTools, sWhatToDo, sActFind, sActExtract, sActErase, sActReplace, sActPutBack,
+    sDescFind, sDescExtract, sDescErase, sDescReplace, sDescPutBack,
+    sFStreams, sFOriginal, sFMapOut, sFMapIn, sFOutFolder, sFOldFolder, sFNewFolder,
+    sFTarget, sKeepOriginal, sInPlace, sCopying, sBtnRun, sWorking, sFilterMap);
 
 const
   LangCodes: array[TLang] of string = ('en', 'es', 'pt', 'ru');
@@ -272,6 +276,95 @@ const
      'Arquivos do ytool (*.ytp)|*.ytp|Todos os arquivos|*', 'Файлы ytool (*.ytp)|*.ytp|Все файлы|*'),
     // sFilterAll
     ('All files|*', 'Todos los archivos|*', 'Todos os arquivos|*', 'Все файлы|*')
+    ,
+    // sTabTools
+    ('  Tools  ', '  Herramientas  ', '  Ferramentas  ', '  Инструменты  '),
+    // sWhatToDo
+    ('What to do', 'Qué hacer', 'O que fazer', 'Что сделать'),
+    // sActFind
+    ('Find files inside a bigger one', 'Buscar archivos dentro de uno más grande',
+     'Encontrar arquivos dentro de um maior', 'Найти файлы внутри большого'),
+    // sActExtract
+    ('Extract them (from a map)', 'Extraerlos (según un mapa)', 'Extraí-los (a partir de um mapa)',
+     'Извлечь их (по карте)'),
+    // sActErase
+    ('Erase them', 'Borrarlos', 'Apagá-los', 'Стереть их'),
+    // sActReplace
+    ('Replace them with new versions', 'Reemplazarlos por versiones nuevas',
+     'Substituí-los por versões novas', 'Заменить их новыми версиями'),
+    // sActPutBack
+    ('Put erased files back', 'Devolver archivos borrados', 'Devolver arquivos apagados',
+     'Вернуть стёртые файлы'),
+    // sDescFind
+    ('Looks for each file of a folder inside a bigger file (an archive, a game''s data) and writes a map: ' +
+     'which file is where. The big file is not changed.',
+     'Busca cada archivo de una carpeta dentro de un archivo más grande (un paquete, los datos de un juego) ' +
+     'y escribe un mapa: qué archivo está dónde. El archivo grande no se modifica.',
+     'Procura cada arquivo de uma pasta dentro de um arquivo maior (um pacote, os dados de um jogo) ' +
+     'e escreve um mapa: qual arquivo está onde. O arquivo grande não é alterado.',
+     'Ищет каждый файл из папки внутри большого файла (архива, данных игры) и записывает карту: ' +
+     'какой файл где находится. Большой файл не изменяется.'),
+    // sDescExtract
+    ('Copies out of the big file each piece a map (from Find or Erase) lists, one file per entry.',
+     'Copia fuera del archivo grande cada parte que lista un mapa (de Buscar o Borrar), un archivo por entrada.',
+     'Copia para fora do arquivo grande cada parte listada num mapa (de Encontrar ou Apagar), um arquivo por entrada.',
+     'Копирует из большого файла каждый фрагмент из карты (от «Найти» или «Стереть»), по файлу на запись.'),
+    // sDescErase
+    ('Like Find, then fills each match with zeros. The size does not change. Keep the map: ' +
+     '"Put erased files back" rebuilds the file from it.',
+     'Como Buscar, y luego llena cada coincidencia con ceros. El tamaño no cambia. Guarda el mapa: ' +
+     '"Devolver archivos borrados" reconstruye el archivo con él.',
+     'Como Encontrar, e depois preenche cada ocorrência com zeros. O tamanho não muda. Guarde o mapa: ' +
+     '"Devolver arquivos apagados" reconstrói o arquivo com ele.',
+     'Как «Найти», затем заполняет каждое совпадение нулями. Размер не меняется. Сохраните карту: ' +
+     '«Вернуть стёртые файлы» восстановит по ней файл.'),
+    // sDescReplace
+    ('Finds each file of the old folder inside the big file and writes over it the file with the same name ' +
+     'from the new folder (up to the shorter of the two).',
+     'Busca cada archivo de la carpeta vieja dentro del archivo grande y escribe encima el archivo del mismo ' +
+     'nombre de la carpeta nueva (hasta el más corto de los dos).',
+     'Procura cada arquivo da pasta antiga dentro do arquivo grande e escreve por cima o arquivo de mesmo ' +
+     'nome da pasta nova (até o mais curto dos dois).',
+     'Ищет каждый файл старой папки внутри большого файла и записывает поверх файл с тем же именем ' +
+     'из новой папки (до длины более короткого).'),
+    // sDescPutBack
+    ('Writes the erased files back into the file, from the map Erase wrote and the folder of files.',
+     'Vuelve a escribir los archivos borrados dentro del archivo, con el mapa que escribió Borrar y la carpeta de archivos.',
+     'Escreve de volta os arquivos apagados dentro do arquivo, com o mapa que Apagar escreveu e a pasta de arquivos.',
+     'Записывает стёртые файлы обратно в файл по карте от «Стереть» и папке с файлами.'),
+    // sFStreams
+    ('Folder with the files to look for', 'Carpeta con los archivos a buscar', 'Pasta com os arquivos a procurar',
+     'Папка с файлами для поиска'),
+    // sFOriginal
+    ('Big file to look in', 'Archivo grande donde buscar', 'Arquivo grande onde procurar', 'Большой файл для поиска'),
+    // sFMapOut
+    ('Map to write (optional)', 'Mapa a escribir (opcional)', 'Mapa a escrever (opcional)', 'Записать карту (необязательно)'),
+    // sFMapIn
+    ('Map (from Find or Erase)', 'Mapa (de Buscar o Borrar)', 'Mapa (de Encontrar ou Apagar)', 'Карта (от «Найти» или «Стереть»)'),
+    // sFOutFolder
+    ('Folder to copy them to', 'Carpeta donde copiarlos', 'Pasta para onde copiá-los', 'Папка, куда их скопировать'),
+    // sFOldFolder
+    ('Folder with the old files', 'Carpeta con los archivos viejos', 'Pasta com os arquivos antigos', 'Папка со старыми файлами'),
+    // sFNewFolder
+    ('Folder with the new files (same names)', 'Carpeta con los archivos nuevos (mismos nombres)',
+     'Pasta com os arquivos novos (mesmos nomes)', 'Папка с новыми файлами (те же имена)'),
+    // sFTarget
+    ('File to change', 'Archivo a modificar', 'Arquivo a alterar', 'Изменяемый файл'),
+    // sKeepOriginal
+    ('Keep the original: work on a copy (%s)', 'Conservar el original: trabajar en una copia (%s)',
+     'Manter o original: trabalhar numa cópia (%s)', 'Сохранить оригинал: работать с копией (%s)'),
+    // sInPlace
+    ('This changes the file itself.', 'Esto modifica el archivo mismo.', 'Isto altera o próprio arquivo.',
+     'Это изменяет сам файл.'),
+    // sCopying
+    ('Making the copy...', 'Haciendo la copia...', 'Fazendo a cópia...', 'Создание копии...'),
+    // sBtnRun
+    ('Run', 'Ejecutar', 'Executar', 'Выполнить'),
+    // sWorking
+    ('Working...', 'Trabajando...', 'Trabalhando...', 'Выполнение...'),
+    // sFilterMap
+    ('Maps (*.map)|*.map|All files|*', 'Mapas (*.map)|*.map|Todos los archivos|*',
+     'Mapas (*.map)|*.map|Todos os arquivos|*', 'Карты (*.map)|*.map|Все файлы|*')
   );
 
 function L(S: TStr): string;

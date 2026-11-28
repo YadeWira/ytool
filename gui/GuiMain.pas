@@ -26,7 +26,18 @@ uses
   Spin, Graphics, Clipbrd, Process, LCLType, IniFiles, GuiLang;
 
 type
-  TJobKind = (jkNone, jkPack, jkUnpack, jkAnalyze, jkDetect);
+  TJobKind = (jkNone, jkPack, jkUnpack, jkAnalyze, jkDetect, jkTool);
+  // the Tools page: its actions and the fields they use
+  TToolAct = (taFind, taExtract, taErase, taReplace, taPutBack);
+  TToolField = (tfStreams, tfOld, tfNew, tfMapIn, tfFile, tfOutFolder, tfMapOut);
+  TFieldMode = (fmOpen, fmSave, fmFolder);
+  TToolRow = record
+    Panel: TPanel;
+    Lbl: TLabel;
+    Ed: TEdit;
+    Btn: TButton;
+    Mode: TFieldMode;
+  end;
 
   TCodecBox = record
     Name: string;
@@ -41,6 +52,9 @@ type
     Ticked: string;
     Level, Dedup, Threads, Depth, UnThreads: Integer;
     Adv, ThreadsAuto, UnThreadsAuto: Boolean;
+    ToolAct: Integer;
+    ToolText: array[TToolField] of string;
+    Keep: Boolean;
   end;
 
   { TMainForm }
@@ -67,6 +81,11 @@ type
     // Analyze
     AnIn: TEdit;
     AnReport: TMemo;
+    // Tools
+    ToolBox: TComboBox;
+    ToolDesc, InPlaceLbl: TLabel;
+    ToolRows: array[TToolField] of TToolRow;
+    KeepBox: TCheckBox;
     // bottom
     Cmd: TEdit;
     CopyBtn, StartBtn: TButton;
@@ -90,6 +109,12 @@ type
     procedure BuildPack(Tab: TTabSheet);
     procedure BuildUnpack(Tab: TTabSheet);
     procedure BuildAnalyze(Tab: TTabSheet);
+    procedure BuildTools(Tab: TTabSheet);
+    procedure ToolActChange(Sender: TObject);
+    procedure ToolBrowseClick(Sender: TObject);
+    function ToolAct: TToolAct;
+    function ToolTarget: string;
+    function ToolInPlace: Boolean;
     procedure BuildBottom;
     procedure BuildTop;
     function SaveState: TState;
@@ -107,6 +132,7 @@ type
     procedure DetectClick(Sender: TObject);
     procedure CopyClick(Sender: TObject);
     procedure StartClick(Sender: TObject);
+    procedure StartTool;
     procedure TimerTick(Sender: TObject);
     procedure FilesDropped(Sender: TObject; const FileNames: array of string);
     procedure FormCloseQuery(Sender: TObject; var CanClose: Boolean);
@@ -144,6 +170,16 @@ const
   LevelArgs: array[0..5] of string = ('', '-l1', '-l3', '-l5', '-l7', '-l9');
   DedupNames: array[0..2] of TStr = (sDdOff, sDdStreams, sDdOsrep);
   DedupArgs: array[0..2] of string = ('', '-dd', '-ddo');
+
+const
+  ToolActNames: array[TToolAct] of TStr = (sActFind, sActExtract, sActErase, sActReplace, sActPutBack);
+  ToolActDescs: array[TToolAct] of TStr = (sDescFind, sDescExtract, sDescErase, sDescReplace, sDescPutBack);
+
+// "game.pak" -> "game (modified).pak": the copy an in-place tool works on
+function CopyName(const F: string): string;
+begin
+  Result := ChangeFileExt(F, '') + ' (modified)' + ExtractFileExt(F);
+end;
 
 function Quote(const S: string): string;
 begin
@@ -565,6 +601,221 @@ begin
   AnReport.Font.Name := MonoFont;
 end;
 
+procedure TMainForm.BuildTools(Tab: TTabSheet);
+var
+  P: TPanel;
+  Lb: TLabel;
+  A: TToolAct;
+  F: TToolField;
+const
+  Modes: array[TToolField] of TFieldMode = (fmFolder, fmFolder, fmFolder, fmOpen, fmOpen, fmFolder, fmSave);
+begin
+  Tab.ChildSizing.LeftRightSpacing := 10;
+  Tab.ChildSizing.TopBottomSpacing := 8;
+  P := TPanel.Create(Self);
+  P.Parent := Tab;
+  P.Align := alTop;
+  Stack(P);
+  P.BevelOuter := bvNone;
+  P.AutoSize := True;
+  P.BorderSpacing.Bottom := 4;
+  Lb := TLabel.Create(Self);
+  Lb.Parent := P;
+  Lb.Align := alLeft;
+  Lb.Layout := tlCenter;
+  Lb.BorderSpacing.Right := 8;
+  Lb.Caption := L(sWhatToDo);
+  ToolBox := TComboBox.Create(Self);
+  ToolBox.Parent := P;
+  ToolBox.Align := alClient;
+  ToolBox.Style := csDropDownList;
+  for A := Low(TToolAct) to High(TToolAct) do
+    ToolBox.Items.Add(L(ToolActNames[A]));
+  ToolBox.ItemIndex := 0;
+  ToolBox.OnChange := @ToolActChange;
+  ToolDesc := TLabel.Create(Self);
+  ToolDesc.Parent := Tab;
+  ToolDesc.Align := alTop;
+  Stack(ToolDesc);
+  ToolDesc.WordWrap := True;
+  ToolDesc.BorderSpacing.Bottom := 8;
+  // one row per field, in an order that suits every action; ToolActChange
+  // shows the ones the action uses and names them
+  for F := Low(TToolField) to High(TToolField) do
+  begin
+    P := TPanel.Create(Self);
+    P.Parent := Tab;
+    P.Align := alTop;
+    Stack(P);
+    P.BevelOuter := bvNone;
+    P.AutoSize := True;
+    P.BorderSpacing.Bottom := 6;
+    ToolRows[F].Panel := P;
+    ToolRows[F].Mode := Modes[F];
+    ToolRows[F].Lbl := TLabel.Create(Self);
+    ToolRows[F].Lbl.Parent := P;
+    ToolRows[F].Lbl.Align := alTop;
+    Stack(ToolRows[F].Lbl);
+    ToolRows[F].Lbl.BorderSpacing.Bottom := 2;
+    ToolRows[F].Btn := TButton.Create(Self);
+    ToolRows[F].Btn.Parent := P;
+    ToolRows[F].Btn.Align := alRight;
+    ToolRows[F].Btn.AutoSize := True;
+    ToolRows[F].Btn.BorderSpacing.Left := 4;
+    ToolRows[F].Btn.Tag := Ord(F);
+    if Modes[F] = fmFolder then
+      ToolRows[F].Btn.Caption := L(sFolder)
+    else
+      ToolRows[F].Btn.Caption := L(sBrowse);
+    ToolRows[F].Btn.OnClick := @ToolBrowseClick;
+    ToolRows[F].Ed := TEdit.Create(Self);
+    ToolRows[F].Ed.Parent := P;
+    ToolRows[F].Ed.Align := alClient;
+    ToolRows[F].Ed.OnChange := @AnyChange;
+    if F = tfFile then
+    begin
+      // right under the file: work on a copy (the default)
+      KeepBox := TCheckBox.Create(Self);
+      KeepBox.Parent := Tab;
+      KeepBox.Align := alTop;
+      Stack(KeepBox);
+      KeepBox.Checked := True;
+      // shows or hides the warning, which moves the rows: reorder
+      KeepBox.OnChange := @ToolActChange;
+      InPlaceLbl := TLabel.Create(Self);
+      InPlaceLbl.Parent := Tab;
+      InPlaceLbl.Align := alTop;
+      Stack(InPlaceLbl);
+      InPlaceLbl.Font.Style := [fsBold];
+      InPlaceLbl.Caption := L(sInPlace);
+      InPlaceLbl.BorderSpacing.Bottom := 6;
+    end;
+  end;
+  ToolActChange(nil);
+end;
+
+function TMainForm.ToolAct: TToolAct;
+begin
+  Result := TToolAct(ToolBox.ItemIndex);
+end;
+
+function TMainForm.ToolInPlace: Boolean;
+begin
+  Result := ToolAct in [taErase, taReplace, taPutBack];
+end;
+
+// the file the action changes: the copy when "keep the original" is ticked
+function TMainForm.ToolTarget: string;
+begin
+  Result := ToolRows[tfFile].Ed.Text;
+  if ToolInPlace and KeepBox.Checked and (Result <> '') then
+    Result := CopyName(Result);
+end;
+
+procedure TMainForm.ToolActChange(Sender: TObject);
+const
+  Uses_: array[TToolAct] of set of TToolField = (
+    [tfStreams, tfFile, tfMapOut],            // find
+    [tfMapIn, tfFile, tfOutFolder],           // extract
+    [tfStreams, tfFile, tfMapOut],            // erase
+    [tfOld, tfNew, tfFile, tfMapOut],         // replace
+    [tfMapIn, tfStreams, tfFile]);            // put back
+  Names: array[TToolField] of TStr = (sFStreams, sFOldFolder, sFNewFolder, sFMapIn,
+    sFOriginal, sFOutFolder, sFMapOut);
+  // display order: fields (Ord of TToolField), -1 the "keep the original"
+  // box, -2 the in-place warning
+  Order: array[TToolAct] of array[0..5] of Integer = (
+    (Ord(tfStreams), Ord(tfFile), Ord(tfMapOut), 99, 99, 99),
+    (Ord(tfMapIn), Ord(tfFile), Ord(tfOutFolder), 99, 99, 99),
+    (Ord(tfStreams), Ord(tfFile), -1, -2, Ord(tfMapOut), 99),
+    (Ord(tfOld), Ord(tfNew), Ord(tfFile), -1, -2, Ord(tfMapOut)),
+    (Ord(tfMapIn), Ord(tfStreams), Ord(tfFile), -1, -2, 99));
+var
+  F: TToolField;
+  A: TToolAct;
+  I, T: Integer;
+begin
+  A := ToolAct;
+  ToolDesc.Caption := L(ToolActDescs[A]);
+  for F := Low(TToolField) to High(TToolField) do
+  begin
+    ToolRows[F].Panel.Visible := F in Uses_[A];
+    ToolRows[F].Lbl.Caption := L(Names[F]);
+  end;
+  if ToolInPlace then
+    ToolRows[tfFile].Lbl.Caption := L(sFTarget);
+  KeepBox.Visible := ToolInPlace;
+  InPlaceLbl.Visible := ToolInPlace and not KeepBox.Checked;
+  // the rows in this action's order (LCL puts a row shown again at the end)
+  ToolDesc.Parent.DisableAlign;
+  try
+    T := ToolDesc.Top;
+    for I := 0 to High(Order[A]) do
+    begin
+      if Order[A][I] = 99 then
+        break;
+      Inc(T, 10);
+      case Order[A][I] of
+        -1: KeepBox.Top := T;
+        -2: InPlaceLbl.Top := T;
+      else
+        ToolRows[TToolField(Order[A][I])].Panel.Top := T;
+      end;
+    end;
+  finally
+    ToolDesc.Parent.EnableAlign;
+  end;
+  RefreshCommand;
+end;
+
+procedure TMainForm.ToolBrowseClick(Sender: TObject);
+var
+  F: TToolField;
+  O: TOpenDialog;
+  SD: TSaveDialog;
+  D: TSelectDirectoryDialog;
+begin
+  F := TToolField(TButton(Sender).Tag);
+  case ToolRows[F].Mode of
+    fmFolder:
+      begin
+        D := TSelectDirectoryDialog.Create(Self);
+        try
+          if D.Execute then
+            ToolRows[F].Ed.Text := D.FileName;
+        finally
+          D.Free;
+        end;
+      end;
+    fmSave:
+      begin
+        SD := TSaveDialog.Create(Self);
+        try
+          SD.Filter := L(sFilterMap);
+          SD.DefaultExt := 'map';
+          if SD.Execute then
+            ToolRows[F].Ed.Text := SD.FileName;
+        finally
+          SD.Free;
+        end;
+      end;
+  else
+    begin
+      O := TOpenDialog.Create(Self);
+      try
+        if F = tfMapIn then
+          O.Filter := L(sFilterMap)
+        else
+          O.Filter := L(sFilterAll);
+        if O.Execute then
+          ToolRows[F].Ed.Text := O.FileName;
+      finally
+        O.Free;
+      end;
+    end;
+  end;
+end;
+
 procedure TMainForm.BuildBottom;
 var
   P, Row: TPanel;
@@ -668,6 +919,9 @@ begin
   T := Pages.AddTabSheet;
   T.Caption := L(sTabAnalyze);
   BuildAnalyze(T);
+  T := Pages.AddTabSheet;
+  T.Caption := L(sTabTools);
+  BuildTools(T);
   FUpdating := False;
   MarkMissing;
 end;
@@ -675,6 +929,7 @@ end;
 function TMainForm.SaveState: TState;
 var
   I: Integer;
+  F: TToolField;
 begin
   Result.Valid := True;
   Result.Page := Pages.ActivePageIndex;
@@ -699,11 +954,16 @@ begin
   Result.Adv := AdvToggle.Checked;
   Result.ThreadsAuto := ThreadsAuto.Checked;
   Result.UnThreadsAuto := UnThreadsAuto.Checked;
+  Result.ToolAct := ToolBox.ItemIndex;
+  for F := Low(TToolField) to High(TToolField) do
+    Result.ToolText[F] := ToolRows[F].Ed.Text;
+  Result.Keep := KeepBox.Checked;
 end;
 
 procedure TMainForm.LoadState(const S: TState);
 var
   I: Integer;
+  F: TToolField;
 begin
   FUpdating := True;
   try
@@ -727,9 +987,14 @@ begin
     AdvBox.Visible := S.Adv;
     ThreadsAuto.Checked := S.ThreadsAuto;
     UnThreadsAuto.Checked := S.UnThreadsAuto;
+    ToolBox.ItemIndex := S.ToolAct;
+    for F := Low(TToolField) to High(TToolField) do
+      ToolRows[F].Ed.Text := S.ToolText[F];
+    KeepBox.Checked := S.Keep;
   finally
     FUpdating := False;
   end;
+  ToolActChange(nil);
 end;
 
 constructor TMainForm.Create(TheOwner: TComponent);
@@ -910,6 +1175,41 @@ begin
         Result.Add(UnIn.Text);
         Result.Add(UnOut.Text);
       end;
+    jkTool:
+      case ToolAct of
+        taFind, taErase:
+          begin
+            if ToolAct = taFind then Result.Add('find') else Result.Add('erase');
+            Result.Add(ToolRows[tfStreams].Ed.Text);
+            Result.Add(ToolTarget);
+            if Trim(ToolRows[tfMapOut].Ed.Text) <> '' then
+              Result.Add(ToolRows[tfMapOut].Ed.Text);
+          end;
+        taExtract:
+          begin
+            Result.Add('extract');
+            Result.Add(ToolRows[tfMapIn].Ed.Text);
+            Result.Add(ToolTarget);
+            Result.Add(ToolRows[tfOutFolder].Ed.Text);
+          end;
+        taReplace:
+          begin
+            Result.Add('replace');
+            Result.Add(ToolRows[tfOld].Ed.Text);
+            Result.Add(ToolRows[tfNew].Ed.Text);
+            Result.Add(ToolTarget);
+            if Trim(ToolRows[tfMapOut].Ed.Text) <> '' then
+              Result.Add(ToolRows[tfMapOut].Ed.Text);
+          end;
+        taPutBack:
+          begin
+            // decode with a map: ytool decode map streams original
+            Result.Add('decode');
+            Result.Add(ToolRows[tfMapIn].Ed.Text);
+            Result.Add(ToolRows[tfStreams].Ed.Text);
+            Result.Add(ToolTarget);
+          end;
+      end;
     jkAnalyze, jkDetect:
       begin
         Result.Add('analyze');
@@ -933,9 +1233,12 @@ begin
   case Pages.ActivePageIndex of
     0: K := jkPack;
     1: K := jkUnpack;
+    2: K := jkAnalyze;
   else
-    K := jkAnalyze;
+    K := jkTool;
   end;
+  if (K = jkTool) and (ToolBox = nil) then
+    exit;
   A := Args(K);
   try
     S := 'ytool';
@@ -949,9 +1252,15 @@ begin
     case K of
       jkPack: StartBtn.Caption := L(sBtnPack);
       jkUnpack: StartBtn.Caption := L(sBtnUnpack);
+      jkTool: StartBtn.Caption := L(sBtnRun);
     else
       StartBtn.Caption := L(sBtnAnalyze);
     end;
+  if KeepBox <> nil then
+    if Trim(ToolRows[tfFile].Ed.Text) = '' then
+      KeepBox.Caption := Format(L(sKeepOriginal), ['...'])
+    else
+      KeepBox.Caption := Format(L(sKeepOriginal), [ExtractFileName(CopyName(ToolRows[tfFile].Ed.Text))]);
   Threads.Enabled := not ThreadsAuto.Checked;
   UnThreads.Enabled := not UnThreadsAuto.Checked;
 end;
@@ -1111,6 +1420,11 @@ begin
       Proc.Terminate(1);
     exit;
   end;
+  if Pages.ActivePageIndex = 3 then
+  begin
+    StartTool;
+    exit;
+  end;
   case Pages.ActivePageIndex of
     0: K := jkPack;
     1: K := jkUnpack;
@@ -1149,6 +1463,76 @@ begin
   RunJob(K, A, OutP, PathSize(InP));
 end;
 
+// the Tools page: every field the action shows is needed but the map to
+// write; an in-place action on "keep the original" first copies the file.
+// What the window made itself (that copy, a new map) is what a cancelled or
+// failed job removes, never the user's own file.
+procedure TMainForm.StartTool;
+var
+  F: TToolField;
+  Src, Dst, Made: string;
+  A: TToolAct;
+  InS, OutS: TFileStream;
+begin
+  A := ToolAct;
+  for F := Low(TToolField) to High(TToolField) do
+    if ToolRows[F].Panel.Visible and (F <> tfMapOut) and (Trim(ToolRows[F].Ed.Text) = '') then
+    begin
+      MessageDlg(L(sChooseFirst) + ' (' + ToolRows[F].Lbl.Caption + ')', mtInformation, [mbOK], 0);
+      exit;
+    end;
+  Src := ToolRows[tfFile].Ed.Text;
+  if not FileExists(Src) then
+  begin
+    MessageDlg(L(sChooseFirst) + ' (' + ToolRows[tfFile].Lbl.Caption + ')', mtInformation, [mbOK], 0);
+    exit;
+  end;
+  Made := '';
+  if ToolRows[tfMapOut].Panel.Visible and (Trim(ToolRows[tfMapOut].Ed.Text) <> '') then
+  begin
+    Dst := ToolRows[tfMapOut].Ed.Text;
+    if FileExists(Dst) then
+      if MessageDlg(Format(L(sExists), [Dst]), mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
+        exit
+      else
+        DeleteFile(Dst);
+    Made := Dst;
+  end;
+  if A = taExtract then
+    ForceDirectories(ToolRows[tfOutFolder].Ed.Text);
+  if ToolInPlace and KeepBox.Checked then
+  begin
+    Dst := ToolTarget;
+    if FileExists(Dst) then
+      if MessageDlg(Format(L(sExists), [Dst]), mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
+        exit;
+    Status.Caption := L(sCopying);
+    Application.ProcessMessages;
+    try
+      InS := TFileStream.Create(Src, fmOpenRead or fmShareDenyWrite);
+      try
+        OutS := TFileStream.Create(Dst, fmCreate);
+        try
+          OutS.CopyFrom(InS, 0);
+        finally
+          OutS.Free;
+        end;
+      finally
+        InS.Free;
+      end;
+    except
+      on E: Exception do
+      begin
+        Status.Caption := E.Message;
+        exit;
+      end;
+    end;
+    // the copy is the window's: removed if the job does not finish
+    Made := Dst;
+  end;
+  RunJob(jkTool, Args(jkTool), Made, 0);
+end;
+
 procedure TMainForm.RunJob(Kind: TJobKind; A: TStringList; const OutPath: string; Total: Int64);
 begin
   try
@@ -1171,7 +1555,7 @@ begin
       AnReport.Clear;
     Bar.Position := 0;
     Bar.Style := pbstNormal;
-    if Kind in [jkAnalyze, jkDetect] then
+    if Kind in [jkAnalyze, jkDetect, jkTool] then
       Bar.Style := pbstMarquee;
     SetRunning(True);
     Proc.Execute;
@@ -1201,6 +1585,7 @@ begin
       jkPack: Status.Caption := L(sPacking);
       jkUnpack: Status.Caption := L(sUnpacking);
       jkDetect: Status.Caption := L(sTrying);
+      jkTool: Status.Caption := L(sWorking);
     else
       Status.Caption := L(sAnalyzing);
     end;
@@ -1346,7 +1731,7 @@ begin
     Status.Caption := L(sCancelled);
     Log.Lines.Add(L(sCancelled));
     // no half-written output left behind
-    if (Kind in [jkPack, jkUnpack]) and FileExists(JobOutput) then
+    if (Kind in [jkPack, jkUnpack, jkTool]) and (JobOutput <> '') and FileExists(JobOutput) then
       DeleteFile(JobOutput);
   end
   else if ExitCode = 0 then
@@ -1376,6 +1761,12 @@ begin
           else
             Status.Caption := L(sNothingHelps);
         end;
+      jkTool:
+        begin
+          Status.Caption := L(sDone);
+          if (JobOutput <> '') and FileExists(JobOutput) then
+            Log.Lines.Add(L(sSavedAs) + JobOutput);
+        end;
     else
       Status.Caption := L(sDone);
     end;
@@ -1385,7 +1776,7 @@ begin
     Bar.Position := 0;
     Status.Caption := Format(L(sFailed), [ExitCode]);
     // a failed job leaves no half-written output behind
-    if (Kind in [jkPack, jkUnpack]) and FileExists(JobOutput) then
+    if (Kind in [jkPack, jkUnpack, jkTool]) and (JobOutput <> '') and FileExists(JobOutput) then
       DeleteFile(JobOutput);
   end;
 end;

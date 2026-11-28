@@ -11,6 +11,10 @@ cancelled, and the window never freezes.
 - **Unpack**: a `.ytp` in, the original out (never suggested over an
   existing file).
 - **Analyze**: the full `ytool analyze` report.
+- **Tools**: find, extract, erase, replace, and put erased files back
+  (`decode` with a map), each with a plain description and only the fields
+  it needs. Erase, replace and put back change the file itself: by default
+  they work on a copy ("name (modified).ext") and leave the original alone.
 
 In English, Spanish, Portuguese and Russian (`gui/GuiLang.pas`): the
 system's language at first, then the one chosen at the top right, kept in
