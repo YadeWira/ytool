@@ -38,7 +38,7 @@ summary. Redirected to a file or a pipe they print only the summary, as plain te
 |---|---|---|
 | deflate (zlib, raw) | `zlib`, `libdeflate`, `preflate` | zlib (1.4 in the Windows builds), [libdeflate](https://github.com/ebiggers/libdeflate) 1.26, preflate |
 | PNG | `png` | zlib + preflate |
-| JPEG, JPEG-LS, JPEG 2000 | `pja` | [PJA](https://github.com/YadeWira/PJA) 0.9.14 |
+| JPEG, JPEG-LS, JPEG 2000 | `pja` | [PJA](https://github.com/YadeWira/PJA) 0.9.15 |
 | JPEG | `brunsli` | brunsli |
 | LZ4 frames / raw blocks | `lz4f` / `lz4`, `lz4hc` | lz4 1.11.1 (raw blocks need their size: `-mlz4:s64kb`) |
 | Zstandard | `zstd` | zstd 1.6.0 |

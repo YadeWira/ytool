@@ -152,12 +152,11 @@ todo lo posible dentro, y `ytool-<os>-<arch>-plugins` (`-dYTOOL_PLUGINS`) que ca
 luego las de C++) de su biblioteca. Los códecs chicos (zlib, lz4, zstd, libdeflate, lzlib, fast-lzma2,
 OSREP) van dentro en las dos. Mismos `.ytp`.
 
-**PJA** 0.9.14 también va dentro (0.9.9g): es FreePascal como ytool, así que no se enlaza la librería
+**PJA** 0.9.15 también va dentro (0.9.9g): es FreePascal como ytool, así que no se enlaza la librería
 sino sus unidades y objetos C, compilados con sus propias opciones (`contrib/build-pja.sh`; en Windows
 las unidades las compila `winbuild*.ps1` con su FPC). Mismos bytes que el `libpja` publicado en Linux y
 Windows, x64 y x86 (25 de 25 imágenes). Coordinado con el agente `pja`: su 0.9.15 trae
-`pas/pjaembed.pas` con esas funciones (hoy `contrib/pja/PjaBuiltin.pas` las copia de su `pjalib.pas`);
-al salir, ytool pasa a usarla.
+`pas/pjaembed.pas` con esas funciones, hecho para esto, y ytool la usa (mismos bytes que 0.9.14).
 
 **preflate y brunsli** (C++) van también en la variante completa (0.9.9g), pero no enlazadas: su
 runtime de C++ (libstdc++, excepciones, constructores globales) no se enlaza bien en un programa de FPC.

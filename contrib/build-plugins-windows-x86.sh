@@ -142,9 +142,9 @@ fetch_lzo   # checked against its SHA-256 (pin-repo.sh)
 # The library is PJA's released build (FreePascal plus C), downloaded and
 # checked against the SHA-256 in that release's SHA256SUMS; the version is
 # spelled once.
-PJA_VER="0.9.14"
+PJA_VER="0.9.15"
 PJA_ASSET="pja-${PJA_VER}-lib-windows-x86.zip"
-PJA_SHA256="36a3bde0e0546cb5de65a765ed4f51f028a108515b907682eed3b1c0c14ba4ac"
+PJA_SHA256="d1a7cc56b34352807f3da6cdf3ceef4275746a337878b084b5f19c32905b59e5"
 echo "==> PJA (pja-x86.dll)"
 if curl -sfL -o "$CSRC/$PJA_ASSET" \
     "https://github.com/YadeWira/PJA/releases/download/v${PJA_VER}/$PJA_ASSET" \

@@ -6,7 +6,7 @@ ytool.exe            el programa (precomp, decode, extract, erase, execute, find
                      van dentro: zlib 1.4 (-mzlib, -mpng), lz4 1.11.1 (-mlz4*),
                      libdeflate 1.26 (-mlibdeflate), lzlib 1.16 (-mlzip), zstd 1.6.0
                      (-mzstd), fast-lzma2 1.2.0 (compresion final, -l#), FLAC (-mflac),
-                     WavPack (-mwavpack), PJA 0.9.14 (JPEG, JPEG-LS, JPEG 2000: -mpja),
+                     WavPack (-mwavpack), PJA 0.9.15 (JPEG, JPEG-LS, JPEG 2000: -mpja),
                      y las DLL de preflate (-mpreflate, -mpng) y brunsli (-mbrunsli),
                      comprimidas: al usarlas las escribe en un temporal que borra al salir
 lzo2.dll             LZO 2.10 (-mlzo1x, -mlzo1c, -mlzo2a); GPL-2.0, por eso aparte
