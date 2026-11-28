@@ -65,3 +65,4 @@ xtool_*.7z
 /ytool-x86-plugins.exe
 .fpcout-plugins/
 contrib/pja/out/
+contrib/embedded/

@@ -34,8 +34,8 @@ found, and no grant of rights should be read into the silence.
 
 | Component | Source | Author | Terms |
 |---|---|---|---|
-| preflate | `contrib/preflate/`, github.com/deus-libri/preflate | Dirk Steinke | Apache 2.0 |
-| brunsli | github.com/google/brunsli | Google LLC | MIT |
+| preflate | `contrib/preflate/`, github.com/deus-libri/preflate. Since 0.9.9g the full build carries this same library inside the binary, compressed (resource, `contrib/build-embedded.sh`, `common/EmbeddedLib.pas`), and loads it from memory when used | Dirk Steinke | Apache 2.0 (its NOTICE/licence travel with ytool's THIRD_PARTY) |
+| brunsli | github.com/google/brunsli. Carried inside the full build the same way as preflate (0.9.9g) | Google LLC | MIT |
 | LZO | oberhumer.com, lzo-2.10 (SHA-256 checked; shipped on Linux too since 0.9.9f) | Markus F.X.J. Oberhumer | **GPL 2.0**. The shipped `lzo2` library is GPL: whoever redistributes it must also offer its source (the unmodified 2.10 tarball). Kept a separate library on purpose: linked into the MIT `ytool` binary it would make the whole binary a GPL work. |
 
 ## Not included: SREP

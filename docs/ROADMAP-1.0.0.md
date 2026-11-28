@@ -159,7 +159,14 @@ Windows, x64 y x86 (25 de 25 imágenes). Coordinado con el agente `pja`: su 0.9.
 `pas/pjaembed.pas` con esas funciones (hoy `contrib/pja/PjaBuiltin.pas` las copia de su `pjalib.pas`);
 al salir, ytool pasa a usarla.
 
-Faltan: las de C++ (preflate, brunsli) y LZO→plzo.
+**preflate y brunsli** (C++) van también en la variante completa (0.9.9g), pero no enlazadas: su
+runtime de C++ (libstdc++, excepciones, constructores globales) no se enlaza bien en un programa de FPC.
+Van **dentro del binario como recurso**: la misma biblioteca de los paquetes `-plugins`, comprimida con
+zstd (`contrib/build-embedded.sh`), que `common/EmbeddedLib.pas` carga de memoria la primera vez que un
+stream la necesita (Linux: memfd, sin archivo; Windows: un temporal que borra al salir). Mismos bytes
+que las bibliotecas de 0.9.9f (brunsli 25 de 25, preflate 14 de 14, Linux y Windows x64).
+
+Con eso, la variante completa lleva todo salvo **LZO** (GPL), que espera a plzo.
 **zstd y fast-lzma2 usan hilos propios** (zstd con `ZSTD_MULTITHREAD`, necesario para reproducir frames
 que el CLI escribe con un worker): en Linux van sobre pthreads sin problema, pero en Windows sus hilos
 nacerían fuera de FPC y pedirían memoria al heap de FPC por los shims de malloc; hace falta crear esos

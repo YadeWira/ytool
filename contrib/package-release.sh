@@ -65,14 +65,16 @@ trap 'rm -rf "$STAGE"' EXIT
 # el script aborta -- que es como se detecta una DLL que nadie empaqueto.
 # Dos variantes (0.9.9g): ytool-<os>-<arch> con FLAC y WavPack dentro, y
 # ytool-<os>-<arch>-plugins (-dYTOOL_PLUGINS) que los carga de su biblioteca;
-# lo mismo PJA desde 0.9.9g.
+# lo mismo PJA desde 0.9.9g, y preflate y brunsli (C++), que la variante
+# completa lleva incrustados (common/EmbeddedLib.pas). Solo LZO va siempre
+# aparte (GPL).
 # Las demas bibliotecas (C++, LZO por GPL) van al lado en las dos.
-LINUX_FILES="ytool libbrunsli.so libpreflate.so liblzo2.so"
-LINUX_FILES_PLUGINS="$LINUX_FILES libpja.so libFLAC.so libwavpack.so"
+LINUX_FILES="ytool liblzo2.so"
+LINUX_FILES_PLUGINS="$LINUX_FILES libbrunsli.so libpreflate.so libpja.so libFLAC.so libwavpack.so"
 # Programas que viajan junto a ytool.exe en los zips (OSREP para -ddo, MIT)
 WIN_EXES=""   # 0.9.9f: OSREP is built into ytool (imports/OsrepLib.pas)
-WIN_DLLS="lzo2 brunsli preflate_dll"
-WIN_DLLS_PLUGINS="$WIN_DLLS pja libFLAC_dynamic wavpackdll"
+WIN_DLLS="lzo2"
+WIN_DLLS_PLUGINS="$WIN_DLLS brunsli preflate_dll pja libFLAC_dynamic wavpackdll"
 
 # DLLs del sistema que Windows trae de fabrica. Cualquier otra cosa en la tabla
 # de imports es una dependencia que el usuario no tiene.
@@ -96,6 +98,7 @@ ok "commit $COMMIT"
 step "build linux"
 bash contrib/build-native-linux.sh  >/dev/null 2>&1 || die "build-native-linux.sh fallo"
 bash contrib/build-plugins-linux.sh >/dev/null 2>&1 || die "build-plugins-linux.sh fallo"
+bash contrib/build-embedded.sh linux.x64 >/dev/null || die "build-embedded.sh fallo"
 mkdir -p .fpcout
 fpc -Mdelphi -Sg -O2 -FU.fpcout -Fucompat -Fucommon -Fuprecompressor -Fuio \
     -Fuimports -Fusources -Fucontrib/mORMot -Fucontrib/LZ4Delphi -Fucontrib/ZSTD4Delphi \

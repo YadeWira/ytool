@@ -4,6 +4,9 @@ interface
 
 uses
   dynlibs,
+{$IFDEF LINUX}
+  BaseUnix, syscall,
+{$ENDIF}
 {$IFDEF MSWINDOWS}
   Windows, Character,
 {$ENDIF}
@@ -72,10 +75,58 @@ begin
   FImageSize := 0;
 end;
 
+{$IFDEF LINUX}
+// 0.9.9g: on Linux a library loaded from memory (the ones built into ytool's
+// full build, EmbeddedLib) goes through an anonymous memory file, no file on
+// disk: memfd_create by its syscall number (glibc has the wrapper only since
+// 2.27), dlopen of /proc/self/fd/<n>. False when the kernel lacks it (< 3.17).
+function LoadFromMemfd(Data: Pointer; Size: NativeInt; out H: TLibHandle): Boolean;
+const
+{$IFDEF CPUX86_64}
+  SYS_MEMFD_CREATE = 319;
+{$ELSE}
+  SYS_MEMFD_CREATE = 356;
+{$ENDIF}
+  ANAME: PAnsiChar = 'ytool-lib';
+var
+  fd: TSysResult;
+  done, w: NativeInt;
+begin
+  Result := False;
+  H := NilHandle;
+  fd := Do_SysCall(SYS_MEMFD_CREATE, TSysParam(ANAME), 0);
+  if fd < 0 then
+    exit;
+  done := 0;
+  while done < Size do
+  begin
+    w := fpWrite(cint(fd), PByte(Data)[done], Size - done);
+    if w <= 0 then
+      break;
+    Inc(done, w);
+  end;
+  if done = Size then
+    H := dynlibs.LoadLibrary('/proc/self/fd/' + IntToStr(fd));
+  // the mapping keeps the image; the descriptor is no longer needed
+  fpClose(cint(fd));
+  Result := H <> NilHandle;
+end;
+{$ENDIF}
+
 { Carga desde memoria: escribe la imagen a un archivo temporal y la carga desde
-  ahi (multiplataforma, en lugar del antiguo MemoryModule de Windows). }
+  ahi (multiplataforma, en lugar del antiguo MemoryModule de Windows); en Linux,
+  antes, desde un memfd (sin archivo). }
 procedure TLibImport.LoadFromTemp;
 begin
+{$IFDEF LINUX}
+  if LoadFromMemfd(FDLLStream.Memory, FDLLStream.Size, FDLLHandle) then
+  begin
+    FDLLLoaded := True;
+    FImagePtr := FDLLStream.Memory;
+    FImageSize := FDLLStream.Size;
+    exit;
+  end;
+{$ENDIF}
   FTempFile := GetTempFileName('', 'ytl');
   FDLLStream.SaveToFile(FTempFile);
   FDLLHandle := dynlibs.LoadLibrary(FTempFile);

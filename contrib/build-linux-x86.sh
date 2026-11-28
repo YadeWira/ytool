@@ -32,6 +32,8 @@ echo "==> C objects (i386)"
 ARCH=x86 bash contrib/build-native-linux.sh >/dev/null
 echo "==> codec libraries (i386)"
 ARCH=x86 OUT="$OUT" bash contrib/build-plugins-linux.sh | grep -E 'OK ->|fallo|fail' || true
+echo "==> embedded libraries (i386)"
+bash contrib/build-embedded.sh linux.x86
 
 printf 'void __libc_csu_init(void) {}\nvoid __libc_csu_fini(void) {}\n' > "$OUT/csu.c"
 gcc -m32 -O2 -c "$OUT/csu.c" -o "$OUT/csu.o"

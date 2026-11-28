@@ -6,16 +6,17 @@ ytool.exe            el programa (precomp, decode, extract, erase, execute, find
                      van dentro: zlib 1.4 (-mzlib, -mpng), lz4 1.11.1 (-mlz4*),
                      libdeflate 1.26 (-mlibdeflate), lzlib 1.16 (-mlzip), zstd 1.6.0
                      (-mzstd), fast-lzma2 1.2.0 (compresion final, -l#), FLAC (-mflac),
-                     WavPack (-mwavpack) y PJA 0.9.14 (JPEG, JPEG-LS, JPEG 2000: -mpja)
+                     WavPack (-mwavpack), PJA 0.9.14 (JPEG, JPEG-LS, JPEG 2000: -mpja),
+                     y las DLL de preflate (-mpreflate, -mpng) y brunsli (-mbrunsli),
+                     comprimidas: al usarlas las escribe en un temporal que borra al salir
 lzo2.dll             LZO 2.10 (-mlzo1x, -mlzo1c, -mlzo2a); GPL-2.0, por eso aparte
-brunsli.dll          brunsli: JPEG, alternativa a PJA (-mbrunsli)
-preflate_dll.dll     preflate: deflate de cualquier compresor (-mpreflate)
 
 Sin una DLL, su codec no hace nada: guarda los streams tal cual, sin error.
 Las DLL solo importan DLL del sistema (KERNEL32, msvcrt, y user32/oleaut32 en pja.dll).
 
-El paquete ytool-windows-*-plugins es el mismo ytool con FLAC, WavPack y PJA aparte,
-como libFLAC_dynamic.dll, wavpackdll.dll y pja.dll junto a ytool.exe. Los dos leen y escriben los
+El paquete ytool-windows-*-plugins es el mismo ytool con FLAC, WavPack, PJA, preflate
+y brunsli aparte, como libFLAC_dynamic.dll, wavpackdll.dll, pja.dll, preflate_dll.dll
+y brunsli.dll junto a ytool.exe. Los dos leen y escriben los
 mismos .ytp.
 
 x86 y x64 escriben los mismos bytes: un .ytp hecho en una se decodifica en la otra.

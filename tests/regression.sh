@@ -69,6 +69,7 @@ if [ "${NO_BUILD:-0}" != "1" ]; then
   echo "-- building ytool (linux) --"
   NATIVE_LOG="$(bash contrib/build-native-linux.sh 2>&1)" \
     || { echo "native build FAILED:"; echo "$NATIVE_LOG"; exit 3; }
+  bash contrib/build-embedded.sh linux.x64 >/dev/null
   mkdir -p .fpcout
   FPC_LOG="$(fpc -Mdelphi -Sg -O2 -FU.fpcout -Fucompat -Fucommon -Fuprecompressor -Fuio \
     -Fuimports -Fusources -Fucontrib/mORMot -Fucontrib/LZ4Delphi -Fucontrib/ZSTD4Delphi \
@@ -352,8 +353,9 @@ if [ -x "$XTOOL" ]; then
   # antes de empezar y el error nombra la biblioteca (era "Error in the
   # method 'pja'"). ytool solo en una carpeta, sin libpreflate (PJA va
   # dentro desde 0.9.9g; preflate sigue aparte en las dos variantes).
+  # Solo con plugins: la variante completa lleva preflate dentro (0.9.9g).
   gp="$ROOT/tests/golden/0.9.9e/preflate_l3.ytp"
-  if [ -f "$gp" ] && [ "$(uname -s)" = Linux ]; then
+  if [ -f "$gp" ] && [ "$(uname -s)" = Linux ] && [ "${YTOOL_PLUGINS:-0}" = 1 ]; then
     NL="$CL/nolib"; mkdir -p "$NL"; cp "$XABS" "$NL/"
     "$NL/$(basename "$XABS")" decode "$gp" "$CL/p.out" > "$CL/o5" 2>&1; r=$?
     { [ $r = 1 ] && grep -q "whose library" "$CL/o5" && grep -q "needs 'preflate'" "$CL/o5"; } || { cok=0; why="$why biblioteca-faltante($r)"; }
@@ -1043,7 +1045,8 @@ if [ -x "$XTOOL" ] && [ -d "$ROOT/tests/golden/0.9.9e" ]; then
   # FLAC, WavPack y PJA van dentro desde 0.9.9g, salvo en la variante con plugins
   # (YTOOL_PLUGINS=1, el binario de -dYTOOL_PLUGINS)
   SOLO="zlib_l3 zlib_many_t4_l3 raw_deflate_l3 libdeflate_l3 zstd_l3 lz4f_l3 lz4f_fast_l3 lzma_l3 lzip_l3 dedup_osrep_l3"
-  [ "${YTOOL_PLUGINS:-0}" = 1 ] || SOLO="$SOLO flac_l3 wavpack_l3 pja_jpeg_l3 pja_j2k_l3"
+  # (y preflate y brunsli, incrustados: common/EmbeddedLib.pas)
+  [ "${YTOOL_PLUGINS:-0}" = 1 ] || SOLO="$SOLO flac_l3 wavpack_l3 pja_jpeg_l3 pja_j2k_l3 preflate_l3 png_l3 brunsli_l3 mixed_l3"
   for gname in $SOLO; do
     gline="$(grep "^$gname|" "$ROOT/tests/golden/0.9.9e/MANIFEST")" || continue
     gi="$ROOT/tests/golden/inputs/$(echo "$gline" | cut -d'|' -f2)"
@@ -1054,10 +1057,15 @@ if [ -x "$XTOOL" ] && [ -d "$ROOT/tests/golden/0.9.9e" ]; then
       sbad="$sbad $gname"
     fi
   done
-  ( cd "$SO" && ./ytool decode "$ROOT/tests/golden/0.9.9e/preflate_l3.ytp" o.out > log 2>&1 ); spf=$?
-  slog="$(cat "$SO/log")"
+  # con plugins, sin libpreflate al lado: el error la nombra. La variante
+  # completa no tiene ninguna que falte (LZO cae en la del sistema).
+  spf=1; slog="preflate"
+  if [ "${YTOOL_PLUGINS:-0}" = 1 ]; then
+    ( cd "$SO" && ./ytool decode "$ROOT/tests/golden/0.9.9e/preflate_l3.ytp" o.out > log 2>&1 ); spf=$?
+    slog="$(cat "$SO/log")"
+  fi
   if [ -z "$sbad" ] && [ $sok -gt 0 ] && [ $spf != 0 ] && echo "$slog" | grep -q "preflate" && ! echo "$slog" | grep -q "Access violation"; then
-    echo "-- ytool solo: $sok archivos de referencia con codecs incluidos, y preflate nombra su libreria: ok --"; pass=$((pass+1))
+    echo "-- ytool solo: $sok archivos de referencia con codecs incluidos (y con plugins, preflate nombra su libreria): ok --"; pass=$((pass+1))
   else
     echo "-- *** ytool solo: mal:${sbad:- (ninguno)}; preflate exit=$spf *** --"; fail=$((fail+1))
   fi
