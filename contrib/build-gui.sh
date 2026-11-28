@@ -7,7 +7,7 @@
 # here from gui/ytool-gui.manifest with fpcres, and kept in the repo.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-OUT="${1:-.}"
+OUT="$(cd "${1:-.}" && pwd)"   # absolute: FPC takes a relative -o from the source's folder
 LAZ="${LAZARUS_DIR:-$(ls -d /usr/lib/lazarus/* 2>/dev/null | sort -V | tail -1)}"
 [ -d "$LAZ/lcl/units" ] || { echo "no Lazarus LCL found (LAZARUS_DIR=<lazarus dir>)" >&2; exit 1; }
 T=x86_64-linux

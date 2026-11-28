@@ -12,6 +12,12 @@ cancelled, and the window never freezes.
   existing file).
 - **Analyze**: the full `ytool analyze` report.
 
+In English, Spanish, Portuguese and Russian (`gui/GuiLang.pas`): the
+system's language at first, then the one chosen at the top right, kept in
+`ytool-gui/ytool-gui.cfg` in the user's config folder (`%LOCALAPPDATA%` on
+Windows, `~/.config` on Linux). Changing it keeps what was filled in. What
+ytool itself prints (the log, analyze's report) stays in English.
+
 The command each page would run is always shown at the bottom, and Copy puts
 it on the clipboard. Drop a file on the window to pick it (a `.ytp` goes to
 Unpack). Cancel stops ytool and removes the half-written output.

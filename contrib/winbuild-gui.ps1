@@ -16,8 +16,9 @@ foreach ($b in $builds) {
   Remove-Item ".\$($b.out)", ".\$base" -ErrorAction SilentlyContinue
   & $b.fpc -Mobjfpc -Sh -O2 -WG "-Fu$L\lcl\units\$($b.t)" "-Fu$L\lcl\units\$($b.t)\win32" `
     "-Fu$L\components\lazutils\lib\$($b.t)" "-Fu$L\packager\units\$($b.t)" -dLCL -dLCLwin32 `
-    "-FU$fu" "-o$($b.out)" gui\ytoolgui.lpr
+    "-FU$fu" "-o$((Get-Location).Path)\$($b.out)" gui\ytoolgui.lpr
   if ($LASTEXITCODE -ne 0) { Write-Error "fpc fallo ($($b.t))"; exit 1 }
+  # -o absoluto: FPC toma uno relativo desde la carpeta del fuente (gui\).
   # FPC a veces deja el binario sin .exe
   if ((Test-Path ".\$base") -and -not (Test-Path ".\$($b.out)")) { Rename-Item ".\$base" $b.out }
   if (-not (Test-Path ".\$($b.out)")) { Write-Error "no se produjo $($b.out)"; exit 1 }

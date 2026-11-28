@@ -1,7 +1,7 @@
 unit GuiMain;
 
 { ytool-gui's window. Everything is built in code (no .lfm), laid out with
-  anchors and auto-size, so it reads as text and follows the system's font.
+  alignment and auto-size, so it reads as text and follows the system's font.
 
   Three pages:
   - Pack: a file or folder in, a .ytp out. Codecs grouped by the kind of data
@@ -10,15 +10,20 @@ unit GuiMain;
     Advanced box for the rest.
   - Unpack: a .ytp in, the original out.
   - Analyze: the whole `ytool analyze` report for a file.
-  The command line each page would run is always shown, and can be copied. }
+  The command line each page would run is always shown, and can be copied.
+
+  Texts come from GuiLang (English, Spanish, Portuguese, Russian). Changing
+  the language rebuilds the window's contents (Root) and puts back what was
+  filled in; the choice is kept in the user's config file. }
 
 {$mode objfpc}{$H+}
+{$codepage utf8}
 
 interface
 
 uses
   Classes, SysUtils, Forms, Controls, StdCtrls, ExtCtrls, ComCtrls, Dialogs,
-  Spin, Graphics, Clipbrd, Process, LCLType;
+  Spin, Graphics, Clipbrd, Process, LCLType, IniFiles, GuiLang;
 
 type
   TJobKind = (jkNone, jkPack, jkUnpack, jkAnalyze, jkDetect);
@@ -28,11 +33,23 @@ type
     Box: TCheckBox;
   end;
 
+  // what the user filled in, kept across a rebuild of the window
+  TState = record
+    Valid: Boolean;
+    Page: Integer;
+    PackIn, PackOut, Extra, UnIn, UnOut, AnIn, AnReport, Log, Status: string;
+    Ticked: string;
+    Level, Dedup, Threads, Depth, UnThreads: Integer;
+    Adv, ThreadsAuto, UnThreadsAuto: Boolean;
+  end;
+
   { TMainForm }
 
   TMainForm = class(TForm)
   private
+    Root: TPanel;
     Pages: TPageControl;
+    LangBox: TComboBox;
     // Pack
     PackIn, PackOut: TEdit;
     Codecs: array of TCodecBox;
@@ -68,10 +85,15 @@ type
     Missing: TStringList;
     FUpdating: Boolean;
     function YtoolPath: string;
+    function ConfigFile: string;
+    procedure BuildAll;
     procedure BuildPack(Tab: TTabSheet);
     procedure BuildUnpack(Tab: TTabSheet);
     procedure BuildAnalyze(Tab: TTabSheet);
     procedure BuildBottom;
+    procedure BuildTop;
+    function SaveState: TState;
+    procedure LoadState(const S: TState);
     function PathRow(AParent: TWinControl; const ACaption: string; out Ed: TEdit;
       Folder, Save: Boolean; ATag: Integer): TPanel;
     procedure BrowseClick(Sender: TObject);
@@ -80,6 +102,8 @@ type
     procedure PackInChange(Sender: TObject);
     procedure UnInChange(Sender: TObject);
     procedure AdvToggleClick(Sender: TObject);
+    procedure LangChange(Sender: TObject);
+    procedure Rebuild(Data: PtrInt);
     procedure DetectClick(Sender: TObject);
     procedure CopyClick(Sender: TObject);
     procedure StartClick(Sender: TObject);
@@ -90,10 +114,11 @@ type
     procedure RefreshCommand;
     procedure RunJob(Kind: TJobKind; A: TStringList; const OutPath: string; Total: Int64);
     procedure EndJob(ExitCode: Integer);
-    procedure HandleLine(const L: string);
-    procedure ApplyRecommendation(const L: string);
+    procedure HandleLine(const Line: string);
+    procedure ApplyRecommendation(const Line: string);
     procedure SetRunning(R: Boolean);
     procedure ProbeCodecs;
+    procedure MarkMissing;
   public
     constructor Create(TheOwner: TComponent); override;
     destructor Destroy; override;
@@ -106,27 +131,18 @@ implementation
 
 const
   // codec groups: what kind of data, and the codecs for it (ytool help precomp)
-  GroupTitles: array[0..5] of string = (
-    'Deflate - zip, png, pdf, docx, apk, gzip...',
-    'JPEG photos',
-    'Zstandard and LZ4',
-    'LZMA and lzip',
-    'LZO',
-    'WAV audio');
+  GroupTitles: array[0..5] of TStr = (sGrpDeflate, sGrpJpeg, sGrpZstd, sGrpLzma, sGrpLzo, sGrpWav);
   GroupCodecs: array[0..5] of string = (
-    'zlib:fast, for most deflate|preflate:any deflate encoder, slower|libdeflate:libdeflate''s own deflate|png:PNG images',
-    'pja:smallest (PJA)|brunsli:Google''s brunsli',
-    'zstd:Zstandard|lz4:LZ4 blocks|lz4hc:LZ4 HC|lz4f:LZ4 frames',
-    'lzma:LZMA (.lzma, 7z data)|lzip:lzip',
-    'lzo1x:LZO1X|lzo1c:LZO1C|lzo2a:LZO2A',
-    'flac:FLAC|wavpack:WavPack');
+    'zlib preflate libdeflate png', 'pja brunsli', 'zstd lz4 lz4hc lz4f',
+    'lzma lzip', 'lzo1x lzo1c lzo2a', 'flac wavpack');
+  // a tooltip per codec, in the order of GroupCodecs
+  CodecHints: array[0..17] of TStr = (sHZlib, sHPreflate, sHLibdeflate, sHPng,
+    sHPja, sHBrunsli, sHZstd, sHLz4, sHLz4hc, sHLz4f, sHLzma, sHLzip,
+    sHLzo1x, sHLzo1c, sHLzo2a, sHFlac, sHWavpack, sHWavpack);
   // the final compression: ytool's -l
-  LevelNames: array[0..5] of string = (
-    'Off - leave the .ytp for another compressor (7-Zip, zpaq...)',
-    'Fast (-l1)', 'Normal (-l3)', 'Good (-l5)', 'Strong (-l7)', 'Maximum (-l9)');
+  LevelNames: array[0..5] of TStr = (sLvOff, sLvFast, sLvNormal, sLvGood, sLvStrong, sLvMax);
   LevelArgs: array[0..5] of string = ('', '-l1', '-l3', '-l5', '-l7', '-l9');
-  DedupNames: array[0..2] of string = (
-    'Off', 'Store repeated streams once (-dd)', 'Also repeated data, with OSREP (-ddo)');
+  DedupNames: array[0..2] of TStr = (sDdOff, sDdStreams, sDdOsrep);
   DedupArgs: array[0..2] of string = ('', '-dd', '-ddo');
 
 function Quote(const S: string): string;
@@ -142,7 +158,7 @@ begin
   if N >= 1 shl 30 then Result := Format('%.2f GB', [N / (1 shl 30)])
   else if N >= 1 shl 20 then Result := Format('%.1f MB', [N / (1 shl 20)])
   else if N >= 1 shl 10 then Result := Format('%.1f KB', [N / (1 shl 10)])
-  else Result := IntToStr(N) + ' bytes';
+  else Result := IntToStr(N) + ' B';
 end;
 
 function PathSize(const P: string): Int64;
@@ -185,6 +201,11 @@ begin
   C.Top := StackTop;
 end;
 
+function MonoFont: string;
+begin
+  Result := {$IFDEF WINDOWS}'Consolas'{$ELSE}'Monospace'{$ENDIF};
+end;
+
 { TMainForm }
 
 function TMainForm.YtoolPath: string;
@@ -193,10 +214,28 @@ begin
     {$IFDEF WINDOWS}'.exe'{$ELSE}''{$ENDIF};
 end;
 
+// ytool-gui/ytool-gui.cfg in the user's config folder. Spelled out:
+// GetAppConfigFile goes by the application's name, which the LCL changes.
+function TMainForm.ConfigFile: string;
+var
+  D: string;
+begin
+{$IFDEF WINDOWS}
+  D := GetEnvironmentVariable('LOCALAPPDATA');
+  if D = '' then
+    D := GetEnvironmentVariable('APPDATA');
+{$ELSE}
+  D := GetEnvironmentVariable('XDG_CONFIG_HOME');
+  if D = '' then
+    D := IncludeTrailingPathDelimiter(GetEnvironmentVariable('HOME')) + '.config';
+{$ENDIF}
+  Result := IncludeTrailingPathDelimiter(D) + 'ytool-gui' + PathDelim + 'ytool-gui.cfg';
+end;
+
 function TMainForm.PathRow(AParent: TWinControl; const ACaption: string;
   out Ed: TEdit; Folder, Save: Boolean; ATag: Integer): TPanel;
 var
-  L: TLabel;
+  Lb: TLabel;
   B: TButton;
 begin
   Result := TPanel.Create(Self);
@@ -206,15 +245,15 @@ begin
   Result.BevelOuter := bvNone;
   Result.AutoSize := True;
   Result.BorderSpacing.Bottom := 6;
-  L := TLabel.Create(Self);
-  L.Parent := Result;
-  L.Caption := ACaption;
-  L.Align := alTop;
-  Stack(L);
-  L.BorderSpacing.Bottom := 2;
+  Lb := TLabel.Create(Self);
+  Lb.Parent := Result;
+  Lb.Caption := ACaption;
+  Lb.Align := alTop;
+  Stack(Lb);
+  Lb.BorderSpacing.Bottom := 2;
   B := TButton.Create(Self);
   B.Parent := Result;
-  B.Caption := 'Browse...';
+  B.Caption := L(sBrowse);
   B.Tag := ATag;
   B.AutoSize := True;
   B.Align := alRight;
@@ -223,12 +262,13 @@ begin
     B.Hint := 'save'
   else
     B.Hint := 'open';
+  B.ShowHint := False;
   B.OnClick := @BrowseClick;
   if Folder then
   begin
     B := TButton.Create(Self);
     B.Parent := Result;
-    B.Caption := 'Folder...';
+    B.Caption := L(sFolder);
     B.Tag := ATag;
     B.AutoSize := True;
     B.Align := alRight;
@@ -241,6 +281,35 @@ begin
   Ed.Tag := ATag;
 end;
 
+procedure TMainForm.BuildTop;
+var
+  P: TPanel;
+  Lb: TLabel;
+  G: TLang;
+begin
+  P := TPanel.Create(Self);
+  P.Parent := Root;
+  P.Align := alTop;
+  P.BevelOuter := bvNone;
+  P.AutoSize := True;
+  P.BorderSpacing.Around := 6;
+  LangBox := TComboBox.Create(Self);
+  LangBox.Parent := P;
+  LangBox.Align := alRight;
+  LangBox.Style := csDropDownList;
+  LangBox.Width := 130;
+  for G := Low(TLang) to High(TLang) do
+    LangBox.Items.Add(LangNames[G]);
+  LangBox.ItemIndex := Ord(Lang);
+  LangBox.OnChange := @LangChange;
+  Lb := TLabel.Create(Self);
+  Lb.Parent := P;
+  Lb.Align := alRight;
+  Lb.Layout := tlCenter;
+  Lb.BorderSpacing.Right := 6;
+  Lb.Caption := L(sLanguage);
+end;
+
 procedure TMainForm.BuildPack(Tab: TTabSheet);
 var
   SB: TScrollBox;
@@ -249,8 +318,8 @@ var
   Parts: TStringList;
   Row: TPanel;
   Grid: TPanel;
-  L: TLabel;
-  S: string;
+  Lb: TLabel;
+  N: TStr;
 begin
   // the page scrolls when Advanced options do not fit
   SB := TScrollBox.Create(Self);
@@ -261,11 +330,10 @@ begin
   SB.VertScrollBar.Tracking := True;
   SB.ChildSizing.LeftRightSpacing := 10;
   SB.ChildSizing.TopBottomSpacing := 8;
-  Tab := nil;
 
-  PathRow(SB, 'File or folder to pack (or drop it on the window)', PackIn, True, False, 1);
+  PathRow(SB, L(sPackIn), PackIn, True, False, 1);
   PackIn.OnChange := @PackInChange;
-  PathRow(SB, 'Save as', PackOut, False, True, 2);
+  PathRow(SB, L(sSaveAs), PackOut, False, True, 2);
   PackOut.OnChange := @AnyChange;
 
   // codecs
@@ -274,7 +342,7 @@ begin
   Box.Align := alTop;
   Stack(Box);
   Box.AutoSize := True;
-  Box.Caption := ' What to look for inside ';
+  Box.Caption := L(sWhatInside);
   Box.BorderSpacing.Bottom := 6;
   Box.ChildSizing.LeftRightSpacing := 8;
   Box.ChildSizing.TopBottomSpacing := 4;
@@ -287,17 +355,17 @@ begin
   Row.AutoSize := True;
   DetectBtn := TButton.Create(Self);
   DetectBtn.Parent := Row;
-  DetectBtn.Caption := 'Detect for this file';
+  DetectBtn.Caption := L(sDetect);
   DetectBtn.AutoSize := True;
   DetectBtn.Align := alLeft;
   DetectBtn.OnClick := @DetectClick;
-  L := TLabel.Create(Self);
-  L.Parent := Row;
-  L.Align := alClient;
-  L.Layout := tlCenter;
-  L.BorderSpacing.Left := 8;
-  L.WordWrap := True;
-  L.Caption := 'tries every codec on the file and ticks the ones that help';
+  Lb := TLabel.Create(Self);
+  Lb.Parent := Row;
+  Lb.Align := alClient;
+  Lb.Layout := tlCenter;
+  Lb.BorderSpacing.Left := 8;
+  Lb.WordWrap := True;
+  Lb.Caption := L(sDetectHint);
 
   Grid := TPanel.Create(Self);
   Grid.Parent := Box;
@@ -311,16 +379,16 @@ begin
   Grid.ChildSizing.HorizontalSpacing := 16;
   Grid.ChildSizing.VerticalSpacing := 2;
 
+  SetLength(Codecs, 0);
   Parts := TStringList.Create;
   try
-    Parts.Delimiter := '|';
-    Parts.StrictDelimiter := True;
+    Parts.Delimiter := ' ';
     for G := 0 to High(GroupTitles) do
     begin
-      L := TLabel.Create(Self);
-      L.Parent := Grid;
-      L.Caption := GroupTitles[G];
-      L.Font.Style := [fsBold];
+      Lb := TLabel.Create(Self);
+      Lb.Parent := Grid;
+      Lb.Caption := L(GroupTitles[G]);
+      Lb.Font.Style := [fsBold];
       Row := TPanel.Create(Self);
       Row.Parent := Grid;
       Row.BevelOuter := bvNone;
@@ -331,14 +399,13 @@ begin
       Parts.DelimitedText := GroupCodecs[G];
       for I := 0 to Parts.Count - 1 do
       begin
-        S := Parts[I];
         K := Length(Codecs);
         SetLength(Codecs, K + 1);
-        Codecs[K].Name := Copy(S, 1, Pos(':', S) - 1);
+        Codecs[K].Name := Parts[I];
         Codecs[K].Box := TCheckBox.Create(Self);
         Codecs[K].Box.Parent := Row;
-        Codecs[K].Box.Caption := Codecs[K].Name;
-        Codecs[K].Box.Hint := Copy(S, Pos(':', S) + 1, MaxInt);
+        Codecs[K].Box.Caption := Parts[I];
+        Codecs[K].Box.Hint := L(CodecHints[K]);
         Codecs[K].Box.ShowHint := True;
         Codecs[K].Box.OnChange := @AnyChange;
       end;
@@ -353,7 +420,7 @@ begin
   Box.Align := alTop;
   Stack(Box);
   Box.AutoSize := True;
-  Box.Caption := ' Result ';
+  Box.Caption := L(sResult);
   Box.BorderSpacing.Bottom := 6;
   Box.ChildSizing.LeftRightSpacing := 8;
   Box.ChildSizing.TopBottomSpacing := 4;
@@ -361,26 +428,26 @@ begin
   Box.ChildSizing.ControlsPerLine := 2;
   Box.ChildSizing.HorizontalSpacing := 8;
   Box.ChildSizing.VerticalSpacing := 4;
-  L := TLabel.Create(Self);
-  L.Parent := Box;
-  L.Caption := 'Compress the result';
+  Lb := TLabel.Create(Self);
+  Lb.Parent := Box;
+  Lb.Caption := L(sCompressResult);
   LevelBox := TComboBox.Create(Self);
   LevelBox.Parent := Box;
   LevelBox.Style := csDropDownList;
-  LevelBox.Constraints.MinWidth := 440;
-  for S in LevelNames do
-    LevelBox.Items.Add(S);
+  LevelBox.Constraints.MinWidth := 460;
+  for N in LevelNames do
+    LevelBox.Items.Add(L(N));
   LevelBox.ItemIndex := 2;
   LevelBox.OnChange := @AnyChange;
-  L := TLabel.Create(Self);
-  L.Parent := Box;
-  L.Caption := 'Repeated data';
+  Lb := TLabel.Create(Self);
+  Lb.Parent := Box;
+  Lb.Caption := L(sRepeated);
   DedupBox := TComboBox.Create(Self);
   DedupBox.Parent := Box;
   DedupBox.Style := csDropDownList;
-  DedupBox.Constraints.MinWidth := 440;
-  for S in DedupNames do
-    DedupBox.Items.Add(S);
+  DedupBox.Constraints.MinWidth := 460;
+  for N in DedupNames do
+    DedupBox.Items.Add(L(N));
   DedupBox.ItemIndex := 0;
   DedupBox.OnChange := @AnyChange;
 
@@ -389,7 +456,7 @@ begin
   AdvToggle.Parent := SB;
   AdvToggle.Align := alTop;
   Stack(AdvToggle);
-  AdvToggle.Caption := 'Advanced options';
+  AdvToggle.Caption := L(sAdvanced);
   AdvToggle.OnChange := @AdvToggleClick;
   AdvBox := TGroupBox.Create(Self);
   AdvBox.Parent := SB;
@@ -403,12 +470,12 @@ begin
   AdvBox.ChildSizing.ControlsPerLine := 3;
   AdvBox.ChildSizing.HorizontalSpacing := 8;
   AdvBox.ChildSizing.VerticalSpacing := 4;
-  L := TLabel.Create(Self);
-  L.Parent := AdvBox;
-  L.Caption := 'Threads';
+  Lb := TLabel.Create(Self);
+  Lb.Parent := AdvBox;
+  Lb.Caption := L(sThreads);
   ThreadsAuto := TCheckBox.Create(Self);
   ThreadsAuto.Parent := AdvBox;
-  ThreadsAuto.Caption := 'Automatic (half the CPUs)';
+  ThreadsAuto.Caption := L(sThreadsAuto);
   ThreadsAuto.Checked := True;
   ThreadsAuto.OnChange := @AnyChange;
   Threads := TSpinEdit.Create(Self);
@@ -417,28 +484,28 @@ begin
   Threads.MaxValue := 256;
   Threads.Value := 4;
   Threads.OnChange := @AnyChange;
-  L := TLabel.Create(Self);
-  L.Parent := AdvBox;
-  L.Caption := 'Depth';
+  Lb := TLabel.Create(Self);
+  Lb.Parent := AdvBox;
+  Lb.Caption := L(sDepth);
   Depth := TSpinEdit.Create(Self);
   Depth.Parent := AdvBox;
   Depth.MinValue := 0;
   Depth.MaxValue := 10;
   Depth.Value := 0;
   Depth.OnChange := @AnyChange;
-  L := TLabel.Create(Self);
-  L.Parent := AdvBox;
-  L.Caption := 'also look inside what it unpacks';
-  L := TLabel.Create(Self);
-  L.Parent := AdvBox;
-  L.Caption := 'Other options';
+  Lb := TLabel.Create(Self);
+  Lb.Parent := AdvBox;
+  Lb.Caption := L(sDepthHint);
+  Lb := TLabel.Create(Self);
+  Lb.Parent := AdvBox;
+  Lb.Caption := L(sOther);
   Extra := TEdit.Create(Self);
   Extra.Parent := AdvBox;
   Extra.Width := 220;
   Extra.OnChange := @AnyChange;
-  L := TLabel.Create(Self);
-  L.Parent := AdvBox;
-  L.Caption := 'as on the command line (ytool help precomp)';
+  Lb := TLabel.Create(Self);
+  Lb.Parent := AdvBox;
+  Lb.Caption := L(sOtherHint);
 end;
 
 procedure TMainForm.BuildUnpack(Tab: TTabSheet);
@@ -447,16 +514,16 @@ var
 begin
   Tab.ChildSizing.LeftRightSpacing := 10;
   Tab.ChildSizing.TopBottomSpacing := 8;
-  PathRow(Tab, '.ytp file to unpack (or drop it on the window)', UnIn, False, False, 3);
+  PathRow(Tab, L(sUnIn), UnIn, False, False, 3);
   UnIn.OnChange := @UnInChange;
-  PathRow(Tab, 'Save the original as', UnOut, False, True, 4);
+  PathRow(Tab, L(sUnOut), UnOut, False, True, 4);
   UnOut.OnChange := @AnyChange;
   Box := TGroupBox.Create(Self);
   Box.Parent := Tab;
   Box.Align := alTop;
   Stack(Box);
   Box.AutoSize := True;
-  Box.Caption := ' Options ';
+  Box.Caption := L(sOptions);
   Box.ChildSizing.LeftRightSpacing := 8;
   Box.ChildSizing.TopBottomSpacing := 4;
   Box.ChildSizing.Layout := cclLeftToRightThenTopToBottom;
@@ -464,7 +531,7 @@ begin
   Box.ChildSizing.HorizontalSpacing := 8;
   UnThreadsAuto := TCheckBox.Create(Self);
   UnThreadsAuto.Parent := Box;
-  UnThreadsAuto.Caption := 'Threads: automatic';
+  UnThreadsAuto.Caption := L(sUnThreadsAuto);
   UnThreadsAuto.Checked := True;
   UnThreadsAuto.OnChange := @AnyChange;
   UnThreads := TSpinEdit.Create(Self);
@@ -477,35 +544,34 @@ end;
 
 procedure TMainForm.BuildAnalyze(Tab: TTabSheet);
 var
-  L: TLabel;
+  Lb: TLabel;
 begin
   Tab.ChildSizing.LeftRightSpacing := 10;
   Tab.ChildSizing.TopBottomSpacing := 8;
-  PathRow(Tab, 'File to analyze', AnIn, False, False, 5);
+  PathRow(Tab, L(sAnIn), AnIn, False, False, 5);
   AnIn.OnChange := @AnyChange;
-  L := TLabel.Create(Self);
-  L.Parent := Tab;
-  L.Align := alTop;
-  Stack(L);
-  L.WordWrap := True;
-  L.Caption := 'Tries each codec on the file, measures what it saves, and recommends a combination. ' +
-    'The Pack page''s Detect button does the same and ticks the result for you.';
-  L.BorderSpacing.Bottom := 6;
+  Lb := TLabel.Create(Self);
+  Lb.Parent := Tab;
+  Lb.Align := alTop;
+  Stack(Lb);
+  Lb.WordWrap := True;
+  Lb.Caption := L(sAnAbout);
+  Lb.BorderSpacing.Bottom := 6;
   AnReport := TMemo.Create(Self);
   AnReport.Parent := Tab;
   AnReport.Align := alClient;
   AnReport.ReadOnly := True;
   AnReport.ScrollBars := ssAutoBoth;
-  AnReport.Font.Name := {$IFDEF WINDOWS}'Consolas'{$ELSE}'Monospace'{$ENDIF};
+  AnReport.Font.Name := MonoFont;
 end;
 
 procedure TMainForm.BuildBottom;
 var
   P, Row: TPanel;
-  L: TLabel;
+  Lb: TLabel;
 begin
   P := TPanel.Create(Self);
-  P.Parent := Self;
+  P.Parent := Root;
   P.Align := alBottom;
   P.BevelOuter := bvNone;
   P.AutoSize := True;
@@ -523,7 +589,7 @@ begin
   Status.Parent := Row;
   Status.Align := alTop;
   Stack(Status);
-  Status.Caption := 'Ready.';
+  Status.Caption := L(sReady);
   Bar := TProgressBar.Create(Self);
   Bar.Parent := Row;
   Bar.Align := alTop;
@@ -538,32 +604,33 @@ begin
   Row.BevelOuter := bvNone;
   Row.AutoSize := True;
   Row.BorderSpacing.Top := 6;
+  // alRight: the one created last sits at the far right
   CopyBtn := TButton.Create(Self);
   CopyBtn.Parent := Row;
   CopyBtn.Align := alRight;
   CopyBtn.AutoSize := True;
-  CopyBtn.Caption := 'Copy';
+  CopyBtn.Caption := L(sCopy);
   CopyBtn.BorderSpacing.Left := 4;
   CopyBtn.OnClick := @CopyClick;
   StartBtn := TButton.Create(Self);
   StartBtn.Parent := Row;
   StartBtn.Align := alRight;
   StartBtn.AutoSize := True;
-  StartBtn.Constraints.MinWidth := 110;
-  StartBtn.Caption := 'Pack';
+  StartBtn.Constraints.MinWidth := 130;
   StartBtn.Default := True;
   StartBtn.BorderSpacing.Left := 6;
   StartBtn.OnClick := @StartClick;
-  L := TLabel.Create(Self);
-  L.Parent := Row;
-  L.Align := alLeft;
-  L.Layout := tlCenter;
-  L.Caption := 'Command: ';
+  Lb := TLabel.Create(Self);
+  Lb.Parent := Row;
+  Lb.Align := alLeft;
+  Lb.Layout := tlCenter;
+  Lb.Caption := L(sCommand);
   Cmd := TEdit.Create(Self);
   Cmd.Parent := Row;
   Cmd.Align := alClient;
   Cmd.ReadOnly := True;
-  Cmd.Font.Name := {$IFDEF WINDOWS}'Consolas'{$ELSE}'Monospace'{$ENDIF};
+  Cmd.Font.Name := MonoFont;
+
   Log := TMemo.Create(Self);
   Log.Parent := P;
   Log.Align := alTop;
@@ -572,17 +639,107 @@ begin
   Log.BorderSpacing.Top := 6;
   Log.ReadOnly := True;
   Log.ScrollBars := ssAutoVertical;
-  Log.Font.Name := {$IFDEF WINDOWS}'Consolas'{$ELSE}'Monospace'{$ENDIF};
+  Log.Font.Name := MonoFont;
+end;
+
+procedure TMainForm.BuildAll;
+var
+  T: TTabSheet;
+begin
+  FUpdating := True;
+  Root := TPanel.Create(Self);
+  Root.Parent := Self;
+  Root.Align := alClient;
+  Root.BevelOuter := bvNone;
+  BuildTop;
+  BuildBottom;
+  Pages := TPageControl.Create(Self);
+  Pages.Parent := Root;
+  Pages.Align := alClient;
+  Pages.BorderSpacing.Left := 6;
+  Pages.BorderSpacing.Right := 6;
+  Pages.OnChange := @AnyChange;
+  T := Pages.AddTabSheet;
+  T.Caption := L(sTabPack);
+  BuildPack(T);
+  T := Pages.AddTabSheet;
+  T.Caption := L(sTabUnpack);
+  BuildUnpack(T);
+  T := Pages.AddTabSheet;
+  T.Caption := L(sTabAnalyze);
+  BuildAnalyze(T);
+  FUpdating := False;
+  MarkMissing;
+end;
+
+function TMainForm.SaveState: TState;
+var
+  I: Integer;
+begin
+  Result.Valid := True;
+  Result.Page := Pages.ActivePageIndex;
+  Result.PackIn := PackIn.Text;
+  Result.PackOut := PackOut.Text;
+  Result.Extra := Extra.Text;
+  Result.UnIn := UnIn.Text;
+  Result.UnOut := UnOut.Text;
+  Result.AnIn := AnIn.Text;
+  Result.AnReport := AnReport.Text;
+  Result.Log := Log.Text;
+  Result.Status := Status.Caption;
+  Result.Ticked := ' ';
+  for I := 0 to High(Codecs) do
+    if Codecs[I].Box.Checked then
+      Result.Ticked := Result.Ticked + Codecs[I].Name + ' ';
+  Result.Level := LevelBox.ItemIndex;
+  Result.Dedup := DedupBox.ItemIndex;
+  Result.Threads := Threads.Value;
+  Result.Depth := Depth.Value;
+  Result.UnThreads := UnThreads.Value;
+  Result.Adv := AdvToggle.Checked;
+  Result.ThreadsAuto := ThreadsAuto.Checked;
+  Result.UnThreadsAuto := UnThreadsAuto.Checked;
+end;
+
+procedure TMainForm.LoadState(const S: TState);
+var
+  I: Integer;
+begin
+  FUpdating := True;
+  try
+    Pages.ActivePageIndex := S.Page;
+    PackIn.Text := S.PackIn;
+    PackOut.Text := S.PackOut;
+    Extra.Text := S.Extra;
+    UnIn.Text := S.UnIn;
+    UnOut.Text := S.UnOut;
+    AnIn.Text := S.AnIn;
+    AnReport.Text := S.AnReport;
+    Log.Text := S.Log;
+    for I := 0 to High(Codecs) do
+      Codecs[I].Box.Checked := Pos(' ' + Codecs[I].Name + ' ', S.Ticked) > 0;
+    LevelBox.ItemIndex := S.Level;
+    DedupBox.ItemIndex := S.Dedup;
+    Threads.Value := S.Threads;
+    Depth.Value := S.Depth;
+    UnThreads.Value := S.UnThreads;
+    AdvToggle.Checked := S.Adv;
+    AdvBox.Visible := S.Adv;
+    ThreadsAuto.Checked := S.ThreadsAuto;
+    UnThreadsAuto.Checked := S.UnThreadsAuto;
+  finally
+    FUpdating := False;
+  end;
 end;
 
 constructor TMainForm.Create(TheOwner: TComponent);
 var
-  T: TTabSheet;
+  Ini: TIniFile;
 begin
   inherited CreateNew(TheOwner, 1);
   Caption := 'ytool';
-  Width := 820;
-  Height := 820;
+  Width := 840;
+  Height := 860;
   // never taller than the screen's work area
   if Height > Screen.WorkAreaHeight - 40 then
     Height := Screen.WorkAreaHeight - 40;
@@ -593,34 +750,28 @@ begin
   OnCloseQuery := @FormCloseQuery;
   Captured := TStringList.Create;
   Missing := TStringList.Create;
-  FUpdating := True;
 
-  BuildBottom;
-  Pages := TPageControl.Create(Self);
-  Pages.Parent := Self;
-  Pages.Align := alClient;
-  Pages.BorderSpacing.Around := 6;
-  Pages.OnChange := @AnyChange;
-  T := Pages.AddTabSheet;
-  T.Caption := '  Pack  ';
-  BuildPack(T);
-  T := Pages.AddTabSheet;
-  T.Caption := '  Unpack  ';
-  BuildUnpack(T);
-  T := Pages.AddTabSheet;
-  T.Caption := '  Analyze  ';
-  BuildAnalyze(T);
+  // the language: the one chosen last time, or the system's
+  Lang := SystemLang;
+  try
+    Ini := TIniFile.Create(ConfigFile);
+    try
+      Lang := LangFromCode(Ini.ReadString('gui', 'language', LangCodes[Lang]), Lang);
+    finally
+      Ini.Free;
+    end;
+  except
+  end;
 
   Timer := TTimer.Create(Self);
   Timer.Interval := 100;
   Timer.Enabled := False;
   Timer.OnTimer := @TimerTick;
 
-  FUpdating := False;
   ProbeCodecs;
+  BuildAll;
   if not FileExists(YtoolPath) then
-    Log.Lines.Add('ytool was not found next to this program (' + YtoolPath +
-      '): put ytool-gui in ytool''s folder.');
+    Log.Lines.Add(Format(L(sNoYtool), [YtoolPath]));
   RefreshCommand;
 end;
 
@@ -631,8 +782,51 @@ begin
   inherited Destroy;
 end;
 
+procedure TMainForm.LangChange(Sender: TObject);
+var
+  Ini: TIniFile;
+begin
+  if (Job <> jkNone) or (TLang(LangBox.ItemIndex) = Lang) then
+    exit;
+  Lang := TLang(LangBox.ItemIndex);
+  try
+    ForceDirectories(ExtractFilePath(ConfigFile));
+    Ini := TIniFile.Create(ConfigFile);
+    try
+      Ini.WriteString('gui', 'language', LangCodes[Lang]);
+    finally
+      Ini.Free;
+    end;
+  except
+  end;
+  // rebuilt after this event returns: LangBox itself goes with the old Root
+  Application.QueueAsyncCall(@Rebuild, 0);
+end;
+
+procedure TMainForm.Rebuild(Data: PtrInt);
+var
+  S: TState;
+begin
+  S := SaveState;
+  DisableAutoSizing;
+  try
+    // the form still points at the old Pack button and focused control:
+    // let go of them before they are freed with Root
+    DefaultControl := nil;
+    ActiveControl := nil;
+    Root.Free;
+    StackTop := 0;
+    BuildAll;
+    LoadState(S);
+    Status.Caption := L(sReady);
+  finally
+    EnableAutoSizing;
+  end;
+  RefreshCommand;
+end;
+
 // which codecs this ytool lacks a library for: `ytool help precomp` marks
-// them with a *; their boxes are disabled
+// them with a *; their boxes are disabled (MarkMissing)
 procedure TMainForm.ProbeCodecs;
 var
   Txt: string;
@@ -658,16 +852,22 @@ begin
           if (Length(W[J]) > 1) and (W[J][Length(W[J])] = '*') then
             Missing.Add(Copy(W[J], 1, Length(W[J]) - 1));
       end;
-    for I := 0 to High(Codecs) do
-      if Missing.IndexOf(Codecs[I].Name) >= 0 then
-      begin
-        Codecs[I].Box.Enabled := False;
-        Codecs[I].Box.Hint := Codecs[I].Box.Hint + ' (its library is not next to ytool)';
-      end;
   finally
     W.Free;
     S.Free;
   end;
+end;
+
+procedure TMainForm.MarkMissing;
+var
+  I: Integer;
+begin
+  for I := 0 to High(Codecs) do
+    if Missing.IndexOf(Codecs[I].Name) >= 0 then
+    begin
+      Codecs[I].Box.Enabled := False;
+      Codecs[I].Box.Hint := Codecs[I].Box.Hint + L(sNoLibrary);
+    end;
 end;
 
 function TMainForm.Args(Kind: TJobKind): TStringList;
@@ -728,7 +928,7 @@ var
   I: Integer;
   K: TJobKind;
 begin
-  if FUpdating or (Cmd = nil) then
+  if FUpdating or (Cmd = nil) or (Pages = nil) then
     exit;
   case Pages.ActivePageIndex of
     0: K := jkPack;
@@ -747,12 +947,11 @@ begin
   end;
   if Job = jkNone then
     case K of
-      jkPack: StartBtn.Caption := 'Pack';
-      jkUnpack: StartBtn.Caption := 'Unpack';
+      jkPack: StartBtn.Caption := L(sBtnPack);
+      jkUnpack: StartBtn.Caption := L(sBtnUnpack);
     else
-      StartBtn.Caption := 'Analyze';
+      StartBtn.Caption := L(sBtnAnalyze);
     end;
-  ThreadsAuto.Enabled := True;
   Threads.Enabled := not ThreadsAuto.Checked;
   UnThreads.Enabled := not UnThreadsAuto.Checked;
 end;
@@ -766,6 +965,8 @@ procedure TMainForm.PackInChange(Sender: TObject);
 var
   S: string;
 begin
+  if FUpdating then
+    exit;
   S := ExcludeTrailingPathDelimiter(PackIn.Text);
   if S <> '' then
     PackOut.Text := S + '.ytp';
@@ -776,6 +977,8 @@ procedure TMainForm.UnInChange(Sender: TObject);
 var
   S: string;
 begin
+  if FUpdating then
+    exit;
   S := UnIn.Text;
   if SameText(ExtractFileExt(S), '.ytp') then
     S := ChangeFileExt(S, '')
@@ -814,7 +1017,9 @@ begin
     try
       SD.FileName := Ed.Text;
       if Ed = PackOut then
-        SD.Filter := 'ytool files (*.ytp)|*.ytp|All files|*';
+        SD.Filter := L(sFilterYtp)
+      else
+        SD.Filter := L(sFilterAll);
       if SD.Execute then
         Ed.Text := SD.FileName;
     finally
@@ -826,7 +1031,9 @@ begin
     O := TOpenDialog.Create(Self);
     try
       if Ed = UnIn then
-        O.Filter := 'ytool files (*.ytp)|*.ytp|All files|*';
+        O.Filter := L(sFilterYtp)
+      else
+        O.Filter := L(sFilterAll);
       if O.Execute then
         Ed.Text := O.FileName;
     finally
@@ -876,18 +1083,15 @@ begin
 end;
 
 procedure TMainForm.DetectClick(Sender: TObject);
-var
-  A: TStringList;
 begin
   if Job <> jkNone then
     exit;
   if not FileExists(PackIn.Text) then
   begin
-    MessageDlg('Detect works on a file: choose one above.', mtInformation, [mbOK], 0);
+    MessageDlg(L(sDetectFile), mtInformation, [mbOK], 0);
     exit;
   end;
-  A := Args(jkDetect);
-  RunJob(jkDetect, A, '', 0);
+  RunJob(jkDetect, Args(jkDetect), '', 0);
 end;
 
 procedure TMainForm.StartClick(Sender: TObject);
@@ -895,6 +1099,8 @@ var
   K: TJobKind;
   A: TStringList;
   InP, OutP: string;
+  HasM: Boolean;
+  I: Integer;
 begin
   if Job <> jkNone then
   begin
@@ -919,24 +1125,23 @@ begin
   end;
   if (InP = '') or not (FileExists(InP) or DirectoryExists(InP)) then
   begin
-    MessageDlg('Choose what to ' + LowerCase(StartBtn.Caption) + ' first.', mtInformation, [mbOK], 0);
+    MessageDlg(L(sChooseFirst), mtInformation, [mbOK], 0);
     exit;
   end;
-  if (K = jkPack) then
+  if K = jkPack then
   begin
-    A := Args(K);
-    try
-      if Pos('-m', A.Text) = 0 then
-      begin
-        MessageDlg('Tick at least one codec, or press "Detect for this file".', mtInformation, [mbOK], 0);
-        exit;
-      end;
-    finally
-      A.Free;
+    HasM := False;
+    for I := 0 to High(Codecs) do
+      if Codecs[I].Box.Checked and Codecs[I].Box.Enabled then
+        HasM := True;
+    if not HasM then
+    begin
+      MessageDlg(L(sTickOne), mtInformation, [mbOK], 0);
+      exit;
     end;
   end;
   if (OutP <> '') and (FileExists(OutP) or DirectoryExists(OutP)) then
-    if MessageDlg(OutP + ' already exists. Replace it?', mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
+    if MessageDlg(Format(L(sExists), [OutP]), mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
       exit
     else if FileExists(OutP) then
       DeleteFile(OutP);
@@ -974,7 +1179,7 @@ begin
   except
     on E: Exception do
     begin
-      Log.Lines.Add('could not start ytool: ' + E.Message);
+      Log.Lines.Add('ytool: ' + E.Message);
       FreeAndNil(Proc);
       Job := jkNone;
       SetRunning(False);
@@ -988,44 +1193,45 @@ begin
   Pages.Enabled := not R;
   CopyBtn.Enabled := not R;
   DetectBtn.Enabled := not R;
+  LangBox.Enabled := not R;
   if R then
   begin
-    StartBtn.Caption := 'Cancel';
+    StartBtn.Caption := L(sBtnCancel);
     case Job of
-      jkPack: Status.Caption := 'Packing...';
-      jkUnpack: Status.Caption := 'Unpacking...';
-      jkDetect: Status.Caption := 'Trying each codec on the file...';
+      jkPack: Status.Caption := L(sPacking);
+      jkUnpack: Status.Caption := L(sUnpacking);
+      jkDetect: Status.Caption := L(sTrying);
     else
-      Status.Caption := 'Analyzing...';
+      Status.Caption := L(sAnalyzing);
     end;
   end
   else
     RefreshCommand;
 end;
 
-procedure TMainForm.HandleLine(const L: string);
+procedure TMainForm.HandleLine(const Line: string);
 var
   W: TStringList;
   Done: Int64;
 begin
-  if Copy(L, 1, 9) = 'PROGRESS ' then
+  if Copy(Line, 1, 9) = 'PROGRESS ' then
   begin
     W := TStringList.Create;
     try
       W.Delimiter := ' ';
-      W.DelimitedText := L;
+      W.DelimitedText := Line;
       if W.Count >= 3 then
       begin
         Done := StrToInt64Def(W[2], 0);
         if (Job = jkPack) and (JobTotal > 0) then
         begin
           Bar.Position := Round(1000 * Done / JobTotal);
-          Status.Caption := Format('Packing... %s of %s', [HumanSize(Done), HumanSize(JobTotal)]);
+          Status.Caption := Format(L(sPackingOf), [HumanSize(Done), HumanSize(JobTotal)]);
         end
-        else if (Job = jkUnpack) and (StrToInt64Def(W[2], 0) > 0) then
+        else if (Job = jkUnpack) and (Done > 0) then
         begin
-          Bar.Position := Round(1000 * StrToInt64Def(W[1], 0) / StrToInt64Def(W[2], 1));
-          Status.Caption := Format('Unpacking... stream %s of %s', [W[1], W[2]]);
+          Bar.Position := Round(1000 * StrToInt64Def(W[1], 0) / Done);
+          Status.Caption := Format(L(sUnpackingOf), [W[1], W[2]]);
         end;
       end;
     finally
@@ -1033,15 +1239,15 @@ begin
     end;
     exit;
   end;
-  if Trim(L) = '' then
+  if Trim(Line) = '' then
     exit;
-  if Copy(L, 1, 6) = 'ytool ' then
+  if Copy(Line, 1, 6) = 'ytool ' then
     exit; // the banner
-  Captured.Add(L);
+  Captured.Add(Line);
   if Job = jkAnalyze then
-    AnReport.Lines.Add(L)
+    AnReport.Lines.Add(Line)
   else
-    Log.Lines.Add(L);
+    Log.Lines.Add(Line);
 end;
 
 procedure TMainForm.TimerTick(Sender: TObject);
@@ -1081,7 +1287,7 @@ begin
   end;
 end;
 
-procedure TMainForm.ApplyRecommendation(const L: string);
+procedure TMainForm.ApplyRecommendation(const Line: string);
 var
   W: TStringList;
   I, J: Integer;
@@ -1091,7 +1297,7 @@ begin
   W := TStringList.Create;
   try
     W.Delimiter := ' ';
-    W.DelimitedText := Copy(L, Pos('precomp', L) + 7, MaxInt);
+    W.DelimitedText := Copy(Line, Pos('precomp', Line) + 7, MaxInt);
     FUpdating := True;
     for J := 0 to High(Codecs) do
       Codecs[J].Box.Checked := False;
@@ -1114,7 +1320,7 @@ begin
           if LevelArgs[J] = W[I] then
             LevelBox.ItemIndex := J;
     end;
-    if (LevelBox.ItemIndex = 0) and (Pos(' -l', L) > 0) then
+    if (LevelBox.ItemIndex = 0) and (Pos(' -l', Line) > 0) then
       LevelBox.ItemIndex := 2;
   finally
     FUpdating := False;
@@ -1126,7 +1332,7 @@ end;
 procedure TMainForm.EndJob(ExitCode: Integer);
 var
   I: Integer;
-  Rec, Msg: string;
+  Rec: string;
   Kind: TJobKind;
 begin
   Kind := Job;
@@ -1137,8 +1343,8 @@ begin
   if Cancelled then
   begin
     Bar.Position := 0;
-    Status.Caption := 'Cancelled.';
-    Log.Lines.Add('Cancelled.');
+    Status.Caption := L(sCancelled);
+    Log.Lines.Add(L(sCancelled));
     // no half-written output left behind
     if (Kind in [jkPack, jkUnpack]) and FileExists(JobOutput) then
       DeleteFile(JobOutput);
@@ -1150,12 +1356,12 @@ begin
       jkPack, jkUnpack:
         if FileExists(JobOutput) or DirectoryExists(JobOutput) then
         begin
-          Status.Caption := Format('Done: %s, %s -> %s.', [ExtractFileName(ExcludeTrailingPathDelimiter(JobOutput)),
+          Status.Caption := Format(L(sDoneSizes), [ExtractFileName(ExcludeTrailingPathDelimiter(JobOutput)),
             HumanSize(JobTotal), HumanSize(PathSize(JobOutput))]);
-          Log.Lines.Add('Saved as ' + JobOutput);
+          Log.Lines.Add(L(sSavedAs) + JobOutput);
         end
         else
-          Status.Caption := 'Done.';
+          Status.Caption := L(sDone);
       jkDetect:
         begin
           Rec := '';
@@ -1165,23 +1371,20 @@ begin
           if Rec <> '' then
           begin
             ApplyRecommendation(Rec);
-            Status.Caption := 'Ticked what helps this file (see below).';
+            Status.Caption := L(sTicked);
           end
           else
-          begin
-            Msg := 'No codec makes this file smaller: it has nothing ytool can unpack.';
-            Status.Caption := Msg;
-          end;
+            Status.Caption := L(sNothingHelps);
         end;
     else
-      Status.Caption := 'Done.';
+      Status.Caption := L(sDone);
     end;
   end
   else
   begin
     Bar.Position := 0;
-    Status.Caption := Format('Failed (ytool exit code %d): see the messages below.', [ExitCode]);
-    // a cancelled or failed job leaves no half-written output behind
+    Status.Caption := Format(L(sFailed), [ExitCode]);
+    // a failed job leaves no half-written output behind
     if (Kind in [jkPack, jkUnpack]) and FileExists(JobOutput) then
       DeleteFile(JobOutput);
   end;
@@ -1192,8 +1395,7 @@ begin
   CanClose := True;
   if Job <> jkNone then
   begin
-    CanClose := MessageDlg('ytool is still working. Stop it and close?',
-      mtConfirmation, [mbYes, mbNo], 0) = mrYes;
+    CanClose := MessageDlg(L(sStillWorking), mtConfirmation, [mbYes, mbNo], 0) = mrYes;
     if CanClose and Assigned(Proc) and Proc.Running then
     begin
       Proc.Terminate(1);
