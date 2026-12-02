@@ -505,6 +505,7 @@ type
   TArgParser = class(TObject)
   private
     FArgs: TStringDynArray;
+    function Owns(const Arg, Parameter: String): Boolean;
   public
     constructor Create(Arguments: TStringDynArray);
     destructor Destroy; override;
@@ -3867,6 +3868,29 @@ begin
   inherited Destroy;
 end;
 
+{ 0.9.9g: options are matched by prefix, so a shorter one took a longer
+  one's argument: -c (scanning range) took -chunk4gb and -cfgzstd..., -o
+  (optimise decode) took -oodle<path>, -l took -lz4<path> and -lzo<path>.
+  These names are reserved: an argument that starts with one of them belongs
+  to it, never to a shorter option it starts with. (Not the families read
+  through a short option on purpose: -d reads -dd, -ddo, -db, -dm; -s, -sp;
+  -l, -lm.) }
+const
+  ReservedOptions: array [0 .. 7] of String = ('-chunk', '-cfg', '-zsp',
+    '-zlib', '-zstd', '-lz4', '-lzo', '-oodle');
+
+function TArgParser.Owns(const Arg, Parameter: String): Boolean;
+var
+  R: String;
+begin
+  Result := Arg.StartsWith(Parameter, False);
+  if Result then
+    for R in ReservedOptions do
+      if (R.Length > Parameter.Length) and R.StartsWith(Parameter, False) and
+        Arg.StartsWith(R, False) then
+        exit(False);
+end;
+
 procedure TArgParser.Add(Arguments: String);
 var
   I: Integer;
@@ -3887,7 +3911,7 @@ begin
   Result := Default;
   J := 0;
   for I := Low(FArgs) to High(FArgs) do
-    if FArgs[I].StartsWith(Parameter, False) then
+    if Owns(FArgs[I], Parameter) then
     begin
       if J >= Index then
       begin
@@ -3907,7 +3931,7 @@ begin
   Result := Default;
   J := 0;
   for I := Low(FArgs) to High(FArgs) do
-    if FArgs[I].StartsWith(Parameter, False) then
+    if Owns(FArgs[I], Parameter) then
     begin
       if J >= Index then
       begin
@@ -3930,7 +3954,7 @@ begin
   Result := Default;
   J := 0;
   for I := Low(FArgs) to High(FArgs) do
-    if FArgs[I].StartsWith(Parameter, False) then
+    if Owns(FArgs[I], Parameter) then
     begin
       if J >= Index then
       begin
@@ -3953,7 +3977,7 @@ begin
   Result := Default;
   J := 0;
   for I := Low(FArgs) to High(FArgs) do
-    if FArgs[I].StartsWith(Parameter, False) then
+    if Owns(FArgs[I], Parameter) then
     begin
       if J >= Index then
       begin

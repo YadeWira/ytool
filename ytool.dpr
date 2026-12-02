@@ -48,6 +48,7 @@ uses
   LibImport in 'common\LibImport.pas',
   Threading in 'common\Threading.pas',
   Utils in 'common\Utils.pas',
+  VolumeStream in 'common\VolumeStream.pas',
   WinLibcShim in 'contrib\WinLibcShim\WinLibcShim.pas',
   lz4lib in 'contrib\LZ4Delphi\lz4lib.pas',
   SynCommons in 'contrib\mORMot\SynCommons.pas',
@@ -159,9 +160,9 @@ var
 begin
   Cmd := ParamStr(1);
   if Cmd.StartsWith(CommandPrecomp, True) then
-    Known := 'bcdeflmoprstTvxX'
+    Known := 'bcdeflmoprstTvxXz'
   else if Cmd.StartsWith(CommandDecode, True) then
-    Known := 'bdemopstTv'
+    Known := 'bdemopstTvz'
   else if Cmd.StartsWith(CommandAnalyze, True) then
     Known := 'flmtv'
   else if Cmd.StartsWith(CommandGenerate, True) then
@@ -293,9 +294,37 @@ begin
   end;
 end;
 
-function GetInStream(Input: string): TStream;
+// -chunk<size> among the options: the size of each part of the output (0.9.9g,
+// common/VolumeStream.pas); 0 without it
+function ChunkSize(const Opts: TArray<String>): Int64;
+var
+  O, S: String;
 begin
-  if (Input = '-') or (Input = '') then
+  Result := 0;
+  for O in Opts do
+    if O.StartsWith('-chunk', True) then
+    begin
+      S := O.Substring(6);
+      try
+        Result := ConvertToBytes(S);
+      except
+        Result := 0;
+      end;
+      if (S = '') or (Result < 1) then
+        raise Exception.CreateFmt('%s: the size of each part, as in -chunk700mb, ' +
+          '-chunk4gb or -chunk1g', [O]);
+    end;
+end;
+
+function GetInStream(Input: string): TStream;
+var
+  Base: String;
+begin
+  // the parts -chunk wrote: "x.ytp.001", or "x.ytp" when only its parts exist
+  Base := VolumeBase(Input);
+  if (Input <> '-') and (Input <> '') and (Base <> '') then
+    Result := TVolumeReader.Create(Base)
+  else if (Input = '-') or (Input = '') then
     Result := THandleStream.Create({$IFDEF MSWINDOWS}GetStdHandle(STD_INPUT_HANDLE){$ELSE}StdInputHandle{$ENDIF})
   else if Pos('://', Input) > 0 then
     Result := TDownloadStream.Create(Input)
@@ -351,6 +380,7 @@ var
   IsParam: boolean;
   T: String;
   Input, Output: TStream;
+  Chunk: Int64 = 0;
   PrecompEnc: PrecompMain.TEncodeOptions;
   PrecompDec: PrecompMain.TDecodeOptions;
   GenerateEnc: DbgMain.TEncodeOptions;
@@ -638,9 +668,20 @@ begin
         // the caller passed immediately on open, before Encode ever runs --
         // opening a real file at all (even one that ends up unwritten)
         // would already have destroyed its previous contents.
+        Chunk := ChunkSize(ParamArg[0]);
         if MatchStr('-scan', ParamArg[0]) then
           Output := TBufferedStream.Create(TNullStream.Create, False,
             BufferSize)
+        else if Chunk > 0 then
+        begin
+          // -chunk: the output in parts, "<output>.001"...
+          if (ParamArgSafe(1, 1) = '') or (ParamArgSafe(1, 1) = '-') or
+            DirectoryExists(ParamArgSafe(1, 1)) then
+            raise Exception.Create('-chunk writes parts of a file: give a file ' +
+              'name as the output (not -, nor a folder)');
+          Output := TBufferedStream.Create(TVolumeWriter.Create(ParamArgSafe(1, 1),
+            Chunk), False, BufferSize);
+        end
         else
           Output := TBufferedStream.Create(GetOutStream(ParamArgSafe(1, 1)),
             False, BufferSize);
@@ -657,9 +698,15 @@ begin
           end;
         except
           if not MatchStr('-scan', ParamArg[0]) then
-            DropOutput(ParamArgSafe(1, 1));
+            if Chunk > 0 then
+              DropVolumes(ParamArgSafe(1, 1))
+            else
+              DropOutput(ParamArgSafe(1, 1));
           raise;
         end;
+        if Chunk > 0 then
+          WriteLine(Format('Written in parts: %s to %s', [ExtractFileName(VolumeName(ParamArgSafe(1, 1), 1)),
+            ExtractFileName(VolumeName(ParamArgSafe(1, 1), LastVolume(ParamArgSafe(1, 1))))]));
       end;
     if ParamStr(1).StartsWith(CommandAnalyze, True) then
       if Length(ParamArg[1]) < 1 then

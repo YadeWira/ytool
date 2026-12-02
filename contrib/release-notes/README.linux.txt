@@ -5,6 +5,7 @@ Recreacion open-source de xtool (Razor12911). https://github.com/YadeWira/ytool
 ytool        el programa (precomp, decode, extract, erase, execute, find, replace, generate)
 ytool-gui    una ventana para ytool (solo x64; necesita GTK2): empaquetar, desempaquetar,
              analizar y las herramientas; en inglés, español, portugués o ruso
+libzpaqstd.so  zpaq-std 2.19.0: la compresión final -zsp (sus licencias: zpaqstd-*.txt)
 liblzo2.so   LZO 2.10 (-mlzo1x, -mlzo1c, -mlzo2a); GPL-2.0, por eso aparte
 
 Van dentro de ytool: zlib 1.4 (-mzlib, -mpng), lz4 1.11.1 (-mlz4*), libdeflate 1.26

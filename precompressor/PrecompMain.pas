@@ -9,7 +9,7 @@ uses
   Threading, Utils, CliUI, SynCommons, ParseClass, ParseExpr, FLZMA2DLL, XXHASHLIB,
   PrecompUtils, PrecompCrypto, PrecompZLib, PrecompLZ4, PrecompLZO, PrecompZSTD,
   PrecompOodle, PrecompMedia, PrecompReserved, PrecompLZMA, PrecompLZIP, PrecompINI, PrecompINIEx,
-  SrepLibDLL, OsrepLib,
+  SrepLibDLL, OsrepLib, ZpaqStdLib,
   PrecompSearch, PrecompDLL, PrecompEXE, PrecompHelp,
 {$IFDEF MSWINDOWS}
   Windows, ShlObj,
@@ -232,6 +232,9 @@ var
   RMapSrc, RMapDst: TArray<String>;
   COMPRESS: Byte = 0;
   EXTCOMP: String = '';
+  // -zsp#: zpaq-std's arguments for the final stage (COMPRESS = 3), its
+  // compressor's ("c -m.. -t..")
+  ZSPARGS: String = '';
   SREPEXE: String = {$IFDEF MSWINDOWS}'srep.exe'{$ELSE}'srep'{$ENDIF};
   // -ddo: OSREP (omega-srep, MIT) instead of srep, its parameters in -osp.
   // StoreDD = DD_OSREP in the container, so decode knows which to run.
@@ -618,6 +621,30 @@ begin
     EXTCOMP := ArgParse.AsString('-e');
     if FileExists(ExpandPath(PluginsPath + ExtractExec(EXTCOMP), True)) then
       COMPRESS := 2;
+    // 0.9.9g: -zsp[level[block]], zpaq-std as the final compressor (COMPRESS
+    // = 3): its level 0-5 (bare -zsp: 2), and a second number, the block,
+    // 2^n MiB (0-11), as zpaq-std's -m. Threads: ytool's -t.
+    // (present or not by a sentinel: AsBoolean reads -zsp0 as false)
+    S := ArgParse.AsString('-zsp', 0, #1);
+    if S <> #1 then
+    begin
+      if S = '' then
+        S := '2';
+      if not ((Length(S) in [1 .. 3]) and CharInSet(S[1], ['0' .. '5']) and
+        ((Length(S) = 1) or (StrToIntDef(Copy(S, 2, 2), -1) in [0 .. 11]))) then
+        raise Exception.CreateFmt('-zsp%s: the level is 0 to 5, and an optional ' +
+          'block size 0 to 11 after it (-zsp, -zsp4, -zsp36)', [S]);
+      if (COMPRESS = 1) or (EXTCOMP <> '') then
+        raise Exception.Create('-zsp, -l and -e are each a final compression: ' +
+          'choose one');
+      if not ZpaqStdLib.Available then
+        raise Exception.CreateFmt('-zsp needs zpaq-std''s library, %s, next to ytool',
+          [ZPAQSTD_LIB]);
+      ZSPARGS := Format('c -m%s -t%d', [S, Options.Threads]);
+      COMPRESS := 3;
+    end
+    else if (COMPRESS = 1) and (EXTCOMP <> '') then
+      raise Exception.Create('-l and -e are each a final compression: choose one');
     // 0.9.7: the reassign stream feature now uses -r (was -a). -r became free when
     // recompress stream was removed in 0.9.1 (see task #18).
     REASSIGN := '';
@@ -4453,6 +4480,14 @@ begin
               GetCurrentDir, nil, Output), False, YTOOL_BSIZE);
             TProcessStream(TBufferedStream(LOutput).Instance).Execute;
           end;
+        3:
+          begin
+            // zpaq-std in this process (ZpaqStdLib), through the same pipes
+            LOutput := TBufferedStream.Create
+              (TProcessStream.Create(ZPAQSTD_EXE, ZSPARGS, GetCurrentDir, nil,
+              Output), False, YTOOL_BSIZE);
+            TProcessStream(TBufferedStream(LOutput).Instance).Execute;
+          end;
       end;
     end
     else
@@ -4464,7 +4499,7 @@ begin
       case COMPRESS of
         1:
           TLZMACompressStream(LOutput).Flush;
-        2:
+        2, 3:
           begin
             TBufferedStream(LOutput).Flush;
             TProcessStream(TBufferedStream(LOutput).Instance)
@@ -4475,7 +4510,7 @@ begin
       end;
       if COMPRESS = 1 then
         EncInfo.CompSize := TLZMACompressStream(LOutput).OutSize
-      else if COMPRESS = 2 then
+      else if COMPRESS in [2, 3] then
         EncInfo.CompSize := TProcessStream(TBufferedStream(LOutput)
           .Instance).OutSize;
       LOutput.Free;
@@ -4545,9 +4580,10 @@ begin
   try
     DecInit(Input, Output, @Options);
     Input.ReadBuffer(Compressed, Compressed.Size);
-    // 0 stored, 1 fast-lzma2 (-l#), 2 an external program (-e): a damaged
-    // byte here freed the caller's input stream as if it were a wrapper
-    if Compressed > 2 then
+    // 0 stored, 1 fast-lzma2 (-l#), 2 an external program (-e), 3 zpaq-std
+    // (-zsp#, 0.9.9g): a damaged byte here freed the caller's input stream as
+    // if it were a wrapper
+    if Compressed > 3 then
       Damaged('final-stage method ' + Compressed.ToString);
     if Compressed = 1 then
     begin
@@ -4568,6 +4604,15 @@ begin
         ExtractParams(EXTCOMP), GetCurrentDir, Input);
       TProcessStream(LInput).Execute;
     end
+    else if Compressed = 3 then
+    begin
+      if not ZpaqStdLib.Available then
+        raise Exception.CreateFmt('this file was compressed with -zsp (zpaq-std), ' +
+          'whose library %s is not next to ytool', [ZPAQSTD_LIB]);
+      LInput := TProcessStream.Create(ZPAQSTD_EXE,
+        Format('d -t%d', [Options.DThreads]), GetCurrentDir, Input);
+      TProcessStream(LInput).Execute;
+    end
     else
       LInput := Input;
     DecChunk(LInput, Output, 0, 0);
@@ -4581,7 +4626,7 @@ begin
     UIInputStream := nil;
     if (Compressed > 0) and Assigned(LInput) and (LInput <> Input) then
     begin
-      if Compressed = 2 then
+      if Compressed in [2, 3] then
         with LInput as TProcessStream do
         begin
           Wait;

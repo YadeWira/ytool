@@ -70,14 +70,16 @@ trap 'rm -rf "$STAGE"' EXIT
 # completa lleva incrustados (common/EmbeddedLib.pas). Solo LZO va siempre
 # aparte (GPL).
 # Las demas bibliotecas (C++, LZO por GPL) van al lado en las dos.
-LINUX_FILES="ytool liblzo2.so"
+# zpaq-std (-zsp, 0.9.9g), with its licences: a library next to ytool in both
+# variants until its build without bzip3 (LGPL) goes inside the full one
+LINUX_FILES="ytool liblzo2.so libzpaqstd.so zpaqstd-LICENSE.txt zpaqstd-THIRD-PARTY-LICENSES.txt"
 LINUX_FILES_PLUGINS="$LINUX_FILES libbrunsli.so libpreflate.so libpja.so libFLAC.so libwavpack.so"
 # ytool-gui (0.9.9g, contrib/build-gui.sh): x64 only (there is no i386 LCL
 # here); it goes in every package of an arch where it was built
 LINUX_OPTIONAL="ytool-gui"
 # Programas que viajan junto a ytool.exe en los zips (OSREP para -ddo, MIT)
 WIN_EXES=""   # 0.9.9f: OSREP is built into ytool (imports/OsrepLib.pas)
-WIN_DLLS="lzo2"
+WIN_DLLS="lzo2 zpaqstd"
 WIN_DLLS_PLUGINS="$WIN_DLLS brunsli preflate_dll pja libFLAC_dynamic wavpackdll"
 
 # DLLs del sistema que Windows trae de fabrica. Cualquier otra cosa en la tabla
@@ -322,6 +324,8 @@ for spec in "x64:" "x86:-x86"; do
   cp "$WINBIN/ytool${sfx}${vsfx}.exe" "$D/ytool.exe"
   # the same window in both variants (it runs the ytool next to it)
   cp "$WINBIN/ytool-gui${sfx}.exe" "$D/ytool-gui.exe"
+  cp "$ROOT/zpaqstd-LICENSE.txt" "$ROOT/zpaqstd-THIRD-PARTY-LICENSES.txt" "$D/" \
+    || die "faltan las licencias de zpaq-std (build-plugins-windows.sh)"
   for d in $dlls; do
     if   [ -f "$ROOT/${d}${sfx}.dll" ]; then cp "$ROOT/${d}${sfx}.dll" "$D/${d}.dll"
     elif [ -z "$sfx" ] && [ -f "$ROOT/${d}.dll" ]; then cp "$ROOT/${d}.dll" "$D/${d}.dll"

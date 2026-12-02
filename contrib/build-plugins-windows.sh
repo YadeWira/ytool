@@ -160,6 +160,9 @@ else
   rm -f "$CSRC/$PJA_ASSET"; echo "   (PJA: descarga fallida o SHA-256 distinto)"
 fi
 
+# zpaq-std, the -zsp final compressor (0.9.9g; contrib/pin-repo.sh)
+fetch_zpaqstd windows-x64 "$ROOT/zpaqstd.dll" "$ROOT" || true
+
 # ── preflate (improves the zlib codec: reconstructs deflate from any encoder) ─
 echo "==> preflate (preflate_dll.dll)"
 pin_repo https://github.com/deus-libri/preflate "$CSRC/preflate" "$PREFLATE_REF"

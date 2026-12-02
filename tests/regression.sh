@@ -347,7 +347,8 @@ if [ -x "$XTOOL" ]; then
   { tr '\r' '\n' < "$CL/o2" | grep -q "Streams: 6 / 6" && cmp -s "$CORPUS/20_zlib_streams.bin" "$CL/b.out"; } || { cok=0; why="$why opcion-al-final"; }
   "$XTOOL" analyze -mzzz "$CORPUS/20_zlib_streams.bin" > "$CL/o3" 2>&1; r=$?
   { [ $r = 1 ] && grep -q "unknown codec" "$CL/o3"; } || { cok=0; why="$why analyze-mzzz($r)"; }
-  "$XTOOL" decode -zzz "$CL/b.ytp" "$CL/c.out" > "$CL/o4" 2>&1; r=$?
+  # (-q: no option of ytool starts with it; -z... is -zsp, -zlib, -zstd)
+  "$XTOOL" decode -qqq "$CL/b.ytp" "$CL/c.out" > "$CL/o4" 2>&1; r=$?
   { [ $r = 0 ] && grep -q "not an option of decode" "$CL/o4" && cmp -s "$CORPUS/20_zlib_streams.bin" "$CL/c.out"; } || { cok=0; why="$why opcion-desconocida($r)"; }
   # 0.9.9f: sin la biblioteca de un codec que el .ytp usa, decode lo dice
   # antes de empezar y el error nombra la biblioteca (era "Error in the
@@ -1031,6 +1032,49 @@ if [ -x "$XTOOL" ] && [ -d "$ROOT/tests/golden" ]; then
     echo "-- archivos de referencia (0.9.9x publicados): $gok decodificados igual, $gskip saltados: ok --"; pass=$((pass+1))
   else
     echo "-- *** archivos de referencia: $gok ok, $gbad mal, $gskip saltados *** --"; fail=$((fail+1))
+  fi
+fi
+
+# --- -chunk, -zsp y el parser (0.9.9g) --------------------------------------
+# Las opciones se reconocen por prefijo: -c tomaba -chunk4gb (y -cfg...) como su
+# valor. Ahora -chunk escribe partes de salida.001..., que juntas son el mismo
+# .ytp, y decode las lee desde la primera o por el nombre sin numero.
+if [ -x "$XTOOL" ] && [ -f "$CORPUS/21_zlib_many.bin" ]; then
+  CK="$WORK/chunk"; rm -rf "$CK"; mkdir -p "$CK"; cok=1; why=""
+  "$XTOOL" precomp -mzlib -c32mb -l3 "$CORPUS/21_zlib_many.bin" "$CK/w.ytp" > /dev/null 2>&1
+  "$XTOOL" precomp -mzlib -c32mb -chunk4kb -l3 "$CORPUS/21_zlib_many.bin" "$CK/p.ytp" > /dev/null 2>&1
+  np=$(find "$CK" -name 'p.ytp.0*' | wc -l)
+  big=$(find "$CK" -name 'p.ytp.0*' -size +4k | wc -l)
+  cat "$CK"/p.ytp.0* > "$CK/j.ytp" 2>/dev/null
+  { [ "$np" -ge 2 ] && [ "$big" = 0 ] && cmp -s "$CK/w.ytp" "$CK/j.ytp"; } || { cok=0; why="$why partes($np,$big)"; }
+  "$XTOOL" decode "$CK/p.ytp.001" "$CK/o1" > /dev/null 2>&1
+  "$XTOOL" decode "$CK/p.ytp" "$CK/o2" > /dev/null 2>&1
+  { cmp -s "$CORPUS/21_zlib_many.bin" "$CK/o1" && cmp -s "$CORPUS/21_zlib_many.bin" "$CK/o2"; } || { cok=0; why="$why decode"; }
+  mv "$CK/p.ytp.002" "$CK/x"; ckm="$("$XTOOL" decode "$CK/p.ytp.001" "$CK/o3" 2>&1)"; ckr=$?; mv "$CK/x" "$CK/p.ytp.002"
+  { [ $ckr != 0 ] && echo "$ckm" | grep -q "p.ytp.002 is missing"; } || { cok=0; why="$why parte-faltante($ckr)"; }
+  ckm="$("$XTOOL" precomp -mzlib -chunk1mb "$CORPUS/21_zlib_many.bin" - 2>&1 >/dev/null)"; ckr=$?
+  { [ $ckr != 0 ] && echo "$ckm" | grep -q "chunk writes parts"; } || { cok=0; why="$why chunk-stdout($ckr)"; }
+  if [ "$cok" = 1 ]; then echo "-- -chunk: $np partes, unidas = .ytp entero, decode desde .001 y por nombre, parte faltante nombrada: ok --"; pass=$((pass+1))
+  else echo "-- *** -chunk:$why *** --"; fail=$((fail+1)); fi
+  # -zsp: con libzpaqstd junto a ytool
+  if [ -f "$XDIR/libzpaqstd.so" ]; then
+    zok=1; why=""
+    for zo in -zsp -zsp1 -zsp36; do
+      "$XTOOL" precomp -mzlib $zo "$CORPUS/21_zlib_many.bin" "$CK/z.ytp" > /dev/null 2>&1
+      "$XTOOL" decode "$CK/z.ytp" "$CK/z.out" > /dev/null 2>&1
+      cmp -s "$CORPUS/21_zlib_many.bin" "$CK/z.out" || { zok=0; why="$why $zo"; }
+    done
+    zm="$("$XTOOL" precomp -mzlib -zsp -l3 "$CORPUS/21_zlib_many.bin" "$CK/e.ytp" 2>&1)"
+    echo "$zm" | grep -q "choose one" || { zok=0; why="$why -zsp+-l"; }
+    zm="$("$XTOOL" precomp -mzlib -zsp9 "$CORPUS/21_zlib_many.bin" "$CK/e.ytp" 2>&1)"
+    echo "$zm" | grep -q "the level is 0 to 5" || { zok=0; why="$why -zsp9"; }
+    ZN="$CK/nolib"; mkdir -p "$ZN"; cp "$XTOOL" "$ZN/ytool"
+    zm="$( cd "$ZN" && ./ytool decode "$CK/z.ytp" o 2>&1 )"
+    echo "$zm" | grep -q "libzpaqstd.so is not next to ytool" || { zok=0; why="$why sin-lib"; }
+    if [ "$zok" = 1 ]; then echo "-- -zsp (zpaq-std): niveles y bloque bit a bit, -zsp con -l y -zsp9 rechazados, decode sin la libreria la nombra: ok --"; pass=$((pass+1))
+    else echo "-- *** -zsp:$why *** --"; fail=$((fail+1)); fi
+  else
+    echo "-- -zsp: sin libzpaqstd.so junto a ytool, no probado --"
   fi
 fi
 

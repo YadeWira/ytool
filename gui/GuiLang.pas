@@ -36,7 +36,8 @@ type
     sTabTools, sWhatToDo, sActFind, sActExtract, sActErase, sActReplace, sActPutBack,
     sDescFind, sDescExtract, sDescErase, sDescReplace, sDescPutBack,
     sFStreams, sFOriginal, sFMapOut, sFMapIn, sFOutFolder, sFOldFolder, sFNewFolder,
-    sFTarget, sKeepOriginal, sInPlace, sCopying, sBtnRun, sWorking, sFilterMap);
+    sFTarget, sKeepOriginal, sInPlace, sCopying, sBtnRun, sWorking, sFilterMap,
+    sLvZsp, sSplit, sSplitHint);
 
 const
   LangCodes: array[TLang] of string = ('en', 'es', 'pt', 'ru');
@@ -364,7 +365,15 @@ const
     ('Working...', 'Trabajando...', 'Trabalhando...', 'Выполнение...'),
     // sFilterMap
     ('Maps (*.map)|*.map|All files|*', 'Mapas (*.map)|*.map|Todos los archivos|*',
-     'Mapas (*.map)|*.map|Todos os arquivos|*', 'Карты (*.map)|*.map|Все файлы|*')
+     'Mapas (*.map)|*.map|Todos os arquivos|*', 'Карты (*.map)|*.map|Все файлы|*'),
+    // sLvZsp (level, level)
+    ('zpaq-std, level %d (-zsp%d)', 'zpaq-std, nivel %d (-zsp%d)', 'zpaq-std, nível %d (-zsp%d)',
+     'zpaq-std, уровень %d (-zsp%d)'),
+    // sSplit
+    ('Split into parts of', 'Partir en partes de', 'Dividir em partes de', 'Разбить на части по'),
+    // sSplitHint
+    ('as 700mb or 4gb; empty: one file', 'como 700mb o 4gb; vacío: un solo archivo',
+     'como 700mb ou 4gb; vazio: um só arquivo', 'например 700mb или 4gb; пусто: один файл')
   );
 
 function L(S: TStr): string;

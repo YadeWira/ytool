@@ -23,7 +23,8 @@ ytool precomp -mzlib+zstd+pja input output.ytp   # find and unpack streams
 ytool decode output.ytp restored                 # the original, byte for byte
 ```
 
-Common options: `-m<codecs>` (joined with `+`), `-t#` threads, `-l#` final LZMA2 compression, `-dd`
+Common options: `-m<codecs>` (joined with `+`), `-t#` threads, `-l#` final LZMA2 compression or
+`-zsp#` final zpaq-std compression, `-chunk<size>` output in parts (`-chunk4gb`), `-dd`
 deduplication, `-v` verbose. `ytool help precomp` (or `ytool precomp -h`) lists them all, by group,
 with the codecs whose library was found; the
 [CLI reference](https://github.com/YadeWira/ytool/wiki/CLI-Reference) explains each.
@@ -49,6 +50,7 @@ summary. Redirected to a file or a pipe they print only the summary, as plain te
 | Oodle | `kraken`, `mermaid`, … | proprietary: bring your own `oo2core` |
 | duplicates | `-dd` | in memory; `-dd1`…`-dd5` use srep, not included ¹; `-ddo` uses OSREP, included ² |
 | final stage | `-l#` | fast-lzma2 1.2.0 ([ultra-fast-lzma2](https://github.com/YadeWira/ultra-fast-lzma2)) |
+| final stage | `-zsp#` | [zpaq-std](https://github.com/YadeWira/zpaq-std) 2.19.0 (`libzpaqstd`), levels 0-5 |
 
 ### Coming soon: the new pack family
 

@@ -94,6 +94,7 @@ begin
   HelpSection('Examples');
   WriteLine('  ytool precomp -mzlib+zstd+pja game.pak game.ytp');
   WriteLine('  ytool precomp -mpreflate+png -t8 -dd -l9 data.bin data.ytp');
+  WriteLine('  ytool precomp -mzlib+pja -zsp2 -chunk4gb MyGame MyGame.ytp');
   WriteLine('  ytool decode game.ytp game.pak');
 
   Missing := False;
@@ -122,7 +123,7 @@ begin
   HelpSection('Scanning');
   HelpOption('-m<codecs>', 'codecs to use');
   HelpOption('-d#', 'depth: also scan inside unpacked streams', '0');
-  HelpOption('-c#', 'scanning range (chunk size)', '16mb');
+  HelpOption('-c#', 'how much of the input is scanned at a time', '16mb');
   HelpOption('-r<a>=<b>', 'process the streams codec a finds with codec b');
   HelpOption('-scan', 'detect only, write nothing: prints "SCAN n streams"');
 
@@ -145,7 +146,12 @@ begin
   HelpSection('Output');
   HelpOption('-l#[x][:d#][:o#]', 'compress the result with fast-lzma2, level 1-10', '0');
   HelpOption('', 'x high compression, d dictionary, o overlap');
+  HelpOption('-zsp[#[#]]', 'compress the result with zpaq-std, level 0-5 (bare: 2),', '');
+  HelpOption('', 'and the block, 2^n MiB 0-11 (-zsp36); needs its library');
   HelpOption('-e<program>', 'compress the result with an external program instead');
+  HelpOption('', '-l, -zsp and -e: one of them at most');
+  HelpOption('-chunk<size>', 'write the result in parts of that size: output.001,');
+  HelpOption('', 'output.002... (-chunk700mb, -chunk4gb)');
   HelpOption('-x<dir>', 'also write every stream found to dir');
   HelpOption('-X<dir>', 'write only the streams that could not be processed');
   HelpOption('-o', 'optimise decode: drop codec variants already verified');
@@ -252,10 +258,13 @@ begin
   WriteLine('');
   WriteLine('  Writes back exactly what precomp read. Codecs and settings come from the');
   WriteLine('  file: none of precomp''s options are needed. input or output can be -.');
+  WriteLine('  A file written in parts (-chunk) is read from its first part, x.ytp.001,');
+  WriteLine('  or from its name without the number.');
 
   HelpSection('Examples');
   WriteLine('  ytool decode game.ytp game.pak');
   WriteLine('  ytool decode -t4 game.ytp - | sha256sum');
+  WriteLine('  ytool decode game.ytp.001 game.pak');
 
   HelpSection('Options');
   HelpOption('-t#', 'threads (a number, or a share of the CPUs)', '50p');

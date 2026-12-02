@@ -52,6 +52,7 @@ type
     Ticked: string;
     Level, Dedup, Threads, Depth, UnThreads: Integer;
     Adv, ThreadsAuto, UnThreadsAuto: Boolean;
+    Split: string;
     ToolAct: Integer;
     ToolText: array[TToolField] of string;
     Keep: Boolean;
@@ -72,7 +73,9 @@ type
     AdvToggle: TCheckBox;
     ThreadsAuto: TCheckBox;
     Threads, Depth: TSpinEdit;
-    Extra: TEdit;
+    Extra, SplitEd: TEdit;
+    // what each entry of LevelBox passes: '', -l#, -zsp#
+    LevelArgList: TStringList;
     DetectBtn: TButton;
     // Unpack
     UnIn, UnOut: TEdit;
@@ -195,6 +198,43 @@ begin
   else if N >= 1 shl 20 then Result := Format('%.1f MB', [N / (1 shl 20)])
   else if N >= 1 shl 10 then Result := Format('%.1f KB', [N / (1 shl 10)])
   else Result := IntToStr(N) + ' B';
+end;
+
+// -chunk's parts of P: P.001, P.002...
+function PartName(const P: string; N: Integer): string;
+begin
+  Result := P + '.' + Format('%.3d', [N]);
+end;
+
+// the size of P, or of its parts when there is no P but P.001
+function OutputSize(const P: string): Int64;
+var
+  N: Integer;
+  SR: TSearchRec;
+begin
+  Result := 0;
+  N := 1;
+  while FileExists(PartName(P, N)) do
+  begin
+    if FindFirst(PartName(P, N), faAnyFile, SR) = 0 then
+    begin
+      Inc(Result, SR.Size);
+      FindClose(SR);
+    end;
+    Inc(N);
+  end;
+end;
+
+procedure DropParts(const P: string);
+var
+  N: Integer;
+begin
+  N := 1;
+  while FileExists(PartName(P, N)) do
+  begin
+    DeleteFile(PartName(P, N));
+    Inc(N);
+  end;
 end;
 
 function PathSize(const P: string): Int64;
@@ -471,8 +511,24 @@ begin
   LevelBox.Parent := Box;
   LevelBox.Style := csDropDownList;
   LevelBox.Constraints.MinWidth := 460;
-  for N in LevelNames do
-    LevelBox.Items.Add(L(N));
+  // fast-lzma2's levels (built in), then zpaq-std's when its library is next
+  // to ytool (-zsp, 0.9.9g)
+  LevelArgList.Clear;
+  for I := 0 to High(LevelNames) do
+  begin
+    if I = 0 then
+      LevelBox.Items.Add(L(LevelNames[I]))
+    else
+      LevelBox.Items.Add('fast-lzma2: ' + L(LevelNames[I]));
+    LevelArgList.Add(LevelArgs[I]);
+  end;
+  if FileExists(ExtractFilePath(YtoolPath) +
+    {$IFDEF WINDOWS}'zpaqstd.dll'{$ELSE}'libzpaqstd.so'{$ENDIF}) then
+    for I := 1 to 5 do
+    begin
+      LevelBox.Items.Add(Format(L(sLvZsp), [I, I]));
+      LevelArgList.Add('-zsp' + IntToStr(I));
+    end;
   LevelBox.ItemIndex := 2;
   LevelBox.OnChange := @AnyChange;
   Lb := TLabel.Create(Self);
@@ -542,6 +598,16 @@ begin
   Lb := TLabel.Create(Self);
   Lb.Parent := AdvBox;
   Lb.Caption := L(sOtherHint);
+  Lb := TLabel.Create(Self);
+  Lb.Parent := AdvBox;
+  Lb.Caption := L(sSplit);
+  SplitEd := TEdit.Create(Self);
+  SplitEd.Parent := AdvBox;
+  SplitEd.Width := 220;
+  SplitEd.OnChange := @AnyChange;
+  Lb := TLabel.Create(Self);
+  Lb.Parent := AdvBox;
+  Lb.Caption := L(sSplitHint);
 end;
 
 procedure TMainForm.BuildUnpack(Tab: TTabSheet);
@@ -952,6 +1018,7 @@ begin
   Result.Depth := Depth.Value;
   Result.UnThreads := UnThreads.Value;
   Result.Adv := AdvToggle.Checked;
+  Result.Split := SplitEd.Text;
   Result.ThreadsAuto := ThreadsAuto.Checked;
   Result.UnThreadsAuto := UnThreadsAuto.Checked;
   Result.ToolAct := ToolBox.ItemIndex;
@@ -984,6 +1051,7 @@ begin
     Depth.Value := S.Depth;
     UnThreads.Value := S.UnThreads;
     AdvToggle.Checked := S.Adv;
+    SplitEd.Text := S.Split;
     AdvBox.Visible := S.Adv;
     ThreadsAuto.Checked := S.ThreadsAuto;
     UnThreadsAuto.Checked := S.UnThreadsAuto;
@@ -1015,6 +1083,7 @@ begin
   OnCloseQuery := @FormCloseQuery;
   Captured := TStringList.Create;
   Missing := TStringList.Create;
+  LevelArgList := TStringList.Create;
 
   // the language: the one chosen last time, or the system's
   Lang := SystemLang;
@@ -1044,6 +1113,7 @@ destructor TMainForm.Destroy;
 begin
   Captured.Free;
   Missing.Free;
+  LevelArgList.Free;
   inherited Destroy;
 end;
 
@@ -1156,8 +1226,10 @@ begin
           Result.Add('-m' + M);
         if DedupArgs[DedupBox.ItemIndex] <> '' then
           Result.Add(DedupArgs[DedupBox.ItemIndex]);
-        if LevelArgs[LevelBox.ItemIndex] <> '' then
-          Result.Add(LevelArgs[LevelBox.ItemIndex]);
+        if LevelArgList[LevelBox.ItemIndex] <> '' then
+          Result.Add(LevelArgList[LevelBox.ItemIndex]);
+        if Trim(SplitEd.Text) <> '' then
+          Result.Add('-chunk' + Trim(SplitEd.Text));
         if not ThreadsAuto.Checked then
           Result.Add('-t' + IntToStr(Threads.Value));
         if Depth.Value > 0 then
@@ -1289,6 +1361,9 @@ begin
   if FUpdating then
     exit;
   S := UnIn.Text;
+  // the first of a set of parts (-chunk): x.ytp.001 -> x.ytp
+  if SameText(ExtractFileExt(S), '.001') then
+    S := ChangeFileExt(S, '');
   if SameText(ExtractFileExt(S), '.ytp') then
     S := ChangeFileExt(S, '')
   else if S <> '' then
@@ -1454,11 +1529,16 @@ begin
       exit;
     end;
   end;
-  if (OutP <> '') and (FileExists(OutP) or DirectoryExists(OutP)) then
+  if (OutP <> '') and (FileExists(OutP) or DirectoryExists(OutP) or
+    FileExists(PartName(OutP, 1))) then
     if MessageDlg(Format(L(sExists), [OutP]), mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
       exit
-    else if FileExists(OutP) then
-      DeleteFile(OutP);
+    else
+    begin
+      if FileExists(OutP) then
+        DeleteFile(OutP);
+      DropParts(OutP);
+    end;
   A := Args(K);
   RunJob(K, A, OutP, PathSize(InP));
 end;
@@ -1733,16 +1813,19 @@ begin
     // no half-written output left behind
     if (Kind in [jkPack, jkUnpack, jkTool]) and (JobOutput <> '') and FileExists(JobOutput) then
       DeleteFile(JobOutput);
+    if Kind = jkPack then
+      DropParts(JobOutput);
   end
   else if ExitCode = 0 then
   begin
     Bar.Position := Bar.Max;
     case Kind of
       jkPack, jkUnpack:
-        if FileExists(JobOutput) or DirectoryExists(JobOutput) then
+        if FileExists(JobOutput) or DirectoryExists(JobOutput) or
+          FileExists(PartName(JobOutput, 1)) then
         begin
           Status.Caption := Format(L(sDoneSizes), [ExtractFileName(ExcludeTrailingPathDelimiter(JobOutput)),
-            HumanSize(JobTotal), HumanSize(PathSize(JobOutput))]);
+            HumanSize(JobTotal), HumanSize(PathSize(JobOutput) + OutputSize(JobOutput))]);
           Log.Lines.Add(L(sSavedAs) + JobOutput);
         end
         else
@@ -1778,6 +1861,8 @@ begin
     // a failed job leaves no half-written output behind
     if (Kind in [jkPack, jkUnpack, jkTool]) and (JobOutput <> '') and FileExists(JobOutput) then
       DeleteFile(JobOutput);
+    if Kind = jkPack then
+      DropParts(JobOutput);
   end;
 end;
 

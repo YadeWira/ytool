@@ -313,3 +313,36 @@ set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 TC
 }
+
+# fetch_zpaqstd <platform> <dest library> <dest folder for its licences>
+# libzpaqstd (zpaq-std's compressor as a library, MIT; its codecs' licences
+# in THIRD-PARTY-LICENSES.txt), ytool's -zsp final compressor (0.9.9g): the
+# released build, checked against the SHA-256 of its release's SHA256SUMS.
+# platform: linux-x64 linux-x86 windows-x64 windows-x86. Its LICENSE and
+# THIRD-PARTY-LICENSES go next to it as zpaqstd-LICENSE.txt and
+# zpaqstd-THIRD-PARTY-LICENSES.txt. $CSRC set.
+ZPAQSTD_VER="2.19.0"
+fetch_zpaqstd() {
+  local plat="$1" dest="$2" lic="$3" sha
+  case "$plat" in
+    linux-x64)   sha=4b3056a7e3b99892ac8d79a172abb7d0006a6133ee5db09d21cc2384430f1281 ;;
+    linux-x86)   sha=2ec76cae43ef25285395f5c42dfcb1f9af0784a7d3add29addfd77e8731ac9d5 ;;
+    windows-x64) sha=79e2d5d7462c4e395596940fbe5ea9e71a08a220a8e2a04372cbe7f16f6a04f2 ;;
+    windows-x86) sha=8475e558dd0c0dd85a9eb63570e390075a234d1fd81d0f183e91a7a9752659a7 ;;
+    *) echo "   (zpaq-std: unknown platform $plat)"; return 1 ;;
+  esac
+  local asset="zpaq-std-v${ZPAQSTD_VER}-${plat}-lib.zip" d="$CSRC/zpaqstd-lib-$plat"
+  echo "==> zpaq-std ${ZPAQSTD_VER} ($(basename "$dest"))"
+  if curl -sfL -o "$CSRC/$asset" \
+      "https://github.com/YadeWira/zpaq-std/releases/download/v${ZPAQSTD_VER}/$asset" \
+    && echo "$sha  $CSRC/$asset" | sha256sum -c --status; then
+    rm -rf "$d" && mkdir -p "$d" && ( cd "$d" && unzip -q -o "$CSRC/$asset" ) || return 1
+    local src="$d/zpaq-std-v${ZPAQSTD_VER}-${plat}-lib"
+    cp "$src"/*zpaqstd.* "$dest" \
+      && cp "$src/LICENSE" "$lic/zpaqstd-LICENSE.txt" \
+      && cp "$src/THIRD-PARTY-LICENSES.txt" "$lic/zpaqstd-THIRD-PARTY-LICENSES.txt" \
+      && echo "   OK -> $(basename "$dest")"
+  else
+    rm -f "$CSRC/$asset"; echo "   (zpaq-std: descarga fallida o SHA-256 distinto)"; return 1
+  fi
+}

@@ -34,6 +34,7 @@ found, and no grant of rights should be read into the silence.
 
 | Component | Source | Author | Terms |
 |---|---|---|---|
+| zpaq-std (`libzpaqstd`, released binary) | github.com/YadeWira/zpaq-std 2.19.0, downloaded and SHA-256 checked by `contrib/build-plugins-*.sh` (`contrib/pin-repo.sh` fetch_zpaqstd); the `-zsp` final compressor since 0.9.9g, run in ytool's process (`imports/ZpaqStdLib.pas`). Its LICENSE and THIRD-PARTY-LICENSES ship next to it | YadeWira (zpaq-std); zpaq by Matt Mahoney; zpaqfranz by Franco Corbelli | MIT. Its codecs: MIT, BSD, ISC, Apache 2.0, public domain, and **bzip3 under LGPL 3.0** (hence a separate library; a build without bzip3 is asked of zpaq-std for the full build) |
 | preflate | `contrib/preflate/`, github.com/deus-libri/preflate. Since 0.9.9g the full build carries this same library inside the binary, compressed (resource, `contrib/build-embedded.sh`, `common/EmbeddedLib.pas`), and loads it from memory when used | Dirk Steinke | Apache 2.0 (its NOTICE/licence travel with ytool's THIRD_PARTY) |
 | brunsli | github.com/google/brunsli. Carried inside the full build the same way as preflate (0.9.9g) | Google LLC | MIT |
 | LZO | oberhumer.com, lzo-2.10 (SHA-256 checked; shipped on Linux too since 0.9.9f) | Markus F.X.J. Oberhumer | **GPL 2.0**. The shipped `lzo2` library is GPL: whoever redistributes it must also offer its source (the unmodified 2.10 tarball). Kept a separate library on purpose: linked into the MIT `ytool` binary it would make the whole binary a GPL work. |
