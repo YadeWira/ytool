@@ -38,6 +38,7 @@ uses
 {$IFDEF MSWINDOWS}
   Windows,
 {$ENDIF}
+  StdErrGuard in 'common\StdErrGuard.pas', // a closed stderr becomes the null device (FreeArc)
   SysUtils,
   StrUtils,
   Classes,

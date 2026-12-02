@@ -365,6 +365,20 @@ if [ -x "$XTOOL" ]; then
   else echo "-- *** linea de comandos:$why *** --"; fail=$((fail+1)); fi
 fi
 
+# --- stderr cerrado (issue #1, 0.9.9g) ---------------------------------------
+# FreeArc con "<stdin> <stdout>" lanza el compresor con el stderr cerrado; el
+# primer mensaje de ytool fallaba (217 en Linux, access violation en Windows)
+# antes de leer stdin y FreeArc decia "write error (disk full?)". Ahora un
+# stderr cerrado es el dispositivo nulo: precomp y decode por pipes, sin stderr.
+if [ -x "$XTOOL" ]; then
+  SE="$WORK/stderr-cerrado"; mkdir -p "$SE"
+  "$XTOOL" precomp -mzlib - - < "$CORPUS/20_zlib_streams.bin" > "$SE/a.ytp" 2>&-; r1=$?
+  "$XTOOL" decode - - < "$SE/a.ytp" > "$SE/a.out" 2>&-; r2=$?
+  if [ $r1 = 0 ] && [ $r2 = 0 ] && cmp -s "$CORPUS/20_zlib_streams.bin" "$SE/a.out"; then
+    echo "-- stderr cerrado (FreeArc <stdin> <stdout>): precomp y decode por pipes: ok --"; pass=$((pass+1))
+  else echo "-- *** stderr cerrado: precomp exit $r1, decode exit $r2 *** --"; fail=$((fail+1)); fi
+fi
+
 # --- analyze ----------------------------------------------------------------
 # Hasta 0.9.9b analyze comparaba el tamano del .ytp, que CRECE cuando un codec
 # funciona (guarda los streams desempacados): sobre 200 streams deflate decia
