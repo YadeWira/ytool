@@ -365,6 +365,30 @@ if [ -x "$XTOOL" ]; then
   else echo "-- *** linea de comandos:$why *** --"; fail=$((fail+1)); fi
 fi
 
+# --- -c grande (0.9.9g) ------------------------------------------------------
+# precomp reserva (hilos + 1) x -c de una vez. En x86, con -c128mb y los hilos
+# por defecto de una maquina de muchos nucleos, eso pasaba de 4 GB: access
+# violation. Ahora el ytool de 32 bits usa menos hilos (el .ytp no cambia) o,
+# con -t, dice cuantos caben. Con 64 bits no cambia nada.
+if [ -x "$XTOOL" ]; then
+  BC="$WORK/c-grande"; mkdir -p "$BC"; bok=1; bwhy=""
+  "$XTOOL" precomp -mzlib -c32mb -t1 "$CORPUS/20_zlib_streams.bin" "$BC/ref.ytp" > /dev/null 2>&1
+  if file -L "$XTOOL" | grep -q "32-bit"; then
+    "$XTOOL" precomp -mzlib -c512mb -t64 "$CORPUS/20_zlib_streams.bin" "$BC/a.ytp" > "$BC/a.log" 2>&1; r=$?
+    { [ $r = 1 ] && grep -q "at most -t1" "$BC/a.log"; } || { bok=0; bwhy="$bwhy -t64($r)"; }
+    "$XTOOL" precomp -mzlib -c512mb "$CORPUS/20_zlib_streams.bin" "$BC/b.ytp" > "$BC/b.log" 2>&1; r=$?
+    { [ $r = 0 ] && grep -q "1 thread instead" "$BC/b.log" && cmp -s "$BC/b.ytp" "$BC/ref.ytp"; } || { bok=0; bwhy="$bwhy sin-t($r)"; }
+    "$XTOOL" precomp -mzlib -c1gb "$CORPUS/20_zlib_streams.bin" "$BC/c.ytp" > "$BC/c.log" 2>&1; r=$?
+    { [ $r = 1 ] && grep -q "too big for the 32-bit" "$BC/c.log" && ! grep -q "violation" "$BC/c.log"; } || { bok=0; bwhy="$bwhy -c1gb($r)"; }
+  else
+    # (64 bits: -c grande con varios hilos, como antes; 2 x 256 MB, no 64)
+    "$XTOOL" precomp -mzlib -c256mb -t2 "$CORPUS/20_zlib_streams.bin" "$BC/a.ytp" > "$BC/a.log" 2>&1; r=$?
+    { [ $r = 0 ] && cmp -s "$BC/a.ytp" "$BC/ref.ytp"; } || { bok=0; bwhy="$bwhy 64bits($r)"; }
+  fi
+  if [ $bok = 1 ]; then echo "-- -c grande: sin access violation (32 bits: menos hilos o error claro): ok --"; pass=$((pass+1))
+  else echo "-- *** -c grande:$bwhy *** --"; fail=$((fail+1)); fi
+fi
+
 # --- stderr cerrado (issue #1, 0.9.9g) ---------------------------------------
 # FreeArc con "<stdin> <stdout>" lanza el compresor con el stderr cerrado; el
 # primer mensaje de ytool fallaba (217 en Linux, access violation en Windows)

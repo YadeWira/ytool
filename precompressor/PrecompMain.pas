@@ -128,6 +128,14 @@ function PrecompAddResourceEx(Data: Pointer; Size: Integer): Integer cdecl;
 
 implementation
 
+{$IFDEF CPU32}
+const
+  // what precomp's chunks may take in a 32-bit process: 2 GB of address
+  // space on Windows, part of it already used by ytool, its libraries and
+  // the other buffers
+  X86_CHUNK_BUDGET = 1024 * 1024 * 1024;
+{$ENDIF}
+
 procedure EncInit(Input, Output: TStream; Options: PEncodeOptions); forward;
 procedure EncFree; forward;
 function EncData(Input, Output: TStream; Index, Depth: Integer)
@@ -323,6 +331,31 @@ begin
     S := ReplaceText(S, 'p', '%');
     S := ReplaceText(S, '%', '%*' + CPUCores.ToString);
     Options.Threads := Max(1, Round(ExpParse.Evaluate(S)));
+{$IFDEF CPU32}
+    // 0.9.9g. Every thread holds a chunk: (threads + 1) x -c in one block.
+    // At -c128mb on a 64-core machine that was 4.2 GB, past what a 32-bit
+    // process can address, and precomp stopped with an access violation.
+    // The .ytp does not depend on the number of threads (measured), so
+    // without -t there are fewer; with -t, it says what fits.
+    if (Int64(Options.Threads) + 1) * Options.ChunkSize > X86_CHUNK_BUDGET then
+    begin
+      I := Max(0, X86_CHUNK_BUDGET div Options.ChunkSize - 1);
+      if I < 1 then
+        raise Exception.CreateFmt('-c%dmb is too big for the 32-bit ytool: ' +
+          'use at most -c%dmb, or the 64-bit ytool',
+          [Options.ChunkSize div (1024 * 1024), X86_CHUNK_BUDGET div 2 div (1024 * 1024)]);
+      if ArgParse.AsString('-t', 0, #1) <> #1 then
+        raise Exception.CreateFmt('-c%dmb with -t%d needs %d MB, more than the ' +
+          '32-bit ytool can use: at -c%dmb use at most -t%d, or a smaller -c',
+          [Options.ChunkSize div (1024 * 1024), Options.Threads,
+          (Int64(Options.Threads) + 1) * Options.ChunkSize div (1024 * 1024),
+          Options.ChunkSize div (1024 * 1024), I]);
+      WriteLine(Format('note: -c%dmb on the 32-bit ytool: %d %s instead ' +
+        'of %d (the output is the same)', [Options.ChunkSize div (1024 * 1024),
+        I, IfThen(I = 1, 'thread', 'threads'), Options.Threads]));
+      Options.Threads := I;
+    end;
+{$ENDIF}
     ThrPty := TThreadPriority(EnsureRange(ArgParse.AsInteger('-T', 0,
       Integer(tpNormal)), Integer(tpIdle), Integer(tpTimeCritical)));
     StoreDD := -2;

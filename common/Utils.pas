@@ -3342,6 +3342,12 @@ begin
   FIndex := 0;
   FSlots := ASlots;
   FSize := ASize;
+  // in Int64: on 32 bits (slots + 1) x size wrapped, GetMemory got a small or
+  // negative size, and the first write was an access violation (0.9.9g)
+  if (Int64(FSlots) + 1) * FSize > High(NativeInt) then
+    raise EOutOfMemory.CreateFmt('not enough memory: %d chunks of %d MB do not ' +
+      'fit in this process (use fewer threads, -t, or a smaller -c)',
+      [FSlots + 1, FSize div (1024 * 1024)]);
   if FDynamic then
   begin
     FMemPtr := GetMemory((FSlots + 1) * FSize);
