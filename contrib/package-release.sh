@@ -355,7 +355,9 @@ for spec in "x64:" "x86:-x86"; do
   done
   cp "$RM_WIN" "$D/README.txt"
   AFAIL=0
-  for f in "$D"/*.dll "$D"/*.exe; do check_imports "$f" || AFAIL=1; done
+  # the full variant has no DLL next to it since 0.9.9g (plzo): an unmatched
+  # *.dll stays literal and "could not read the imports" of a missing file
+  for f in "$D"/*.dll "$D"/*.exe; do [ -e "$f" ] || continue; check_imports "$f" || AFAIL=1; done
   if [ "$AFAIL" != 0 ]; then
     # No se arma el zip: un paquete con una dependencia que el usuario no tiene
     # es justo el que no queremos que exista y se suba por inercia.
