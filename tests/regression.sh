@@ -368,7 +368,7 @@ fi
 # --- -c grande (0.9.9g) ------------------------------------------------------
 # precomp reserva (hilos + 1) x -c de una vez. En x86, con -c128mb y los hilos
 # por defecto de una maquina de muchos nucleos, eso pasaba de 4 GB: access
-# violation. Ahora el ytool de 32 bits usa menos hilos (el .ytp no cambia) o,
+# violation. Ahora el ytool de 32 bits usa menos hilos (solo mas lento) o,
 # con -t, dice cuantos caben. Con 64 bits no cambia nada.
 if [ -x "$XTOOL" ]; then
   BC="$WORK/c-grande"; mkdir -p "$BC"; bok=1; bwhy=""

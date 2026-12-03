@@ -335,8 +335,8 @@ begin
     // 0.9.9g. Every thread holds a chunk: (threads + 1) x -c in one block.
     // At -c128mb on a 64-core machine that was 4.2 GB, past what a 32-bit
     // process can address, and precomp stopped with an access violation.
-    // The .ytp does not depend on the number of threads (measured), so
-    // without -t there are fewer; with -t, it says what fits.
+    // Without -t there are fewer (only slower: the .ytp restores the same);
+    // with -t, it says what fits.
     if (Int64(Options.Threads) + 1) * Options.ChunkSize > X86_CHUNK_BUDGET then
     begin
       I := Max(0, X86_CHUNK_BUDGET div Options.ChunkSize - 1);
@@ -351,7 +351,7 @@ begin
           (Int64(Options.Threads) + 1) * Options.ChunkSize div (1024 * 1024),
           Options.ChunkSize div (1024 * 1024), I]);
       WriteLine(Format('note: -c%dmb on the 32-bit ytool: %d %s instead ' +
-        'of %d (the output is the same)', [Options.ChunkSize div (1024 * 1024),
+        'of %d (only slower)', [Options.ChunkSize div (1024 * 1024),
         I, IfThen(I = 1, 'thread', 'threads'), Options.Threads]));
       Options.Threads := I;
     end;
