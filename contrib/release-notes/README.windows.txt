@@ -23,7 +23,12 @@ brunsli y zpaq-std aparte, como libFLAC_dynamic.dll, wavpackdll.dll, pja.dll,
 preflate_dll.dll, brunsli.dll y zpaqstd.dll (la normal, con bzip3) junto a ytool.exe. Los dos leen y escriben los
 mismos .ytp.
 
-x86 y x64 escriben los mismos bytes: un .ytp hecho en una se decodifica en la otra.
+x86 y x64 escriben los mismos bytes (con -t1): un .ytp hecho en una se decodifica en la otra.
+
+Con varios hilos (-t, por defecto la mitad de los nucleos) dos .ytp del mismo archivo
+pueden diferir en unos bytes: un stream zlib chico que varios niveles reconstruyen igual
+guarda el que se probo primero. Los dos se decodifican al mismo original. Para un .ytp
+identico byte a byte en cada corrida, usa -t1.
 
 srep NO viene incluido (SREP 3.93a es "All rights reserved"). -dd1..-dd5 lo usan si
 pones srep.exe junto a ytool.exe (builds: https://github.com/YadeWira/srep-builds),

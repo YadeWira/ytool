@@ -29,6 +29,12 @@ deduplication, `-v` verbose. `ytool help precomp` (or `ytool precomp -h`) lists 
 with the codecs whose library was found; the
 [CLI reference](https://github.com/YadeWira/ytool/wiki/CLI-Reference) explains each.
 
+**Same input, same `.ytp`?** Byte for byte only with `-t1`. With several threads the `.ytp` can differ
+between runs in a few bytes: zlib streams are rebuilt by trying levels, each thread tries first the
+level that worked last for it, and a small stream that several levels rebuild exactly keeps whichever
+was tried first. Every such `.ytp` decodes to the same original; only a comparison by hash tells
+them apart. (With `-zsp`, the difference carries into the compressed result.)
+
 On a terminal, precomp and decode show one progress line (bar, speed, time left, streams) and then a
 summary. Redirected to a file or a pipe they print only the summary, as plain text; `-bar` prints
 `PROGRESS done total` lines for programs. Colours follow `NO_COLOR`; Windows 7 has none.

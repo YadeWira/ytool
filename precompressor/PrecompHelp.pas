@@ -129,6 +129,7 @@ begin
 
   HelpSection('Speed and memory');
   HelpOption('-t#', 'threads (a number, or a share of the CPUs)', '50p');
+  HelpOption('', 'byte-identical .ytp for the same input: only with -t1');
   HelpOption('-lm#', 'low memory mode, 0-3', '0');
   HelpOption('-p#', 'prefetch cache', '0mb');
   HelpOption('-T#', 'priority, 0 idle .. 6 time critical', '3');

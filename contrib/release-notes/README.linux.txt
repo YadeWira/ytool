@@ -23,6 +23,11 @@ podria no restaurarse en otra maquina.
 
 No usa ninguna biblioteca de codecs del sistema: las que faltan arriba van dentro.
 
+Con varios hilos (-t, por defecto la mitad de los nucleos) dos .ytp del mismo archivo
+pueden diferir en unos bytes: un stream zlib chico que varios niveles reconstruyen igual
+guarda el que se probo primero. Los dos se decodifican al mismo original. Para un .ytp
+identico byte a byte en cada corrida, usa -t1.
+
 srep NO viene incluido (SREP 3.93a es "All rights reserved"). -dd1..-dd5 lo usan si
 pones srep64 junto a ytool (builds: https://github.com/YadeWira/srep-builds), o su
 libreria libsrep.so (3.97+), que se usa antes que el programa; sin ninguno,
