@@ -37,7 +37,7 @@ summary. Redirected to a file or a pipe they print only the summary, as plain te
 
 | Streams | `-m` | Library |
 |---|---|---|
-| deflate (zlib, raw) | `zlib`, `libdeflate`, `preflate` | zlib (1.4 in the Windows builds), [libdeflate](https://github.com/ebiggers/libdeflate) 1.26, preflate |
+| deflate (zlib, raw) | `zlib`, `libdeflate`, `preflate` | zlib (1.4 in the Windows builds), [libdeflate](https://github.com/ebiggers/libdeflate) 1.27, preflate |
 | PNG | `png` | zlib + preflate |
 | JPEG, JPEG-LS, JPEG 2000 | `pja` | [PJA](https://github.com/YadeWira/PJA) 0.9.15 |
 | JPEG | `brunsli` | brunsli |

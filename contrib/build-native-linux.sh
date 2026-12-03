@@ -117,7 +117,7 @@ gcc $M -r -nostdlib -o StaticLibs/zlibstatic.linux.$ARCH.o $ZO
 . "$(dirname "$CSRC")/pin-repo.sh"
 pin_repo https://github.com/ebiggers/libdeflate "$CSRC/libdeflate" "$LIBDEFLATE_REF"
 echo "==> StaticLibs/libdeflate_*.linux.$ARCH.o"
-for f in utils deflate_compress; do
+for f in utils deflate_compress x86/cpu_features; do   # 1.27: its x86 SIMD paths
   gcc $M -c -O2 -fPIC -I "$CSRC/libdeflate" -o "StaticLibs/libdeflate_$(basename $f).linux.$ARCH.o" "$CSRC/libdeflate/lib/$f.c"
 done
 fetch_lzlib || exit 1

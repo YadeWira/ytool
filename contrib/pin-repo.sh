@@ -96,9 +96,10 @@ lz4_lib32() {
 # build_libdeflate <out> <cc> [flags...]: libdeflate (github.com/ebiggers/
 # libdeflate, MIT) as a shared library, for -mlibdeflate. Pinned: its own
 # documentation says each version writes other bytes at the same level, so a
-# .ytp restores only with the version that made it. v1.26 writes the same
-# bytes on x86 and x86-64 (measured, levels 0-12). $CSRC must be set.
-LIBDEFLATE_REF="92e6a0db9fa848d742f9eb286c92afc60f2c3dda"   # v1.26
+# .ytp restores only with the version that made it. v1.27 (0.9.9g) writes
+# what v1.26 wrote (its changelog says so; measured, 21 files x levels 0-12),
+# the same bytes on x86 and x86-64. $CSRC must be set.
+LIBDEFLATE_REF="d168ceba9e89e6db03f463dfb0b05e1cf5dd2cf3"   # v1.27
 build_libdeflate() {
   local out="$1" cc="$2"; shift 2
   echo "==> libdeflate ($(basename "$out"))"

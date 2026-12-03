@@ -115,7 +115,7 @@ restaurar. Compilar las bibliotecas **dentro** del binario fija sus versiones y 
 
 **Avance en 0.9.9f:** ya van dentro del binario, en las cuatro plataformas, con los mismos bytes que
 las bibliotecas que reemplazan: **zlib** 1.4 (deflate e inflate; ytool ya no depende de la libz del
-sistema ni de `zlib1.dll`), **lz4** 1.11.1 (con el parche de 32 bits del modo rápido), **libdeflate** 1.26
+sistema ni de `zlib1.dll`), **lz4** 1.11.1 (con el parche de 32 bits del modo rápido), **libdeflate** 1.27
 y **lzlib** 1.16, y **OSREP** 0.0.19 (`-ddo` corre dentro del proceso, con la unidad que publicó su
 agente). LZO, FLAC y WavPack van fijados y en el paquete también en Linux (ya no las del sistema).
 **LZO no puede ir adentro**: es GPL-2.0 y ytool es MIT, y además van compilados adentro componentes sin

@@ -21,7 +21,7 @@ found, and no grant of rights should be read into the silence.
 | LZ4Delphi, ZSTD4Delphi, XXHASH4Delphi, LIBC | `contrib/` | YWtheGod (github.com/YWtheGod) | **None declared** (no licence file in the upstream repositories) |
 | ParseExpression | `contrib/ParseExpression/` | Egbert van Nes | "Freeware with source" (its `readme.txt`) |
 | zlib | `contrib/StaticLibs/`, built by `contrib/build-native-*.sh` from github.com/madler/zlib (1.4, commit 99623ef); since 0.9.9f (no system libz, no zlib1.dll) | Jean-loup Gailly, Mark Adler | zlib licence |
-| libdeflate (compressor) | idem, github.com/ebiggers/libdeflate (v1.26); since 0.9.9f | Eric Biggers | MIT |
+| libdeflate (compressor) | idem, github.com/ebiggers/libdeflate (v1.27; v1.26 in 0.9.9f, same output); since 0.9.9f | Eric Biggers | MIT |
 | lzlib | idem, nongnu.org/lzip/lzlib.html (1.16, SHA-256 checked); since 0.9.9f | Antonio Diaz Diaz | BSD 2-Clause |
 | fast-lzma2 1.2.0 | `contrib/StaticLibs/flzma2*`, built by `contrib/build-native-*.sh` (`contrib/pin-repo.sh` build_flzma2) from github.com/YadeWira/ultra-fast-lzma2 (its `fast-lzma2/` folder), maintained fork of github.com/conor42/fast-lzma2; every symbol prefixed `yfl2_`; built in since 0.9.9g (until 0.9.9f the shipped `fast-lzma2` library) | Conor McCarthy; fork by YadeWira | BSD 3-Clause (dual GPL-2.0; used under BSD) |
 | libFLAC | `contrib/StaticLibs/flac*`, built by `contrib/build-native-*.sh` (`contrib/pin-repo.sh` build_flac) from github.com/xiph/flac (pinned commit), every symbol prefixed `yflac_`; built in since 0.9.9g. The `-plugins` packages load it as a library instead (`libFLAC.so` / `libFLAC_dynamic.dll`, shipped) | Josh Coalson, Xiph.Org Foundation | BSD 3-Clause (Xiph) for libFLAC |
