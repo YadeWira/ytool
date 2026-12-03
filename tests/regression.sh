@@ -868,6 +868,18 @@ for f in os.listdir(sys.argv[1]):
       "$XTOOL" decode "$P3/rp.dat" "$XA" "$P3/rp.bin" > /dev/null 2>&1
       ok=0; [ $e1 = 1 ] && cmp -s "$XF" "$P3/rp.bin" && ok=1
       p3_check "replace cambia y decode lo restaura" $ok
+      # 0.9.9g: decode (y extract) con mapa en un archivo de OTRO nombre: la
+      # copia de "conservar el original" de ytool-gui. Antes restauraba en el
+      # archivo que nombra el mapa y dejaba la copia como estaba.
+      cp "$XF" "$P3/e2.bin"
+      "$XTOOL" erase -t2 "$XA" "$P3/e2.bin" "$P3/e2.dat" > /dev/null 2>&1
+      cp "$P3/e2.bin" "$P3/e2 (modified).bin"; cp "$P3/e2.bin" "$P3/e2.erased"
+      "$XTOOL" decode "$P3/e2.dat" "$XA" "$P3/e2 (modified).bin" > /dev/null 2>&1
+      rm -rf "$P3/ex2_dir"
+      "$XTOOL" extract "$P3/e2.dat" "$P3/orig.bin" "$P3/ex2_dir" > /dev/null 2>&1
+      ok=0; cmp -s "$XF" "$P3/e2 (modified).bin" && cmp -s "$P3/e2.bin" "$P3/e2.erased" \
+        && diff -rq "$XA" "$P3/ex2_dir" > /dev/null && ok=1
+      p3_check "decode/extract con mapa sobre un archivo de otro nombre" $ok
     fi
   else
     echo "-- reassign/plugins/execute: omitido, no compilaron los helpers --"

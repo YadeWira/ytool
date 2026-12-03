@@ -1483,6 +1483,7 @@ var
   K: TJobKind;
   A: TStringList;
   InP, OutP: string;
+  InSize: Int64;
   HasM: Boolean;
   I: Integer;
 begin
@@ -1540,7 +1541,12 @@ begin
       DropParts(OutP);
     end;
   A := Args(K);
-  RunJob(K, A, OutP, PathSize(InP));
+  // a set of parts (-chunk) counts whole: x.ytp.001 or x.ytp with only parts
+  if SameText(ExtractFileExt(InP), '.001') then
+    InSize := OutputSize(ChangeFileExt(InP, ''))
+  else
+    InSize := PathSize(InP) + OutputSize(InP);
+  RunJob(K, A, OutP, InSize);
 end;
 
 // the Tools page: every field the action shows is needed but the map to
@@ -1826,7 +1832,17 @@ begin
         begin
           Status.Caption := Format(L(sDoneSizes), [ExtractFileName(ExcludeTrailingPathDelimiter(JobOutput)),
             HumanSize(JobTotal), HumanSize(PathSize(JobOutput) + OutputSize(JobOutput))]);
-          Log.Lines.Add(L(sSavedAs) + JobOutput);
+          if not FileExists(JobOutput) and not DirectoryExists(JobOutput) then
+          begin
+            // -chunk: the parts, not a file that is not there
+            I := 1;
+            while FileExists(PartName(JobOutput, I + 1)) do
+              Inc(I);
+            Log.Lines.Add(L(sSavedAs) + PartName(JobOutput, 1) + ' .. ' +
+              ExtractFileName(PartName(JobOutput, I)));
+          end
+          else
+            Log.Lines.Add(L(sSavedAs) + JobOutput);
         end
         else
           Status.Caption := L(sDone);
