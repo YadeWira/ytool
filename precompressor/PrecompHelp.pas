@@ -33,7 +33,7 @@ implementation
 uses
   SysUtils, Utils, CliUI,
   ZLibDLL, PreflateDLL, LibDeflateDLL, LZlibDLL, LZ4DLL, LZODLL, ZSTDDLL, OodleDLL, FLACDLL,
-  WavPackDLL, BrunsliDLL, PJADLL, FLZMA2DLL;
+  WavPackDLL, BrunsliDLL, PJADLL, FLZMA2DLL, ZpaqStdLib;
 
 const
   OPT_WIDTH = 20;
@@ -147,7 +147,14 @@ begin
   HelpOption('-l#[x][:d#][:o#]', 'compress the result with fast-lzma2, level 1-10', '0');
   HelpOption('', 'x high compression, d dictionary, o overlap');
   HelpOption('-zsp[#[#]]', 'compress the result with zpaq-std, level 0-5 (bare: 2),', '');
+{$IFDEF YTOOL_PLUGINS}
   HelpOption('', 'and the block, 2^n MiB 0-11 (-zsp36); needs its library');
+{$ELSE}
+  HelpOption('', 'and the block, 2^n MiB 0-11 (-zsp36); built in (without bzip3)');
+{$ENDIF}
+  // "zsp*" is also what ytool-gui reads to leave zpaq-std's levels out
+  if not ZpaqStdLib.Available then
+    HelpOption('', Codec('zsp', False) + ': ' + ZPAQSTD_LIB + ' is not next to ytool');
   HelpOption('-e<program>', 'compress the result with an external program instead');
   HelpOption('', '-l, -zsp and -e: one of them at most');
   HelpOption('-chunk<size>', 'write the result in parts of that size: output.001,');

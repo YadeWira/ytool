@@ -511,8 +511,8 @@ begin
   LevelBox.Parent := Box;
   LevelBox.Style := csDropDownList;
   LevelBox.Constraints.MinWidth := 460;
-  // fast-lzma2's levels (built in), then zpaq-std's when its library is next
-  // to ytool (-zsp, 0.9.9g)
+  // fast-lzma2's levels (built in), then zpaq-std's when ytool has it
+  // (-zsp, 0.9.9g)
   LevelArgList.Clear;
   for I := 0 to High(LevelNames) do
   begin
@@ -522,8 +522,9 @@ begin
       LevelBox.Items.Add('fast-lzma2: ' + L(LevelNames[I]));
     LevelArgList.Add(LevelArgs[I]);
   end;
-  if FileExists(ExtractFilePath(YtoolPath) +
-    {$IFDEF WINDOWS}'zpaqstd.dll'{$ELSE}'libzpaqstd.so'{$ENDIF}) then
+  // ytool's help marks zpaq-std "zsp*" when it has no zpaq-std: inside the
+  // full build, its library next to ytool-plugins
+  if FileExists(YtoolPath) and (Missing.IndexOf('zsp') < 0) then
     for I := 1 to 5 do
     begin
       LevelBox.Items.Add(Format(L(sLvZsp), [I, I]));

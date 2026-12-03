@@ -1106,8 +1106,9 @@ if [ -x "$XTOOL" ] && [ -f "$CORPUS/21_zlib_many.bin" ]; then
   { [ $ckr != 0 ] && echo "$ckm" | grep -q "chunk writes parts"; } || { cok=0; why="$why chunk-stdout($ckr)"; }
   if [ "$cok" = 1 ]; then echo "-- -chunk: $np partes, unidas = .ytp entero, decode desde .001 y por nombre, parte faltante nombrada: ok --"; pass=$((pass+1))
   else echo "-- *** -chunk:$why *** --"; fail=$((fail+1)); fi
-  # -zsp: con libzpaqstd junto a ytool
-  if [ -f "$XDIR/libzpaqstd.so" ]; then
+  # -zsp: dentro de la variante completa (sin bzip3, desde 0.9.9g); junto a
+  # ytool-plugins, libzpaqstd.so
+  if [ "${YTOOL_PLUGINS:-0}" != 1 ] || [ -f "$XDIR/libzpaqstd.so" ]; then
     zok=1; why=""
     for zo in -zsp -zsp1 -zsp36; do
       "$XTOOL" precomp -mzlib $zo "$CORPUS/21_zlib_many.bin" "$CK/z.ytp" > /dev/null 2>&1
@@ -1119,9 +1120,18 @@ if [ -x "$XTOOL" ] && [ -f "$CORPUS/21_zlib_many.bin" ]; then
     zm="$("$XTOOL" precomp -mzlib -zsp9 "$CORPUS/21_zlib_many.bin" "$CK/e.ytp" 2>&1)"
     echo "$zm" | grep -q "the level is 0 to 5" || { zok=0; why="$why -zsp9"; }
     ZN="$CK/nolib"; mkdir -p "$ZN"; cp "$XTOOL" "$ZN/ytool"
-    zm="$( cd "$ZN" && ./ytool decode "$CK/z.ytp" o 2>&1 )"
-    echo "$zm" | grep -q "libzpaqstd.so is not next to ytool" || { zok=0; why="$why sin-lib"; }
-    if [ "$zok" = 1 ]; then echo "-- -zsp (zpaq-std): niveles y bloque bit a bit, -zsp con -l y -zsp9 rechazados, decode sin la libreria la nombra: ok --"; pass=$((pass+1))
+    if [ "${YTOOL_PLUGINS:-0}" = 1 ]; then
+      zm="$( cd "$ZN" && ./ytool decode "$CK/z.ytp" o 2>&1 )"
+      echo "$zm" | grep -q "libzpaqstd.so is not next to ytool" || { zok=0; why="$why sin-lib"; }
+      zd="decode sin la libreria la nombra"
+    else
+      # dentro: ytool solo, sin nada al lado, comprime y descomprime -zsp
+      ( cd "$ZN" && ./ytool precomp -mzlib -zsp2 "$CORPUS/21_zlib_many.bin" s.ytp > /dev/null 2>&1 \
+          && ./ytool decode s.ytp s.out > /dev/null 2>&1 ) && cmp -s "$CORPUS/21_zlib_many.bin" "$ZN/s.out" \
+        || { zok=0; why="$why solo-sin-libs"; }
+      zd="va dentro: ytool solo, sin bibliotecas al lado"
+    fi
+    if [ "$zok" = 1 ]; then echo "-- -zsp (zpaq-std): niveles y bloque bit a bit, -zsp con -l y -zsp9 rechazados, $zd: ok --"; pass=$((pass+1))
     else echo "-- *** -zsp:$why *** --"; fail=$((fail+1)); fi
   else
     echo "-- -zsp: sin libzpaqstd.so junto a ytool, no probado --"

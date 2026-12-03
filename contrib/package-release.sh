@@ -70,17 +70,19 @@ trap 'rm -rf "$STAGE"' EXIT
 # completa lleva incrustados (common/EmbeddedLib.pas). Solo LZO va siempre
 # aparte (GPL).
 # Las demas bibliotecas (C++, LZO por GPL) van al lado en las dos.
-# zpaq-std (-zsp, 0.9.9g), with its licences: a library next to ytool in both
-# variants until its build without bzip3 (LGPL) goes inside the full one
-LINUX_FILES="ytool liblzo2.so libzpaqstd.so zpaqstd-LICENSE.txt zpaqstd-THIRD-PARTY-LICENSES.txt"
-LINUX_FILES_PLUGINS="$LINUX_FILES libbrunsli.so libpreflate.so libpja.so libFLAC.so libwavpack.so"
+# zpaq-std (-zsp, 0.9.9g): inside the full variant, its build without bzip3
+# (LGPL; build-embedded.sh), whose licences come from contrib/embedded/<target>/;
+# next to ytool-plugins, the normal library with its own licences
+LINUX_FILES="ytool liblzo2.so"
+LINUX_FILES_PLUGINS="$LINUX_FILES libzpaqstd.so zpaqstd-LICENSE.txt zpaqstd-THIRD-PARTY-LICENSES.txt libbrunsli.so libpreflate.so libpja.so libFLAC.so libwavpack.so"
+ZPAQSTD_LICENCES="zpaqstd-LICENSE.txt zpaqstd-THIRD-PARTY-LICENSES.txt"
 # ytool-gui (0.9.9g, contrib/build-gui.sh): x64 only (there is no i386 LCL
 # here); it goes in every package of an arch where it was built
 LINUX_OPTIONAL="ytool-gui"
 # Programas que viajan junto a ytool.exe en los zips (OSREP para -ddo, MIT)
 WIN_EXES=""   # 0.9.9f: OSREP is built into ytool (imports/OsrepLib.pas)
-WIN_DLLS="lzo2 zpaqstd"
-WIN_DLLS_PLUGINS="$WIN_DLLS brunsli preflate_dll pja libFLAC_dynamic wavpackdll"
+WIN_DLLS="lzo2"
+WIN_DLLS_PLUGINS="$WIN_DLLS zpaqstd brunsli preflate_dll pja libFLAC_dynamic wavpackdll"
 
 # DLLs del sistema que Windows trae de fabrica. Cualquier otra cosa en la tabla
 # de imports es una dependencia que el usuario no tiene.
@@ -174,6 +176,13 @@ package_linux() { # arch dir [plugins]
   for f in $LINUX_OPTIONAL; do
     [ -f "$src/$f" ] && cp "$src/$f" "$D/$f"
   done
+  if [ "$var" != plugins ]; then
+    local ft=x86_64-linux; [ "${arch%%-*}" = x86 ] && ft=i386-linux
+    for f in $ZPAQSTD_LICENCES; do
+      [ -f "$ROOT/contrib/embedded/$ft/$f" ] || die "falta contrib/embedded/$ft/$f (build-embedded.sh)"
+      cp "$ROOT/contrib/embedded/$ft/$f" "$D/$f"
+    done
+  fi
   cp "$RM_LINUX" "$D/README.txt"
   chmod +x "$D/ytool"
   ( cd "$STAGE" && tar czf "$OUT/ytool-linux-$arch.tar.gz" "ytool-linux-$arch" ) || die "tar fallo"
@@ -324,8 +333,17 @@ for spec in "x64:" "x86:-x86"; do
   cp "$WINBIN/ytool${sfx}${vsfx}.exe" "$D/ytool.exe"
   # the same window in both variants (it runs the ytool next to it)
   cp "$WINBIN/ytool-gui${sfx}.exe" "$D/ytool-gui.exe"
-  cp "$ROOT/zpaqstd-LICENSE.txt" "$ROOT/zpaqstd-THIRD-PARTY-LICENSES.txt" "$D/" \
-    || die "faltan las licencias de zpaq-std (build-plugins-windows.sh)"
+  # zpaq-std's licences: of the library next to ytool-plugins, or of the one
+  # without bzip3 inside the full variant (build-embedded.sh)
+  if [ -n "$vsfx" ]; then
+    lic="$ROOT"
+  elif [ -z "$sfx" ]; then
+    lic="$ROOT/contrib/embedded/x86_64-win64"
+  else
+    lic="$ROOT/contrib/embedded/i386-win32"
+  fi
+  cp "$lic/zpaqstd-LICENSE.txt" "$lic/zpaqstd-THIRD-PARTY-LICENSES.txt" "$D/" \
+    || die "faltan las licencias de zpaq-std en $lic"
   for d in $dlls; do
     if   [ -f "$ROOT/${d}${sfx}.dll" ]; then cp "$ROOT/${d}${sfx}.dll" "$D/${d}.dll"
     elif [ -z "$sfx" ] && [ -f "$ROOT/${d}.dll" ]; then cp "$ROOT/${d}.dll" "$D/${d}.dll"

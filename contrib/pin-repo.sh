@@ -315,30 +315,40 @@ set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 TC
 }
 
-# fetch_zpaqstd <platform> <dest library> <dest folder for its licences>
+# fetch_zpaqstd <platform> <dest library> <dest folder for its licences> [nobzip3]
 # libzpaqstd (zpaq-std's compressor as a library, MIT; its codecs' licences
 # in THIRD-PARTY-LICENSES.txt), ytool's -zsp final compressor (0.9.9g): the
 # released build, checked against the SHA-256 of its release's SHA256SUMS.
 # platform: linux-x64 linux-x86 windows-x64 windows-x86. Its LICENSE and
 # THIRD-PARTY-LICENSES go next to it as zpaqstd-LICENSE.txt and
 # zpaqstd-THIRD-PARTY-LICENSES.txt. $CSRC set.
-ZPAQSTD_VER="2.19.0"
+# nobzip3: the build without bzip3 (LGPL), the one ytool's full build carries
+# inside (build-embedded.sh); the normal one goes next to ytool-plugins. Same
+# -zsp archives either way: each decodes the other's (measured, 2.20.0).
+ZPAQSTD_VER="2.20.0"
 fetch_zpaqstd() {
-  local plat="$1" dest="$2" lic="$3" sha
-  case "$plat" in
-    linux-x64)   sha=4b3056a7e3b99892ac8d79a172abb7d0006a6133ee5db09d21cc2384430f1281 ;;
-    linux-x86)   sha=2ec76cae43ef25285395f5c42dfcb1f9af0784a7d3add29addfd77e8731ac9d5 ;;
-    windows-x64) sha=79e2d5d7462c4e395596940fbe5ea9e71a08a220a8e2a04372cbe7f16f6a04f2 ;;
-    windows-x86) sha=8475e558dd0c0dd85a9eb63570e390075a234d1fd81d0f183e91a7a9752659a7 ;;
-    *) echo "   (zpaq-std: unknown platform $plat)"; return 1 ;;
+  local plat="$1" dest="$2" lic="$3" var="${4:-}" sha sfx=""
+  [ "$var" = nobzip3 ] && sfx="-nobzip3"
+  case "$plat$sfx" in
+    linux-x64)           sha=a787cc06d3451e890bb6fb0e825a98e2479d13f9e7553e20de62e735a863998d ;;
+    linux-x86)           sha=8f81c8c63cd79aa38da3632aad8e35fc1c88ccfc31ae6f36d7d1efb7f4c158f1 ;;
+    windows-x64)         sha=0457bdb13b8301c50d42326451abfa4b7353ad44c8e61068f098eb639be2cf57 ;;
+    windows-x86)         sha=8d6566a5557cbfd627d1b8461e20e9c796b1307765daaa2b2ddac2e160e8e6ac ;;
+    linux-x64-nobzip3)   sha=9cf028fdaa70bd890a989d4238789e74095649394a039cbbdce5c1096148cee2 ;;
+    linux-x86-nobzip3)   sha=455f0880d4b0b0d0d99c74cea01a6697f4edbc27cd3fb1a67b22ca922c248cb2 ;;
+    windows-x64-nobzip3) sha=c2df183b9c4d96ce925a9662db959dc9aff0acc93fefc0377522228378c47118 ;;
+    windows-x86-nobzip3) sha=a410b5afc5783378f60017cf6c48bb755fbdeec57a03b7493f39a8349ba071cb ;;
+    *) echo "   (zpaq-std: unknown platform $plat$sfx)"; return 1 ;;
   esac
-  local asset="zpaq-std-v${ZPAQSTD_VER}-${plat}-lib.zip" d="$CSRC/zpaqstd-lib-$plat"
-  echo "==> zpaq-std ${ZPAQSTD_VER} ($(basename "$dest"))"
-  if curl -sfL -o "$CSRC/$asset" \
-      "https://github.com/YadeWira/zpaq-std/releases/download/v${ZPAQSTD_VER}/$asset" \
-    && echo "$sha  $CSRC/$asset" | sha256sum -c --status; then
+  local name="zpaq-std-v${ZPAQSTD_VER}-${plat}-lib${sfx}"
+  local asset="$name.zip" d="$CSRC/zpaqstd-lib-$plat$sfx"
+  echo "==> zpaq-std ${ZPAQSTD_VER}${sfx} ($(basename "$dest"))"
+  if { [ -f "$CSRC/$asset" ] && echo "$sha  $CSRC/$asset" | sha256sum -c --status; } \
+     || { curl -sfL -o "$CSRC/$asset" \
+            "https://github.com/YadeWira/zpaq-std/releases/download/v${ZPAQSTD_VER}/$asset" \
+          && echo "$sha  $CSRC/$asset" | sha256sum -c --status; }; then
     rm -rf "$d" && mkdir -p "$d" && ( cd "$d" && unzip -q -o "$CSRC/$asset" ) || return 1
-    local src="$d/zpaq-std-v${ZPAQSTD_VER}-${plat}-lib"
+    local src="$d/$name"
     cp "$src"/*zpaqstd.* "$dest" \
       && cp "$src/LICENSE" "$lic/zpaqstd-LICENSE.txt" \
       && cp "$src/THIRD-PARTY-LICENSES.txt" "$lic/zpaqstd-THIRD-PARTY-LICENSES.txt" \
