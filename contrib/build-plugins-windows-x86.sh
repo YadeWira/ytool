@@ -125,13 +125,6 @@ fi
 # srep is not part of this repository (SREP 3.93a is "All rights reserved";
 # see THIRD_PARTY.md). Personal builds: github.com/YadeWira/srep-builds.
 
-# ── lzo2 (lzo1x/lzo1c/lzo2a codec) — official Oberhumer tarball ───────────────
-echo "==> lzo2 (lzo2-x86.dll)"
-fetch_lzo   # checked against its SHA-256 (pin-repo.sh)
-[ -d "$CSRC/lzo-2.10" ] && ( cd "$CSRC/lzo-2.10" && "$CC" -shared -O2 -Iinclude \
-  -Wl,--export-all-symbols src/*.c -static-libgcc -o "$ROOT/lzo2-x86.dll" ) \
-  && echo "   OK -> lzo2-x86.dll" || echo "   (lzo2 fallo)"
-
 # ── PJA (JPEG, JPEG-LS, JPEG 2000) — replaces packJPG since 0.9.9a ──────────
 # github.com/YadeWira/PJA (MIT), packJPG's successor: its own format, smaller
 # and verified before it returns (pja_compress decodes its result and compares

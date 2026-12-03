@@ -93,7 +93,7 @@ restaurar un stream es **volver a comprimirlo** con la misma biblioteca que lo p
 | zlib | `libz.so.1` **del sistema** / `zlib1.dll` |
 | libdeflate, lzip | `libdeflate`, `liblz` / `lzlib.dll` |
 | preflate (`-mpreflate`, `-mpng`) | `libpreflate` / `preflate_dll.dll` (C++) |
-| lz4, zstd, lzo | `liblz4`, `libzstd`, `liblzo2` (zstd y lz4 van dentro desde 0.9.9g/0.9.9f) |
+| lz4, zstd, lzo | `liblz4`, `libzstd`, `liblzo2` (zstd y lz4 van dentro desde 0.9.9g/0.9.9f; LZO es plzo, dentro, desde 0.9.9g) |
 | pja, brunsli (JPEG) | `libpja` (dentro desde 0.9.9g; aparte en `-plugins`), `libbrunsli` (C++) |
 | FLAC, WavPack | `libFLAC`, `libwavpack` (dentro desde 0.9.9g; aparte en los paquetes `-plugins`) |
 | `-l#` (fast-lzma2) | `libfast-lzma2` (dentro desde 0.9.9g) |

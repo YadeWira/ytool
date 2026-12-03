@@ -56,7 +56,7 @@ Remove-Item .\ytool-x86, .\ytool-x86.exe -ErrorAction SilentlyContinue
 
 & $fpc -Mdelphi -Sg -O2 -dABSOLUTEPASCAL $fu @variant -Fucompat -Fucommon -Fuprecompressor -Fuio `
   -Fuimports -Fusources -Fucontrib\mORMot -Fucontrib\LZ4Delphi -Fucontrib\ZSTD4Delphi `
-  -Fucontrib\XXHASH4Delphi -Fucontrib\ParseExpression -Fucontrib\LZMADelphi -Fucontrib\StaticLibs -Fucontrib\osrep -Fucontrib\WinLibcShim `
+  -Fucontrib\XXHASH4Delphi -Fucontrib\ParseExpression -Fucontrib\LZMADelphi -Fucontrib\StaticLibs -Fucontrib\osrep -Fucontrib\plzo -Fucontrib\WinLibcShim `
   '-Fucontrib\pja\out\$FPCTARGET\u' '-Focontrib\pja\out\$FPCTARGET\c' `
   -oytool-x86.exe ytool.dpr
 if ($LASTEXITCODE -ne 0) { Write-Error "fpc fallo con codigo $LASTEXITCODE"; exit $LASTEXITCODE }

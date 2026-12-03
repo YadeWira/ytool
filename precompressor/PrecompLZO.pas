@@ -324,7 +324,7 @@ begin
   // worst case (n + n/16 + 64 + 3) to avoid an overrun on poorly compressible
   // payloads.
   Buffer := Funcs^.Allocator(Instance, StreamInfo^.NewSize +
-    (StreamInfo^.NewSize shr 4) + 67);
+    (StreamInfo^.NewSize shr 3) + 67 { lzo2a: n + n/8 + 64 at worst });
   SOList[Instance][X].Index := 0;
   while SOList[Instance][X].Get(I) >= 0 do
   begin
@@ -409,7 +409,7 @@ begin
     exit;
   Params := '';
   Buffer := Funcs^.Allocator(Instance, StreamInfo.NewSize +
-    (StreamInfo.NewSize shr 4) + 67);
+    (StreamInfo.NewSize shr 3) + 67 { lzo2a: n + n/8 + 64 at worst });
   if not Assigned(WrkMem[Instance]) then
     WrkMem[Instance] := GetMemory(L_WORKMEM);
   Res1 := StreamInfo.NewSize;

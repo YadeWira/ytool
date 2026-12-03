@@ -73,7 +73,7 @@ if [ "${NO_BUILD:-0}" != "1" ]; then
   mkdir -p .fpcout
   FPC_LOG="$(fpc -Mdelphi -Sg -O2 -FU.fpcout -Fucompat -Fucommon -Fuprecompressor -Fuio \
     -Fuimports -Fusources -Fucontrib/mORMot -Fucontrib/LZ4Delphi -Fucontrib/ZSTD4Delphi \
-    -Fucontrib/XXHASH4Delphi -Fucontrib/ParseExpression -Fucontrib/LZMADelphi -Fucontrib/StaticLibs -Fucontrib/osrep \
+    -Fucontrib/XXHASH4Delphi -Fucontrib/ParseExpression -Fucontrib/LZMADelphi -Fucontrib/StaticLibs -Fucontrib/osrep -Fucontrib/plzo \
     '-Fucontrib/pja/out/$FPCTARGET/u' '-Focontrib/pja/out/$FPCTARGET/c' \
     -oytool ytool.dpr 2>&1)" \
     || { echo "fpc compilation FAILED:"; echo "$FPC_LOG"; exit 3; }

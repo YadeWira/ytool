@@ -6,9 +6,9 @@ ytool        el programa (precomp, decode, extract, erase, execute, find, replac
 ytool-gui    una ventana para ytool (solo x64; necesita GTK2): empaquetar, desempaquetar,
              analizar y las herramientas; en inglés, español, portugués o ruso
 zpaqstd-*.txt  las licencias de zpaq-std 2.20.0, que va dentro (la compresion final -zsp)
-liblzo2.so   LZO 2.10 (-mlzo1x, -mlzo1c, -mlzo2a); GPL-2.0, por eso aparte
 
-Van dentro de ytool: zlib 1.4 (-mzlib, -mpng), lz4 1.11.1 (-mlz4*), libdeflate 1.27
+Van dentro de ytool: plzo (LZO 2.10 reescrito, MIT: -mlzo1x, -mlzo1c, -mlzo2a), zlib
+1.4 (-mzlib, -mpng), lz4 1.11.1 (-mlz4*), libdeflate 1.27
 (-mlibdeflate), lzlib 1.16 (-mlzip), zstd 1.6.0 (-mzstd), fast-lzma2 1.2.0 (la
 compresion final, -l#), FLAC (-mflac), WavPack (-mwavpack), PJA 0.9.15 (JPEG,
 JPEG-LS y JPEG 2000, -mpja), y comprimidas dentro del programa las bibliotecas de

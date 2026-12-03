@@ -3,7 +3,8 @@ Recreacion open-source de xtool (Razor12911). https://github.com/YadeWira/ytool
 ==================================================================================
 
 ytool.exe            el programa (precomp, decode, extract, erase, execute, find, replace, generate)
-                     van dentro: zlib 1.4 (-mzlib, -mpng), lz4 1.11.1 (-mlz4*),
+                     van dentro: plzo (LZO 2.10 reescrito, MIT: -mlzo1x, -mlzo1c,
+                     -mlzo2a), zlib 1.4 (-mzlib, -mpng), lz4 1.11.1 (-mlz4*),
                      libdeflate 1.27 (-mlibdeflate), lzlib 1.16 (-mlzip), zstd 1.6.0
                      (-mzstd), fast-lzma2 1.2.0 (compresion final, -l#), FLAC (-mflac),
                      WavPack (-mwavpack), PJA 0.9.15 (JPEG, JPEG-LS, JPEG 2000: -mpja),
@@ -13,7 +14,6 @@ ytool.exe            el programa (precomp, decode, extract, erase, execute, find
 ytool-gui.exe        una ventana para ytool: empaquetar, desempaquetar, analizar y las
                      herramientas; en inglés, español, portugués o ruso
 zpaqstd-*.txt        las licencias de zpaq-std, que va dentro de ytool.exe
-lzo2.dll             LZO 2.10 (-mlzo1x, -mlzo1c, -mlzo2a); GPL-2.0, por eso aparte
 
 Sin una DLL, su codec no hace nada: guarda los streams tal cual, sin error.
 Las DLL solo importan DLL del sistema (KERNEL32, msvcrt, y user32/oleaut32 en pja.dll).

@@ -49,7 +49,7 @@ summary. Redirected to a file or a pipe they print only the summary, as plain te
 | JPEG | `brunsli` | brunsli |
 | LZ4 frames / raw blocks | `lz4f` / `lz4`, `lz4hc` | lz4 1.11.1 (raw blocks need their size: `-mlz4:s64kb`) |
 | Zstandard | `zstd` | zstd 1.6.0 |
-| LZO | `lzo1x`, `lzo1c`, `lzo2a` | LZO 2.10 |
+| LZO | `lzo1x`, `lzo1c`, `lzo2a` | [plzo](https://github.com/YadeWira/plzo) (MIT, built in; byte-exact with LZO 2.10) |
 | raw LZMA | `lzma` | LZMA SDK 26.06 |
 | lzip (`.lz`, plzip, tarlz) | `lzip` | [lzlib](https://www.nongnu.org/lzip/lzlib.html) 1.16 (rebuilds lzip 1.22-1.26) |
 | WAV | `flac`, `wavpack` | libFLAC, WavPack |

@@ -222,11 +222,11 @@ begin
   Add('zstd', 'zstd', ZSTDDLL.DLLLoaded,
     {$IFDEF MSWINDOWS}'libzstd.dll'{$ELSE}'libzstd.so'{$ENDIF});
   Add('lzo1x', 'lzo', LZODLL.DLLLoaded,
-    {$IFDEF MSWINDOWS}'lzo2.dll'{$ELSE}'liblzo2.so.2'{$ENDIF});
+    'the -lzo library'); // plzo, built in (0.9.9g)
   Add('lzo1c', 'lzo', LZODLL.DLLLoaded,
-    {$IFDEF MSWINDOWS}'lzo2.dll'{$ELSE}'liblzo2.so.2'{$ENDIF});
+    'the -lzo library'); // plzo, built in (0.9.9g)
   Add('lzo2a', 'lzo', LZODLL.DLLLoaded,
-    {$IFDEF MSWINDOWS}'lzo2.dll'{$ELSE}'liblzo2.so.2'{$ENDIF});
+    'the -lzo library'); // plzo, built in (0.9.9g)
   Add('lzma', 'lzma', True);
   Add('lzip', 'lzip', LZlibDLL.DLLLoaded,
     {$IFDEF MSWINDOWS}'lzlib.dll'{$ELSE}'liblz.so'{$ENDIF});

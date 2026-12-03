@@ -67,13 +67,12 @@ trap 'rm -rf "$STAGE"' EXIT
 # Dos variantes (0.9.9g): ytool-<os>-<arch> con FLAC y WavPack dentro, y
 # ytool-<os>-<arch>-plugins (-dYTOOL_PLUGINS) que los carga de su biblioteca;
 # lo mismo PJA desde 0.9.9g, y preflate y brunsli (C++), que la variante
-# completa lleva incrustados (common/EmbeddedLib.pas). Solo LZO va siempre
-# aparte (GPL).
-# Las demas bibliotecas (C++, LZO por GPL) van al lado en las dos.
+# completa lleva incrustados (common/EmbeddedLib.pas). LZO ya no viaja
+# (0.9.9g): plzo, MIT, va dentro de ytool en las dos variantes.
 # zpaq-std (-zsp, 0.9.9g): inside the full variant, its build without bzip3
 # (LGPL; build-embedded.sh), whose licences come from contrib/embedded/<target>/;
 # next to ytool-plugins, the normal library with its own licences
-LINUX_FILES="ytool liblzo2.so"
+LINUX_FILES="ytool"
 LINUX_FILES_PLUGINS="$LINUX_FILES libzpaqstd.so zpaqstd-LICENSE.txt zpaqstd-THIRD-PARTY-LICENSES.txt libbrunsli.so libpreflate.so libpja.so libFLAC.so libwavpack.so"
 ZPAQSTD_LICENCES="zpaqstd-LICENSE.txt zpaqstd-THIRD-PARTY-LICENSES.txt"
 # ytool-gui (0.9.9g, contrib/build-gui.sh): x64 only (there is no i386 LCL
@@ -81,7 +80,7 @@ ZPAQSTD_LICENCES="zpaqstd-LICENSE.txt zpaqstd-THIRD-PARTY-LICENSES.txt"
 LINUX_OPTIONAL="ytool-gui"
 # Programas que viajan junto a ytool.exe en los zips (OSREP para -ddo, MIT)
 WIN_EXES=""   # 0.9.9f: OSREP is built into ytool (imports/OsrepLib.pas)
-WIN_DLLS="lzo2"
+WIN_DLLS=""
 WIN_DLLS_PLUGINS="$WIN_DLLS zpaqstd brunsli preflate_dll pja libFLAC_dynamic wavpackdll"
 
 # DLLs del sistema que Windows trae de fabrica. Cualquier otra cosa en la tabla
@@ -110,13 +109,13 @@ bash contrib/build-embedded.sh linux.x64 >/dev/null || die "build-embedded.sh fa
 mkdir -p .fpcout
 fpc -Mdelphi -Sg -O2 -FU.fpcout -Fucompat -Fucommon -Fuprecompressor -Fuio \
     -Fuimports -Fusources -Fucontrib/mORMot -Fucontrib/LZ4Delphi -Fucontrib/ZSTD4Delphi \
-    -Fucontrib/XXHASH4Delphi -Fucontrib/ParseExpression -Fucontrib/LZMADelphi -Fucontrib/StaticLibs -Fucontrib/osrep \
+    -Fucontrib/XXHASH4Delphi -Fucontrib/ParseExpression -Fucontrib/LZMADelphi -Fucontrib/StaticLibs -Fucontrib/osrep -Fucontrib/plzo \
     '-Fucontrib/pja/out/$FPCTARGET/u' '-Focontrib/pja/out/$FPCTARGET/c' \
     -oytool ytool.dpr >/dev/null 2>&1 || die "fpc fallo"
 mkdir -p .fpcout-plugins
 fpc -Mdelphi -Sg -O2 -dYTOOL_PLUGINS -FU.fpcout-plugins -Fucompat -Fucommon -Fuprecompressor -Fuio \
     -Fuimports -Fusources -Fucontrib/mORMot -Fucontrib/LZ4Delphi -Fucontrib/ZSTD4Delphi \
-    -Fucontrib/XXHASH4Delphi -Fucontrib/ParseExpression -Fucontrib/LZMADelphi -Fucontrib/StaticLibs -Fucontrib/osrep \
+    -Fucontrib/XXHASH4Delphi -Fucontrib/ParseExpression -Fucontrib/LZMADelphi -Fucontrib/StaticLibs -Fucontrib/osrep -Fucontrib/plzo \
     '-Fucontrib/pja/out/$FPCTARGET/u' '-Focontrib/pja/out/$FPCTARGET/c' \
     -oytool-plugins ytool.dpr >/dev/null 2>&1 || die "fpc fallo (plugins)"
 bash contrib/build-gui.sh >/dev/null || die "build-gui.sh fallo"

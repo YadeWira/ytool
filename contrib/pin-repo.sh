@@ -118,23 +118,6 @@ build_libdeflate() {
 # (measured). $CSRC must be set.
 LZLIB_VER="1.16"
 LZLIB_SHA256="203228de911780309dad6813e51541d7ea89469784f01cb661edba080ff1b038"
-# fetch_lzo: lzo 2.10 (www.oberhumer.com, GPL-2.0+), the official tarball
-# checked against its SHA-256, unpacked in $CSRC/lzo-$LZO_VER. Built as a
-# library shipped next to ytool on Linux too since 0.9.9f (it loaded the
-# system's liblzo2.so.2), and Windows' lzo2.dll was an unchecked download.
-# Not linked into ytool: LZO is GPL-2.0, ytool is MIT.
-LZO_VER="2.10"
-LZO_SHA256="c0f892943208266f9b6543b3ae308fab6284c5c90e627931446fb49b4221a072"
-fetch_lzo() {
-  local tgz="$CSRC/lzo-$LZO_VER.tar.gz" dir="$CSRC/lzo-$LZO_VER"
-  if ! echo "$LZO_SHA256  $tgz" | sha256sum -c --status 2>/dev/null; then
-    curl -sL -o "$tgz" "https://www.oberhumer.com/opensource/lzo/download/lzo-$LZO_VER.tar.gz"
-    echo "$LZO_SHA256  $tgz" | sha256sum -c --status \
-      || { rm -f "$tgz"; echo "   (lzo: descarga fallida o SHA-256 distinto)"; return 1; }
-  fi
-  [ -d "$dir" ] || tar xzf "$tgz" -C "$CSRC" || return 1
-}
-
 # fetch_lzlib: the checked tarball unpacked in $CSRC/lzlib-$LZLIB_VER
 fetch_lzlib() {
   local tgz="$CSRC/lzlib-$LZLIB_VER.tar.gz" dir="$CSRC/lzlib-$LZLIB_VER"
