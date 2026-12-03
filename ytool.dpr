@@ -339,6 +339,18 @@ begin
     raise EFOpenError.CreateFmt('input not found: %s', [Input]);
 end;
 
+type
+  THelpProc = procedure;
+
+// 0.9.9g: a command without its files showed its help and exited 0, so a
+// script could not tell a wrong call from a good one. The help is still
+// shown; the exit code is 1. (ytool, -h and help still exit 0.)
+procedure MissingFiles(Help: THelpProc);
+begin
+  Help;
+  ExitCode := 1;
+end;
+
 function GetOutStream(Output: string): TStream;
 begin
   if (Output = '') then
@@ -658,12 +670,16 @@ begin
     WarnUnknownOptions(ParamArg[0]);
     if ParamStr(1).StartsWith(CommandPrecomp, True) then
       if (Length(ParamArg[0]) = 0) and (Length(ParamArg[1]) = 0) then
-        PrecompMain.PrintHelp
+        MissingFiles(PrecompMain.PrintHelp)
       else
       begin
         Input := TBufferedStream.Create(GetInStream(ParamArgSafe(1, 0)), True,
           BufferSize);
         SetProgressInput(Input);
+        // 0.9.9g: options are read before the output is opened. A bad one
+        // (-tabc) used to fail after it, and the error path deleted the
+        // output: an existing file given as output was lost.
+        PrecompMain.Parse(ParamArg[0], PrecompEnc);
         // -scan (detect-only, no output) is checked here, raw, before
         // GetOutStream: that call's fmCreate truncates whatever real path
         // the caller passed immediately on open, before Encode ever runs --
@@ -691,7 +707,6 @@ begin
         WriteLine('');
         try
           try
-            PrecompMain.Parse(ParamArg[0], PrecompEnc);
             PrecompMain.Encode(Input, Output, PrecompEnc);
           finally
             Input.Free;
@@ -711,12 +726,12 @@ begin
       end;
     if ParamStr(1).StartsWith(CommandAnalyze, True) then
       if Length(ParamArg[1]) < 1 then
-        PrecompAnalyze.PrintHelp
+        MissingFiles(PrecompAnalyze.PrintHelp)
       else
         PrecompAnalyze.RunAnalyze(ParamArg[1, 0], ParamArg[0]);
     if ParamStr(1).StartsWith(CommandGenerate, True) then
       if Length(ParamArg[1]) < 3 then
-        DbgMain.PrintHelp
+        MissingFiles(DbgMain.PrintHelp)
       else
       begin
         DbgMain.Parse(ParamArg[0], GenerateEnc);
@@ -725,7 +740,7 @@ begin
       end;
     if ParamStr(1).StartsWith(CommandFind, True) then
       if Length(ParamArg[1]) < 2 then
-        IOFind.PrintHelp
+        MissingFiles(IOFind.PrintHelp)
       else
       begin
         IOFind.Parse(ParamArg[0], FindEnc);
@@ -734,7 +749,7 @@ begin
       end;
     if ParamStr(1).StartsWith(CommandErase, True) then
       if Length(ParamArg[1]) < 2 then
-        IOErase.PrintHelp
+        MissingFiles(IOErase.PrintHelp)
       else
       begin
         IOErase.Parse(ParamArg[0], EraseEnc);
@@ -743,7 +758,7 @@ begin
       end;
     if ParamStr(1).StartsWith(CommandReplace, True) then
       if Length(ParamArg[1]) < 3 then
-        IOReplace.PrintHelp
+        MissingFiles(IOReplace.PrintHelp)
       else
       begin
         IOReplace.Parse(ParamArg[0], ReplaceEnc);
@@ -752,7 +767,7 @@ begin
       end;
     if ParamStr(1).StartsWith(CommandExtract, True) then
       if (Length(ParamArg[0]) = 0) and (Length(ParamArg[1]) = 0) then
-        IODecode.PrintHelpExtract
+        MissingFiles(IODecode.PrintHelpExtract)
       else
       begin
         Input := TBufferedStream.Create(GetInStream(ParamArgSafe(1, 0)), True,
@@ -773,7 +788,7 @@ begin
       end;
     if ParamStr(1).StartsWith(CommandExecute, True) then
       if (Length(ParamArg[0]) = 0) and (Length(ParamArg[1]) = 0) then
-        IOExecute.PrintHelp
+        MissingFiles(IOExecute.PrintHelp)
       else
       begin
         SetLength(StrArray, 0);
@@ -781,10 +796,10 @@ begin
           Insert(ParamArg[1, I], StrArray, Length(StrArray));
         Input := TBufferedStream.Create(GetInStream(ParamArg[1, 0]), True,
           BufferSize);
+        IOExecute.Parse(ParamArg[0], ExecuteEnc);
         Output := TBufferedStream.Create(GetOutStream(ParamArg[1, 1]), False,
           BufferSize);
         try
-          IOExecute.Parse(ParamArg[0], ExecuteEnc);
           IOExecute.Encode(Input, Output, StrArray, ExecuteEnc);
         finally
           Input.Free;
@@ -793,7 +808,7 @@ begin
       end;
     if ParamStr(1).StartsWith(CommandDecode, True) then
       if (Length(ParamArg[0]) = 0) and (Length(ParamArg[1]) = 0) then
-        PrecompHelp.DecodePrintHelp
+        MissingFiles(PrecompHelp.DecodePrintHelp)
       else
       begin
         Input := TBufferedStream.Create(GetInStream(ParamArgSafe(1, 0)), True,
@@ -809,6 +824,7 @@ begin
                 for J := 2 to High(ParamArg[1]) do
                   WriteLine('warning: ' + ParamArg[1, J] + ' ignored: decode' +
                     ' takes input and output, options go before them');
+                PrecompMain.Parse(ParamArg[0], PrecompDec);
                 Output := TBufferedStream.Create(GetOutStream(ParamArgSafe(1, 1)
                   ), False, BufferSize);
                 PrecompMain.UIOutputStream := Output;
@@ -816,7 +832,6 @@ begin
                 WriteLine('');
                 try
                   try
-                    PrecompMain.Parse(ParamArg[0], PrecompDec);
                     PrecompMain.Decode(Input, Output, PrecompDec);
                   finally
                     Output.Free;
@@ -836,10 +851,10 @@ begin
                 SetLength(StrArray, 0);
                 for I := 2 to High(ParamArg[1]) do
                   Insert(ParamArg[1, I], StrArray, Length(StrArray));
+                IOExecute.Parse(ParamArg[0], ExecuteDec);
                 Output := TBufferedStream.Create(GetOutStream(ParamArgSafe(1, 1)
                   ), False, BufferSize);
                 try
-                  IOExecute.Parse(ParamArg[0], ExecuteDec);
                   IOExecute.Decode(Input, Output, StrArray, ExecuteDec);
                 finally
                   Output.Free;

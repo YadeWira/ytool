@@ -403,6 +403,35 @@ if [ -x "$XTOOL" ]; then
   else echo "-- *** stderr cerrado: precomp exit $r1, decode exit $r2 *** --"; fail=$((fail+1)); fi
 fi
 
+# --- -t y ordenes sin archivos (Testillo, 0.9.9g) -----------------------------
+# -tabc/-t0/-t-1 corrian con 1 hilo sin decir nada y -t9999 creaba 9999 hilos;
+# "ytool precomp" o "replace a b" mostraban la ayuda con exit 0. Y una opcion
+# mala fallaba despues de abrir la salida: un archivo existente se perdia.
+if [ -x "$XTOOL" ]; then
+  TT="$WORK/opt-t"; mkdir -p "$TT"; ok=1
+  for t in abc 0 -1 2.5; do
+    "$XTOOL" precomp -mzlib -t$t "$CORPUS/20_zlib_streams.bin" "$TT/x.ytp" >"$TT/l" 2>&1 && ok=0
+    grep -q 'give a number of threads' "$TT/l" || ok=0
+  done
+  # en 32 bits el tope puede no caber en memoria: entonces el error de -c/-t
+  "$XTOOL" precomp -mzlib -t99999 "$CORPUS/20_zlib_streams.bin" "$TT/y.ytp" >"$TT/l" 2>&1 \
+    || grep -q 'use at most -t' "$TT/l" || ok=0
+  grep -q 'more threads than this machine can use' "$TT/l" || ok=0
+  "$XTOOL" precomp -mzlib -t2 "$CORPUS/20_zlib_streams.bin" "$TT/x.ytp" >/dev/null 2>&1 || ok=0
+  echo guardar > "$TT/keep"
+  "$XTOOL" precomp -mzlib -tabc "$CORPUS/20_zlib_streams.bin" "$TT/keep" >/dev/null 2>&1
+  "$XTOOL" decode -t0 "$TT/x.ytp" "$TT/keep" >/dev/null 2>&1
+  [ "$(cat "$TT/keep" 2>/dev/null)" = guardar ] || ok=0
+  for c in precomp decode analyze extract execute "replace a b" "find a" "erase a" "generate a b"; do
+    "$XTOOL" $c >/dev/null 2>&1 && ok=0
+  done
+  "$XTOOL" >/dev/null 2>&1 || ok=0
+  "$XTOOL" precomp -h >/dev/null 2>&1 || ok=0
+  if [ $ok = 1 ]; then
+    echo "-- -t validado (y tope con nota), opcion mala no borra la salida, orden sin archivos sale con 1: ok --"; pass=$((pass+1))
+  else echo "-- *** -t / orden sin archivos: comportamiento equivocado *** --"; fail=$((fail+1)); fi
+fi
+
 # --- analyze ----------------------------------------------------------------
 # Hasta 0.9.9b analyze comparaba el tamano del .ytp, que CRECE cuando un codec
 # funciona (guarda los streams desempacados): sobre 200 streams deflate decia

@@ -4795,15 +4795,35 @@ begin
 end;
 
 function ConvertToThreads(S: string): Integer;
+// 0.9.9g: -t was evaluated as an expression and anything below 1 became 1:
+// -tabc, -t0 and -t-1 ran on one thread without a word, and -t9999 started
+// 9999 threads (46 s and gigabytes of buffers for a 55 KB file). Now it is a
+// whole number (-t4) or a share of the CPUs (-t50p, -t50%); anything else
+// is an error, and more than Max(64, 4 x CPUs) is lowered, with a note.
+var
+  T: string;
+  V, Cap: Integer;
+  Share: Boolean;
 begin
-  if ContainsText(S, 'p') or ContainsText(S, '%') then
+  T := Trim(S);
+  Share := (T <> '') and CharInSet(T[Length(T)], ['p', 'P', '%']);
+  if Share then
+    Delete(T, Length(T), 1);
+  if not TryStrToInt(T, V) or (T = '') or not CharInSet(T[1], ['0' .. '9'])
+    or (V < 1) then
+    raise Exception.CreateFmt('-t%s: give a number of threads, 1 or more ' +
+      '(-t4), or a share of the CPUs (-t50p)', [S]);
+  if Share then
+    Result := Max(1, Round(CPUCores * Int64(V) / 100))
+  else
+    Result := V;
+  Cap := Max(64, 4 * CPUCores);
+  if Result > Cap then
   begin
-    Result := Round((CPUCores * StrToInt(Copy(S, 1, Length(S) - 1))) / 100);
-    if Result < 1 then
-      Result := 1;
-    exit;
+    WriteLine(Format('note: -t%s is more threads than this machine can use: ' +
+      '%d instead', [S, Cap]));
+    Result := Cap;
   end;
-  Result := StrToInt64(S);
 end;
 
 function ConvertKB2TB(Value: Int64): string;

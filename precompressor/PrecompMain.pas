@@ -327,10 +327,7 @@ begin
     S := ReplaceText(S, 'G', '* 1024^3');
     Options.ChunkSize := EnsureRange(Round(ExpParse.Evaluate(S)),
       4 * 1024 * 1024, $7FFFFFFF);
-    S := ArgParse.AsString('-t', 0, '50p');
-    S := ReplaceText(S, 'p', '%');
-    S := ReplaceText(S, '%', '%*' + CPUCores.ToString);
-    Options.Threads := Max(1, Round(ExpParse.Evaluate(S)));
+    Options.Threads := ConvertToThreads(ArgParse.AsString('-t', 0, '50p'));
 {$IFDEF CPU32}
     // 0.9.9g. Every thread holds a chunk: (threads + 1) x -c in one block.
     // At -c128mb on a 64-core machine that was 4.2 GB, past what a 32-bit
@@ -715,10 +712,7 @@ begin
   ExpParse := TExpressionParser.Create;
   try
     Options.Method := ArgParse.AsString('-m');
-    S := ArgParse.AsString('-t', 0, '50p');
-    S := ReplaceText(S, 'p', '%');
-    S := ReplaceText(S, '%', '%*' + CPUCores.ToString);
-    Options.Threads := Max(1, Round(ExpParse.Evaluate(S)));
+    Options.Threads := ConvertToThreads(ArgParse.AsString('-t', 0, '50p'));
     Options.DThreads := Options.Threads;
     ThrPty := TThreadPriority(EnsureRange(ArgParse.AsInteger('-T', 0,
       Integer(tpNormal)), Integer(tpIdle), Integer(tpTimeCritical)));

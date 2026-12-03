@@ -92,10 +92,7 @@ begin
     S := ReplaceText(S, 'M', '* 1024^2');
     S := ReplaceText(S, 'G', '* 1024^3');
     Options.ChunkSize := Max(4194304, Round(ExpParse.Evaluate(S)));
-    S := ArgParse.AsString('-t', 0, '50p');
-    S := ReplaceText(S, 'p', '%');
-    S := ReplaceText(S, '%', '%*' + CPUCores.ToString);
-    Options.Threads := Max(1, Round(ExpParse.Evaluate(S)));
+    Options.Threads := ConvertToThreads(ArgParse.AsString('-t', 0, '50p'));
   finally
     ArgParse.Free;
     ExpParse.Free;
@@ -111,10 +108,7 @@ begin
   ArgParse := TArgParser.Create(ParamArg);
   ExpParse := TExpressionParser.Create;
   try
-    S := ArgParse.AsString('-t', 0, '50p');
-    S := ReplaceText(S, 'p', '%');
-    S := ReplaceText(S, '%', '%*' + CPUCores.ToString);
-    Options.Threads := Max(1, Round(ExpParse.Evaluate(S)));
+    Options.Threads := ConvertToThreads(ArgParse.AsString('-t', 0, '50p'));
   finally
     ArgParse.Free;
     ExpParse.Free;
