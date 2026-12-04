@@ -303,6 +303,48 @@ PPA (PNG) y PMPA (MP3/MP2) entran cuando sean estables; sus números de codec es
 - **Rendimiento:** no hay benchmarks publicados (Known Issues). Publicar números de un corpus fijo
   antes de 1.0.0.
 
+### 11. Solucionar los problemas de memoria (pedido de Wira, 2026-12-04)
+
+**Sobre todo en 32 bits** (Wira). Ahí el espacio de direcciones es el límite: en Linux x86, unos 3 GB
+con un kernel de 32 bits y casi 4 GB con uno de 64; en Windows x86, 4 GB sobre un Windows de 64 bits
+(el exe ya es LARGE_ADDRESS_AWARE, `ytool.dpr`) y 2 GB sobre uno de 32 (winxp). Y no todo es
+contiguo: el bloque libre más grande es mucho menor. Lo que se lo come:
+
+- **Los chunks:** `(hilos + 1) × -c` en un solo bloque contiguo, que en 32 bits falla antes por
+  fragmentación que por falta de memoria. 0.9.9g pone un presupuesto fijo de 1 GB
+  (`X86_CHUNK_BUDGET`) y baja los hilos o da un error: es un parche. Reservar por chunk (bloques
+  separados) y calcular el presupuesto con lo que el proceso tiene libre de verdad.
+- **Lo que no cuenta ese presupuesto:** la caché de entrada, los buffers de cada códec por hilo
+  (preflate, brunsli, PJA, zstd con niveles altos), las librerías embebidas descomprimidas en memoria
+  (preflate, brunsli y zpaq-std, decenas de MB), la deduplicación y la etapa final (`-l#` con su
+  diccionario, `-zsp#` con sus hilos).
+- **`decode`:** tiene que poder restaurar en x86 lo que hizo x64 con un `-c` grande o muchos hilos.
+  Medir el peor caso y, si no cabe, que lo diga antes de empezar y no a mitad.
+- **Pruebas:** sumar a la suite x86 casos con `-c` grande, muchos hilos, `-l9`/`-zsp5` y `-dd`, en
+  Linux x86, Windows 7 x86 sobre 64 bits y winxp (32 bits de verdad).
+
+Lo general, que también vale para 64 bits; el primer paso es medirlo, porque hoy no hay ninguna medida
+publicada:
+
+- **Medir antes de cambiar:** pico de memoria (RSS) de `precomp` y `decode` por opción (`-c`, `-t`,
+  `-l`/`-zsp`, `-dd`, `-lm1..3`) en x64 y x86, Linux y Windows, sobre un corpus fijo. Publicarlo junto a
+  los benchmarks del punto 10.
+- **Todo crece con hilos × `-c`:** cada hilo tiene un chunk, `(hilos + 1) × -c` en un solo bloque, y la
+  caché de entrada se suma. Con el `-t` por defecto (50 % de los CPU) una máquina de muchos núcleos pide
+  mucha RAM sin avisar. En 64 bits no se compara con la memoria disponible: falla al reservar o manda
+  la máquina al swap. Opciones: un tope por defecto según la RAM libre, o reservar por chunk y no todo
+  junto.
+- **Deduplicación en memoria y `-dm`:** revisar cuánto crece la base con archivos grandes y que `-dm`
+  la limite de verdad, en `precomp` y en `decode`.
+- **Etapa final (`-l#`, `-zsp#`):** fast-lzma2 y zpaq-std reservan por su cuenta, con sus hilos, encima
+  de lo de ytool. Contarlo en el total.
+- **Errores de memoria:** los dos intentos de checksum del contenedor fallaron con access violations
+  intermitentes (Known Issues). Sumar a la suite una corrida bajo ASan/LSan o valgrind (en Windows,
+  Dr. Memory) para encontrar fugas y usos después de liberar.
+
+Criterio: ytool no debe morir por memoria sin un mensaje claro, y lo que diga `-h` sobre memoria tiene
+que coincidir con lo medido.
+
 ## Fuera de alcance (no entran)
 
 - **Oodle:** propietario. El cargador sigue listo para quien aporte su propia biblioteca.
