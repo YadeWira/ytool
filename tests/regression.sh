@@ -406,7 +406,8 @@ fi
 # --- -t y ordenes sin archivos (Testillo, 0.9.9g) -----------------------------
 # -tabc/-t0/-t-1 corrian con 1 hilo sin decir nada y -t9999 creaba 9999 hilos;
 # "ytool precomp" o "replace a b" mostraban la ayuda con exit 0. Y una opcion
-# mala fallaba despues de abrir la salida: un archivo existente se perdia.
+# mala fallaba despues de abrir la salida: un archivo existente se perdia
+# (un -m desconocido, hasta 0.9.9h).
 if [ -x "$XTOOL" ]; then
   TT="$WORK/opt-t"; mkdir -p "$TT"; ok=1
   for t in abc 0 -1 2.5; do
@@ -421,6 +422,9 @@ if [ -x "$XTOOL" ]; then
   echo guardar > "$TT/keep"
   "$XTOOL" precomp -mzlib -tabc "$CORPUS/20_zlib_streams.bin" "$TT/keep" >/dev/null 2>&1
   "$XTOOL" decode -t0 "$TT/x.ytp" "$TT/keep" >/dev/null 2>&1
+  # 0.9.9h: un -m desconocido tambien (se veia recien en Encode)
+  "$XTOOL" precomp -mzlib+noexiste "$CORPUS/20_zlib_streams.bin" "$TT/keep" >"$TT/l" 2>&1 && ok=0
+  grep -q "Method 'noexiste' not found" "$TT/l" || ok=0
   [ "$(cat "$TT/keep" 2>/dev/null)" = guardar ] || ok=0
   for c in precomp decode analyze extract execute "replace a b" "find a" "erase a" "generate a b"; do
     "$XTOOL" $c >/dev/null 2>&1 && ok=0

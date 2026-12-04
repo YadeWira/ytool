@@ -280,6 +280,53 @@ begin
   PrecompPrintHelp;
 end;
 
+// The codecs Encode works with, in their fixed order (a codec's number is
+// in every .ytp). Their names, plugins' included, are known from start-up.
+procedure RegisterCodecs;
+begin
+  SetLength(Codecs, 0);
+  Insert(PrecompINI.Codec, Codecs, Length(Codecs));
+  Insert(PrecompINIEx.Codec, Codecs, Length(Codecs));
+  Insert(PrecompSearch.Codec, Codecs, Length(Codecs));
+  Insert(PrecompDLL.Codec, Codecs, Length(Codecs));
+  Insert(PrecompEXE.Codec, Codecs, Length(Codecs));
+  Insert(PrecompCrypto.Codec, Codecs, Length(Codecs));
+  Insert(PrecompZLib.Codec, Codecs, Length(Codecs));
+  Insert(PrecompLZ4.Codec, Codecs, Length(Codecs));
+  Insert(PrecompLZO.Codec, Codecs, Length(Codecs));
+  Insert(PrecompZSTD.Codec, Codecs, Length(Codecs));
+  Insert(PrecompOodle.Codec, Codecs, Length(Codecs));
+  Insert(PrecompMedia.Codec, Codecs, Length(Codecs));
+  // was PrecompPackPNG; see PrecompReserved for why the slot stays
+  Insert(PrecompReserved.Codec, Codecs, Length(Codecs));
+  Insert(PrecompLZMA.Codec, Codecs, Length(Codecs));
+  Insert(PrecompUtils.Codec, Codecs, Length(Codecs));
+  // 0.9.9c; at the end, so no codec number already in a .ytp moves
+  Insert(PrecompLZIP.Codec, Codecs, Length(Codecs));
+end;
+
+// 0.9.9h: an unknown -m was found only in Encode (CodecInit), after the
+// output had been opened: an existing file given as the output was lost.
+// Same test, before anything is opened.
+procedure CheckMethods(const Method: String);
+var
+  I, X: Integer;
+  List: TStringDynArray;
+begin
+  RegisterCodecs;
+  for X := Low(Codecs) to High(Codecs) do
+    for I := Low(Codecs[X].Names) to High(Codecs[X].Names) do
+      Insert(Codecs[X].Names[I], List, Length(List));
+  I := 0;
+  while PrecompGetCodec(PChar(Method), I, False) <> '' do
+  begin
+    if IndexText(PrecompGetCodec(PChar(Method), I, False), List) < 0 then
+      raise Exception.CreateFmt(SPrecompError1,
+        [PrecompGetCodec(PChar(Method), I, False)]);
+    Inc(I);
+  end;
+end;
+
 procedure Parse(ParamArg: TArray<string>; out Options: TEncodeOptions);
 var
   ArgParse: TArgParser;
@@ -697,6 +744,7 @@ begin
   end;
   if VERBOSE or EXTRACT then
     Options.Threads := 1;
+  CheckMethods(Options.Method);
 end;
 
 procedure Parse(ParamArg: TArray<string>; out Options: TDecodeOptions);
@@ -4434,25 +4482,7 @@ var
   LCache: TStream;
   I64: Int64;
 begin
-  SetLength(Codecs, 0);
-  Insert(PrecompINI.Codec, Codecs, Length(Codecs));
-  Insert(PrecompINIEx.Codec, Codecs, Length(Codecs));
-  Insert(PrecompSearch.Codec, Codecs, Length(Codecs));
-  Insert(PrecompDLL.Codec, Codecs, Length(Codecs));
-  Insert(PrecompEXE.Codec, Codecs, Length(Codecs));
-  Insert(PrecompCrypto.Codec, Codecs, Length(Codecs));
-  Insert(PrecompZLib.Codec, Codecs, Length(Codecs));
-  Insert(PrecompLZ4.Codec, Codecs, Length(Codecs));
-  Insert(PrecompLZO.Codec, Codecs, Length(Codecs));
-  Insert(PrecompZSTD.Codec, Codecs, Length(Codecs));
-  Insert(PrecompOodle.Codec, Codecs, Length(Codecs));
-  Insert(PrecompMedia.Codec, Codecs, Length(Codecs));
-  // was PrecompPackPNG; see PrecompReserved for why the slot stays
-  Insert(PrecompReserved.Codec, Codecs, Length(Codecs));
-  Insert(PrecompLZMA.Codec, Codecs, Length(Codecs));
-  Insert(PrecompUtils.Codec, Codecs, Length(Codecs));
-  // 0.9.9c; at the end, so no codec number already in a .ytp moves
-  Insert(PrecompLZIP.Codec, Codecs, Length(Codecs));
+  RegisterCodecs;
   if Output is TBufferedStream then
     NULLOUT := TBufferedStream(Output).Instance is TNullStream;
   // NULLOUT should already be True here for -scan: the caller (ytool.dpr)
