@@ -1161,7 +1161,8 @@ if [ -x "$XTOOL" ] && [ -f "$CORPUS/21_zlib_many.bin" ]; then
   # ytool-plugins, libzpaqstd.so
   if [ "${YTOOL_PLUGINS:-0}" != 1 ] || [ -f "$XDIR/libzpaqstd.so" ]; then
     zok=1; why=""
-    for zo in -zsp -zsp1 -zsp36; do
+    # 0.9.9h: -zsp:ma:<algoritmo>[:<nivel>], los -ma de zpaq-std
+    for zo in -zsp -zsp1 -zsp36 -zsp:ma:zstd:19 -zsp36:ma:lzma:9 -zsp:ma:lz4; do
       "$XTOOL" precomp -mzlib $zo "$CORPUS/21_zlib_many.bin" "$CK/z.ytp" > /dev/null 2>&1
       "$XTOOL" decode "$CK/z.ytp" "$CK/z.out" > /dev/null 2>&1
       cmp -s "$CORPUS/21_zlib_many.bin" "$CK/z.out" || { zok=0; why="$why $zo"; }
@@ -1170,6 +1171,15 @@ if [ -x "$XTOOL" ] && [ -f "$CORPUS/21_zlib_many.bin" ]; then
     echo "$zm" | grep -q "choose one" || { zok=0; why="$why -zsp+-l"; }
     zm="$("$XTOOL" precomp -mzlib -zsp9 "$CORPUS/21_zlib_many.bin" "$CK/e.ytp" 2>&1)"
     echo "$zm" | grep -q "the level is 0 to 5" || { zok=0; why="$why -zsp9"; }
+    zm="$("$XTOOL" precomp -mzlib -zsp:ma:zstd:99 "$CORPUS/21_zlib_many.bin" "$CK/e.ytp" 2>&1)"
+    echo "$zm" | grep -q "the level is 1 to 22" || { zok=0; why="$why ma-nivel"; }
+    zm="$("$XTOOL" precomp -mzlib -zsp:ma:noexiste "$CORPUS/21_zlib_many.bin" "$CK/e.ytp" 2>&1)"
+    echo "$zm" | grep -q "no such algorithm" || { zok=0; why="$why ma-desconocido"; }
+    # -l: un nivel o una opcion que no existen son un error (hasta 0.9.9h, un
+    # .ytp sin compresion final con exit 0)
+    for lo in -l0 -l11 -lx -l9:dzz -l9:o99; do
+      "$XTOOL" precomp -mzlib $lo "$CORPUS/21_zlib_many.bin" "$CK/e.ytp" > /dev/null 2>&1 && { zok=0; why="$why $lo"; }
+    done
     ZN="$CK/nolib"; mkdir -p "$ZN"; cp "$XTOOL" "$ZN/ytool"
     if [ "${YTOOL_PLUGINS:-0}" = 1 ]; then
       zm="$( cd "$ZN" && ./ytool decode "$CK/z.ytp" o 2>&1 )"
@@ -1182,7 +1192,7 @@ if [ -x "$XTOOL" ] && [ -f "$CORPUS/21_zlib_many.bin" ]; then
         || { zok=0; why="$why solo-sin-libs"; }
       zd="va dentro: ytool solo, sin bibliotecas al lado"
     fi
-    if [ "$zok" = 1 ]; then echo "-- -zsp (zpaq-std): niveles y bloque bit a bit, -zsp con -l y -zsp9 rechazados, $zd: ok --"; pass=$((pass+1))
+    if [ "$zok" = 1 ]; then echo "-- -zsp (zpaq-std): niveles, bloque y :ma: bit a bit, -zsp con -l, -zsp9, :ma: malos y -l malos rechazados, $zd: ok --"; pass=$((pass+1))
     else echo "-- *** -zsp:$why *** --"; fail=$((fail+1)); fi
   else
     echo "-- -zsp: sin libzpaqstd.so junto a ytool, no probado --"

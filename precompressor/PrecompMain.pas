@@ -478,12 +478,63 @@ begin
   end;
 end;
 
+// -zsp:ma:<algorithm>[:<level>]: zpaq-std's -ma algorithms, as its
+// codecinfo lists them (2.21.0), with their levels and default; each one
+// measured through the embedded library (a .ytp made, decoded, compared).
+// Left out: bz2 (experimental), sylz/sylzec (plugins of zpaq-std's own).
+// bzip3 (LGPL) is only in the library ytool-plugins carries.
+function ZspAlgorithm(const Spec: String): String;
+const
+  Algos: array [0 .. 27] of String = ('zstd:1:22:3', 'brotli:0:11:11',
+    'lzma:0:9:6', 'flzma2:1:10:5', 'uflzma2:1:11:5', 'lz:0:9:6', 'bzip2:1:9:9',
+    'deflate:0:12:6', 'lizard:10:49:17', 'lz5:1:15:9', 'lz5hc:1:15:9',
+    'lz5f:1:15:9', 'snappy:1:2:2', 'lzfse:0:1:1', 'hs:0:2:1', 'bzip3:1:9:9',
+    'bsc:1:10:3', 'lzh:1:4:4', 'ppmd:2:32:6', 'kanzi:1:9:2', 'lz6:1:13:7',
+    'lz6hc:0:15:0', 'zxc:1:7:3', 'lz4:1:12:9', 'lz4hc:1:12:9', 'lz4f:1:12:9',
+    'lzav:0:1:1', '');
+var
+  P, F: TArray<String>;
+  I, Lo, Hi, Lv: Integer;
+  Names: String;
+begin
+  // Spec: ma:<algorithm>[:<level>]
+  P := LowerCase(Spec).Split([':']);
+  if (Length(P) < 2) or (Length(P) > 3) or (P[0] <> 'ma') or (P[1] = '') then
+    raise Exception.Create('-zsp:ma:<algorithm>[:<level>], as -zsp:ma:zstd:19');
+  Names := '';
+  for I := Low(Algos) to High(Algos) do
+  begin
+    if Algos[I] = '' then
+      continue;
+    F := Algos[I].Split([':']);
+    Names := Names + IfThen(Names <> '', ' ', '') + F[0];
+    if F[0] <> P[1] then
+      continue;
+    Lo := StrToInt(F[1]);
+    Hi := StrToInt(F[2]);
+    Lv := StrToInt(F[3]);
+    if Length(P) = 3 then
+      if not TryStrToInt(P[2], Lv) or not InRange(Lv, Lo, Hi) then
+        raise Exception.CreateFmt('-zsp:ma:%s: the level is %d to %d (-zsp:ma:%s:%d)',
+          [F[0], Lo, Hi, F[0], StrToInt(F[3])]);
+    if (F[0] = 'bzip3') and (System.Pos('without bzip3', ZpaqStdVersion) > 0) then
+      raise Exception.Create('-zsp:ma:bzip3: bzip3 (LGPL) is not in this ytool; ' +
+        'ytool-plugins has it');
+    exit(F[0] + ':' + Lv.ToString);
+  end;
+  if P[1] = 'list' then
+    raise Exception.CreateFmt('-zsp:ma: zpaq-std''s algorithms: %s', [Names]);
+  raise Exception.CreateFmt('-zsp:ma:%s: zpaq-std has no such algorithm; ' +
+    'it has %s', [P[1], Names]);
+end;
+
 procedure Parse(ParamArg: TArray<string>; out Options: TEncodeOptions);
 var
   ArgParse: TArgParser;
   ExpParse: TExpressionParser;
   List: TStringDynArray;
   I, J, DDMethod: Integer;
+  I64: Int64;
   S, A, F: String;
   B: Boolean;
 begin
@@ -674,36 +725,51 @@ begin
               Options.LowMemLevel := 1;
             Options.LowMem := Options.LowMemLevel > 0;
           end;
+        // -lz4<lib>, -lzo<lib>: a library for that codec (LZ4DLL, LZODLL)
+        'z':
+          ;
       else
-        if S <> '' then
-          if (S[1] in ['0' .. '9']) and FLZMA2DLL.DLLLoaded then
-          begin
-            S := ReplaceText(S, SPrecompSep3, SPrecompSep2);
-            if (S <> '') then
-            begin
-              List := DecodeStr(S, SPrecompSep2);
-              Options.CThreads := Options.Threads;
-              Options.CHighCompress := List[0].Contains('x');
-              if List[0].Contains('x') then
-                Options.CLevel :=
-                  StrToIntDef(Copy(List[0], 1, List[0].Length - 1), 0)
-              else
-                Options.CLevel := StrToIntDef(List[0], 0);
-              Options.COverlap := 2;
-              for J := Low(List) to High(List) do
-              begin
-                if List[J].StartsWith('d', False) then
-                  Options.CDict :=
-                    EnsureRange(ConvertToBytes(List[J].Substring(1)),
-                    FL2_DICTSIZE_MIN, FL2_DICTSIZE_MAX);
-                if List[J].StartsWith('o', False) then
-                  Options.COverlap :=
-                    EnsureRange(ConvertToBytes(List[J].Substring(1)),
-                    FL2_BLOCK_OVERLAP_MIN, FL2_BLOCK_OVERLAP_MAX);
-              end;
-              COMPRESS := Byte(InRange(Options.CLevel, 1, 10));
+        // 0.9.9h: -l0, -l11, -lx and a bad :d/:o were accepted without a word,
+        // and the .ytp came out with no final compression. Wira: an error.
+        if not CharInSet(S[1], ['0' .. '9']) then
+          raise Exception.CreateFmt('-l%s: fast-lzma2 takes a level 1 to 10 ' +
+            '(-l9, -l9x, -l9x:d256mb:o4)', [S]);
+        if not FLZMA2DLL.DLLLoaded then
+          raise Exception.Create('-l: fast-lzma2 is not in this ytool');
+        S := ReplaceText(S, SPrecompSep3, SPrecompSep2);
+        List := DecodeStr(S, SPrecompSep2);
+        Options.CThreads := Options.Threads;
+        Options.CHighCompress := List[0].EndsWith('x');
+        if Options.CHighCompress then
+          Options.CLevel := StrToIntDef(Copy(List[0], 1, List[0].Length - 1), 0)
+        else
+          Options.CLevel := StrToIntDef(List[0], 0);
+        if not InRange(Options.CLevel, 1, 10) then
+          raise Exception.CreateFmt('-l%s: the level is 1 to 10, with an ' +
+            'optional x after it (-l9, -l9x)', [List[0]]);
+        Options.COverlap := 2;
+        for J := Succ(Low(List)) to High(List) do
+        begin
+          I64 := -1;
+          if (List[J].Length > 1) and CharInSet(List[J][1], ['d', 'o']) then
+            try
+              I64 := ConvertToBytes(List[J].Substring(1));
+            except
+              I64 := -1;
             end;
-          end;
+          if (I64 >= FL2_DICTSIZE_MIN) and (I64 <= FL2_DICTSIZE_MAX) and
+            (List[J][1] = 'd') then
+            Options.CDict := I64
+          else if (I64 >= FL2_BLOCK_OVERLAP_MIN) and
+            (I64 <= FL2_BLOCK_OVERLAP_MAX) and (List[J][1] = 'o') then
+            Options.COverlap := I64
+          else
+            raise Exception.CreateFmt('-l: ''%s'' is not a fast-lzma2 option: ' +
+              ':d<dictionary> %dmb to %dmb, :o<overlap> %d to %d',
+              [List[J], FL2_DICTSIZE_MIN div (1024 * 1024), FL2_DICTSIZE_MAX div (1024 * 1024),
+              FL2_BLOCK_OVERLAP_MIN, FL2_BLOCK_OVERLAP_MAX]);
+        end;
+        COMPRESS := 1;
       end;
       Inc(I);
     end;
@@ -854,22 +920,33 @@ begin
     // = 3): its level 0-5 (bare -zsp: 2), and a second number, the block,
     // 2^n MiB (0-11), as zpaq-std's -m. Threads: ytool's -t.
     // (present or not by a sentinel: AsBoolean reads -zsp0 as false)
+    // 0.9.9h: -zsp[#[#]]:ma:<algorithm>[:<level>], one of zpaq-std's
+    // algorithms (its -ma) instead of its levels; the block still counts,
+    // the level number does not (zpaq-std ignores -m's level with -ma).
     S := ArgParse.AsString('-zsp', 0, #1);
     if S <> #1 then
     begin
+      A := '';
+      I := System.Pos(':ma', LowerCase(S));
+      if I > 0 then
+      begin
+        A := ZspAlgorithm(Copy(S, I + 1, MaxInt));
+        S := Copy(S, 1, I - 1);
+      end;
       if S = '' then
         S := '2';
       if not ((Length(S) in [1 .. 3]) and CharInSet(S[1], ['0' .. '5']) and
         ((Length(S) = 1) or (StrToIntDef(Copy(S, 2, 2), -1) in [0 .. 11]))) then
         raise Exception.CreateFmt('-zsp%s: the level is 0 to 5, and an optional ' +
-          'block size 0 to 11 after it (-zsp, -zsp4, -zsp36)', [S]);
+          'block size 0 to 11 after it (-zsp, -zsp4, -zsp36, -zsp:ma:zstd:19)', [S]);
       if (COMPRESS = 1) or (EXTCOMP <> '') then
         raise Exception.Create('-zsp, -l and -e are each a final compression: ' +
           'choose one');
       if not ZpaqStdLib.Available then
         raise Exception.CreateFmt('-zsp needs zpaq-std''s library, %s, next to ytool',
           [ZPAQSTD_LIB]);
-      ZSPARGS := Format('c -m%s -t%d', [S, Options.Threads]);
+      ZSPARGS := Format('c -m%s%s -t%d', [S, IfThen(A <> '', ' -ma:' + A, ''),
+        Options.Threads]);
       COMPRESS := 3;
     end
     else if (COMPRESS = 1) and (EXTCOMP <> '') then

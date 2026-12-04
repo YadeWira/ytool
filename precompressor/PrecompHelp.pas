@@ -153,6 +153,9 @@ begin
 {$ELSE}
   HelpOption('', 'and the block, 2^n MiB 0-11 (-zsp36); built in (without bzip3)');
 {$ENDIF}
+  HelpOption('-zsp:ma:<a>[:#]', 'zpaq-std with one of its algorithms instead of its');
+  HelpOption('', 'levels: -zsp:ma:zstd:19, -zsp36:ma:lzma:9 (zstd brotli lzma');
+  HelpOption('', 'flzma2 lz bzip2 deflate ppmd bsc lz4 lzav and more: -zsp:ma:list)');
   // "zsp*" is also what ytool-gui reads to leave zpaq-std's levels out
   if not ZpaqStdLib.Available then
     HelpOption('', Codec('zsp', False) + ': ' + ZPAQSTD_LIB + ' is not next to ytool');
