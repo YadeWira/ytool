@@ -203,6 +203,8 @@ const
     'lzav:0:1:1');
   // label column width of the option rows
   LblW = 196;
+  // the gap under each row
+  RowGap = 5;
 
 const
   ToolActNames: array[TToolAct] of TStr = (sActFind, sActExtract, sActErase, sActReplace, sActPutBack);
@@ -299,6 +301,12 @@ end;
 var
   StackTop: Integer = 0;
 
+// a check box in a grid of them: a little lower than a row
+function GridH: Integer;
+begin
+  Result := CtlH - 4;
+end;
+
 // LCL puts a new alTop control above the ones already there; an ever
 // growing Top keeps them in the order they are created
 procedure Stack(C: TControl);
@@ -375,6 +383,8 @@ begin
     Log.Height := Max(110, ClientHeight div 2 - 60)
   else if ClientHeight < 760 then
     Log.Height := 64
+  else if Tabs.ItemIndex = 0 then
+    Log.Height := 88
   else
     Log.Height := 110;
 end;
@@ -435,41 +445,49 @@ function TMainForm.Row(AParent: TWinControl; const ACaption: string; C: TControl
 var
   Lb: TLabel;
 begin
+  // every row as high as one control, the same gap under each
   Result := TPanel.Create(Self);
   Result.Parent := AParent;
   Result.Align := alTop;
   Stack(Result);
-  Result.AutoSize := True;
+  Result.AutoSize := False;
+  Result.Height := CtlH;
   Result.BevelOuter := bvNone;
   Result.ParentColor := True;
-  Result.BorderSpacing.Bottom := 4;
+  Result.BorderSpacing.Bottom := RowGap;
   if LabelW = 0 then
     LabelW := LblW;
-  Lb := TLabel.Create(Self);
-  Lb.Parent := Result;
-  Lb.Align := alLeft;
-  Lb.AutoSize := False;
-  Lb.Width := LabelW;
-  Lb.Layout := tlCenter;
-  Lb.Caption := ACaption;
-  Lb.Font.Color := cDim;
+  // LabelW < 0: no label, the control takes the whole row
+  if LabelW > 0 then
+  begin
+    Lb := TLabel.Create(Self);
+    Lb.Parent := Result;
+    Lb.Align := alLeft;
+    Lb.AutoSize := False;
+    Lb.Width := LabelW;
+    Lb.Layout := tlCenter;
+    Lb.Caption := ACaption;
+    Lb.Font.Color := cDim;
+  end;
   C.Parent := Result;
   if Stretch then
     C.Align := alClient
   else
   begin
     C.Align := alLeft;
-    C.Left := LabelW + 10;
+    C.Left := 5000;
   end;
 end;
 
 function TMainForm.EditRow(AParent: TWinControl; const ACaption, Key, AHint: string): TEdit;
+var
+  F: TYField;
 begin
-  Result := TEdit.Create(Self);
-  StyleField(Result);
+  F := TYField.Create(Self);
+  Result := F.Edit;
   Result.TextHint := AHint;
   Result.OnChange := @AnyChange;
-  Row(AParent, ACaption, Result, True);
+  Row(AParent, ACaption, F, True);
   if Key <> '' then
     Keyed.AddObject(Key, Result);
 end;
@@ -491,7 +509,7 @@ function TMainForm.NumRow(AParent: TWinControl; const ACaption, Key: string;
   AMin, AMax, ADefault: Integer): TYNum;
 begin
   Result := NewNum(nil, Key, AMin, AMax, ADefault);
-  Row(AParent, ACaption, Result, False);
+  Row(AParent, ACaption, Result, True);
 end;
 
 function TMainForm.NewCheck(AParent: TWinControl; const ACaption, Key: string): TYCheck;
@@ -524,12 +542,12 @@ function TMainForm.PathRow(AParent: TWinControl; const ACaption: string;
   out Ed: TEdit; Folder, Save: Boolean; ATag: Integer): TPanel;
 var
   B: TYButton;
+  F: TYField;
 begin
-  Ed := TEdit.Create(Self);
-  StyleField(Ed);
+  F := TYField.Create(Self);
+  Ed := F.Edit;
   Ed.Tag := ATag;
-  Result := Row(AParent, ACaption, Ed, True, 110);
-  Result.BorderSpacing.Bottom := 6;
+  Result := Row(AParent, ACaption, F, True, 110);
   B := TYButton.Create(Self);
   B.Parent := Result;
   B.Caption := L(sBrowse);
@@ -646,6 +664,13 @@ begin
   // only once the rows have their real places (before, Top is Stack's)
   if (PackScroll = nil) or (PackBody = nil) or FUpdating or not Showing then
     exit;
+  // the output's button as wide as the input's two: both fields end at the
+  // same place
+  C := PackOut.Parent.Parent.Controls[PackOut.Parent.Parent.ControlCount - 1];
+  I := PackIn.Parent.Parent.ClientWidth - PackIn.Parent.Left - PackIn.Parent.Width
+    - C.BorderSpacing.Left;
+  if (I > 0) and (C.Constraints.MinWidth <> I) then
+    C.Constraints.MinWidth := I;
   Need := 0;
   for I := 0 to 2 do
   begin
@@ -679,7 +704,7 @@ end;
 procedure TMainForm.BuildPack(Page: TPanel);
 var
   Names: TStringList;
-  G, I, K: Integer;
+  G, I, K, W, PW, PH: Integer;
   S, Box, Grid, Flow, R: TPanel;
   Parts: TStringList;
   Lb: TLabel;
@@ -761,7 +786,7 @@ begin
       Lb.BorderSpacing.Top := 4;
       Flow := Holder(S);
       Flow.ChildSizing.Layout := cclLeftToRightThenTopToBottom;
-      Flow.ChildSizing.ControlsPerLine := 4;
+      Flow.ChildSizing.ControlsPerLine := 3;
       Flow.ChildSizing.HorizontalSpacing := 12;
       Flow.BorderSpacing.Left := 8;
       Parts.DelimitedText := GroupCodecs[G];
@@ -778,13 +803,26 @@ begin
   finally
     Parts.Free;
   end;
+  // every codec box as wide as the widest: the columns line up from one
+  // group to the next
+  W := 0;
+  for K := 0 to High(Codecs) do
+  begin
+    Codecs[K].Box.GetPreferredSize(PW, PH);
+    W := Max(W, PW);
+  end;
+  for K := 0 to High(Codecs) do
+  begin
+    Codecs[K].Box.Constraints.MinWidth := W;
+    Codecs[K].Box.Constraints.MaxHeight := GridH;
+  end;
   Lb := TLabel.Create(Self);
   Lb.Parent := S;
   Lb.Align := alTop;
   Stack(Lb);
   Lb.BorderSpacing.Top := 6;
   MoreCodecs := EditRow(S, L(sMoreCodecs), 'more', L(sMoreHint));
-  TPanel(MoreCodecs.Parent).Controls[0].Width := 90;
+  TPanel(MoreCodecs.Parent.Parent).Controls[0].Width := 90;
 
   // --- column 2: the result
   S := Section(Cols[1], L(sSecFinal), alTop);
@@ -792,27 +830,25 @@ begin
   // fast-lzma2 -l3 unless changed, as before
   FinalSeg.ItemIndex := 1;
   FinalSeg.OnChange := @ShapeChange;
-  Holder(S).InsertControl(FinalSeg);
-  FinalSeg.Align := alLeft;
-  FinalSeg.BorderSpacing.Bottom := 8;
+  Row(S, '', FinalSeg, True, -1).BorderSpacing.Bottom := 2 * RowGap;
   Box := Holder(S);
   // fast-lzma2: -l#[x][:d#][:o#]
   FlBox := Holder(Box);
   FlLevel := NumRow(FlBox, L(sLevel) + ' (-l)', 'fl.level', 1, 10, 3);
   FlX := NewCheck(nil, L(sHighX), 'fl.x');
-  Row(FlBox, '', FlX, False);
+  Row(FlBox, '', FlX, False, -1);
   FlDict := NewNum(nil, 'fl.dict', 0, 1024, 0);
   FlDict.SetSteps([0, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024]);
   FlDict.Suffix := 'mb';
   FlDict.AutoText := L(sAuto);
-  Row(FlBox, L(sDict), FlDict, False);
+  Row(FlBox, L(sDict), FlDict, True);
   FlOverlap := NumRow(FlBox, L(sOverlap), 'fl.overlap', -1, 14, -1);
   FlOverlap.AutoText := L(sAuto);
   // zpaq-std: -zsp[#[#]] or -zsp[#[#]]:ma:<a>[:#]
   ZsBox := Holder(Box);
   ZsMode := NewSeg(nil, 'zs.mode', [L(sZsLevels), L(sZsAlgo)]);
   ZsMode.OnChange := @ShapeChange;
-  Row(ZsBox, L(sZsBy), ZsMode, False, 60);
+  Row(ZsBox, L(sZsBy), ZsMode, True);
   Grid := Holder(ZsBox);
   ZsLvBox := Holder(Grid);
   ZsLevel := NumRow(ZsLvBox, L(sLevel) + ' (-zsp)', 'zs.level', 0, 5, 2);
@@ -829,7 +865,7 @@ begin
   ZsAlgo.Value := 0;
   ZsAlgo.OnChange := @AlgoChange;
   Keyed.AddObject('zs.algo', ZsAlgo);
-  Row(ZsAlBox, L(sAlgo), ZsAlgo, False);
+  Row(ZsAlBox, L(sAlgo), ZsAlgo, True);
   ZsAlgoLevel := NumRow(ZsAlBox, L(sLevel), 'zs.alevel', 0, 22, 0);
   AlgoRange(True);
   ZsBlock := NumRow(ZsBox, L(sBlock), 'zs.block', -1, 11, -1);
@@ -838,12 +874,10 @@ begin
   ExBox := Holder(Box);
   ExProg := EditRow(ExBox, L(sProgram) + ' (-e)', 'ex.prog', L(sProgHint));
 
-  S := Section(Cols[1], L(sRepeated), alClient);
+  S := Section(Cols[1], L(sRepeated), alTop);
   DedupSeg := NewSeg(nil, 'dedup', [L(sOff), L(sDdMem), 'srep', 'OSREP']);
   DedupSeg.OnChange := @ShapeChange;
-  Holder(S).InsertControl(DedupSeg);
-  DedupSeg.Align := alLeft;
-  DedupSeg.BorderSpacing.Bottom := 8;
+  Row(S, '', DedupSeg, True, -1).BorderSpacing.Bottom := 2 * RowGap;
   Box := Holder(S);
   SrepBox := Holder(Box);
   SrepMethod := NumRow(SrepBox, L(sMethod) + ' (-dd#)', 'srep.method', 1, 5, 3);
@@ -855,10 +889,18 @@ begin
   DmBox := Holder(Holder(S));
   DedupMem := EditRow(DmBox, L(sDedupMem), 'dedup.dm', '75p');
   FullScan := NewCheck(nil, L(sFullScan), 'dedup.f');
-  Row(DmBox, '', FullScan, False);
+  Row(DmBox, '', FullScan, False, -1);
   R := Holder(S);
   R.BorderSpacing.Top := 10;
   SplitEd := EditRow(R, L(sSplitC), 'chunk', '700mb, 4gb');
+
+  // memory and the size of the blocks ytool works on
+  S := Section(Cols[1], L(sSecMem), alClient);
+  LowMem := NewSeg(nil, 'lm', ['0', '1', '2', '3']);
+  Row(S, L(sLowMem), LowMem, True);
+  ScanBlock := EditRow(S, L(sScanBlock), 'c', '16mb');
+  Prefetch := EditRow(S, L(sPrefetch), 'p', '0mb');
+  DecBlock := EditRow(S, L(sDecBlock), 'db', '512mb');
 
   // --- column 3: advanced
   S := Section(Cols[2], L(sSecAdv), alClient);
@@ -867,18 +909,12 @@ begin
   ThreadsAuto.Checked := True;
   Row(R, L(sThreadsT), ThreadsAuto, False);
   Threads := NewNum(TPanel(ThreadsAuto.Parent), 'threads', 1, 256, 4);
-  Threads.Align := alLeft;
-  Threads.Left := 2000;
+  Threads.Align := alClient;
   Threads.BorderSpacing.Left := 10;
   Depth := NumRow(S, L(sDepthD), 'depth', 0, 10, 0);
   Depth.Hint := L(sDepthHint);
   Depth.ShowHint := True;
-  LowMem := NewSeg(nil, 'lm', ['0', '1', '2', '3']);
-  Row(S, L(sLowMem), LowMem, False);
   Priority := NumRow(S, L(sPriority), 'priority', 0, 6, 3);
-  ScanBlock := EditRow(S, L(sScanBlock), 'c', '16mb');
-  Prefetch := EditRow(S, L(sPrefetch), 'p', '0mb');
-  DecBlock := EditRow(S, L(sDecBlock), 'db', '512mb');
   PatchDiff := EditRow(S, L(sPatchDiff), 'df', '5p, 5p:l3');
   Rule := EditRow(S, L(sRule), 'r', 'zlib=preflate');
   XDir := EditRow(S, L(sXDir), 'x', '');
@@ -889,11 +925,13 @@ begin
   Flow.ChildSizing.Layout := cclLeftToRightThenTopToBottom;
   Flow.ChildSizing.ControlsPerLine := 2;
   Flow.ChildSizing.HorizontalSpacing := 16;
-  Flow.ChildSizing.VerticalSpacing := 4;
+  Flow.ChildSizing.VerticalSpacing := RowGap;
   SkipVerify := NewCheck(Flow, L(sSkipVerify), 's');
   Optimise := NewCheck(Flow, L(sOptimise), 'o');
   PatchAll := NewCheck(Flow, L(sPatchAll), 'pa');
   Verbose := NewCheck(Flow, L(sVerbose), 'v');
+  for I := 0 to Flow.ControlCount - 1 do
+    Flow.Controls[I].Constraints.MaxHeight := GridH;
   R := Holder(S);
   R.BorderSpacing.Top := 6;
   Extra := EditRow(R, L(sOther), 'extra', L(sOtherHint));
@@ -934,8 +972,7 @@ begin
   UnThreadsAuto.Checked := True;
   Row(R, L(sThreadsT), UnThreadsAuto, False);
   UnThreads := NewNum(TPanel(UnThreadsAuto.Parent), 'un.threads', 1, 256, 4);
-  UnThreads.Align := alLeft;
-  UnThreads.Left := 2000;
+  UnThreads.Align := alClient;
   UnThreads.BorderSpacing.Left := 10;
   UnPriority := NumRow(S, L(sPriority), 'un.priority', 0, 6, 3);
   UnDedupMem := EditRow(S, L(sDedupMem), 'un.dm', '75p');
@@ -946,7 +983,7 @@ begin
   UnProg := EditRow(S, L(sUnProg), 'un.e', L(sProgHint));
   UnExtra := EditRow(S, L(sOther), 'un.extra', L(sOtherHint));
   UnVerbose := NewCheck(nil, L(sVerbose), 'un.v');
-  Row(S, '', UnVerbose, False);
+  Row(S, '', UnVerbose, False, -1);
 end;
 
 procedure TMainForm.BuildAnalyze(Page: TPanel);
@@ -980,6 +1017,7 @@ var
   S, Acts: TPanel;
   A: TToolAct;
   F: TToolField;
+  Fld: TYField;
 const
   Modes: array[TToolField] of TFieldMode = (fmFolder, fmFolder, fmFolder, fmOpen, fmOpen, fmFolder, fmSave);
 begin
@@ -1009,12 +1047,11 @@ begin
   // shows the ones the action uses and names them
   for F := Low(TToolField) to High(TToolField) do
   begin
-    ToolRows[F].Ed := TEdit.Create(Self);
-    StyleField(ToolRows[F].Ed);
+    Fld := TYField.Create(Self);
+    ToolRows[F].Ed := Fld.Edit;
     ToolRows[F].Ed.OnChange := @AnyChange;
     Keyed.AddObject('tool.f' + IntToStr(Ord(F)), ToolRows[F].Ed);
-    ToolRows[F].Panel := Row(S, '', ToolRows[F].Ed, True, 280);
-    ToolRows[F].Panel.BorderSpacing.Bottom := 6;
+    ToolRows[F].Panel := Row(S, '', Fld, True, 280);
     ToolRows[F].Lbl := TLabel(ToolRows[F].Panel.Controls[0]);
     ToolRows[F].Mode := Modes[F];
     ToolRows[F].Btn := TYButton.Create(Self);
@@ -1030,25 +1067,19 @@ begin
     if F = tfFile then
     begin
       // right under the file: work on a copy (the default)
+      // in rows of their own, under the fields (the same label column)
       KeepBox := TYCheck.Create(Self);
-      KeepBox.Parent := S;
-      KeepBox.Align := alTop;
-      Stack(KeepBox);
-      KeepBox.BorderSpacing.Left := 290;
-      KeepBox.BorderSpacing.Bottom := 4;
+      Row(S, '', KeepBox, False, 280);
       KeepBox.Checked := True;
       Keyed.AddObject('tool.keep', KeepBox);
       // shows or hides the warning, which moves the rows: reorder
       KeepBox.OnChange := @ToolActChange;
       InPlaceLbl := TLabel.Create(Self);
-      InPlaceLbl.Parent := S;
-      InPlaceLbl.Align := alTop;
-      Stack(InPlaceLbl);
       InPlaceLbl.Font.Style := [fsBold];
       InPlaceLbl.Font.Color := cAccent;
       InPlaceLbl.Caption := L(sInPlace);
-      InPlaceLbl.BorderSpacing.Left := 290;
-      InPlaceLbl.BorderSpacing.Bottom := 6;
+      InPlaceLbl.Layout := tlCenter;
+      Row(S, '', InPlaceLbl, True, 280);
     end;
   end;
   ToolActChange(nil);
@@ -1104,8 +1135,8 @@ begin
   end;
   if ToolInPlace then
     ToolRows[tfFile].Lbl.Caption := L(sFTarget);
-  KeepBox.Visible := ToolInPlace;
-  InPlaceLbl.Visible := ToolInPlace and not KeepBox.Checked;
+  KeepBox.Parent.Visible := ToolInPlace;
+  InPlaceLbl.Parent.Visible := ToolInPlace and not KeepBox.Checked;
   // the rows in this action's order (LCL puts a row shown again at the end)
   ToolDesc.Parent.DisableAlign;
   try
@@ -1116,8 +1147,8 @@ begin
         break;
       Inc(T, 10);
       case Order[A][I] of
-        -1: KeepBox.Top := T;
-        -2: InPlaceLbl.Top := T;
+        -1: KeepBox.Parent.Top := T;
+        -2: InPlaceLbl.Parent.Top := T;
       else
         ToolRows[TToolField(Order[A][I])].Panel.Top := T;
       end;
@@ -1222,6 +1253,7 @@ procedure TMainForm.BuildBottom;
 var
   P, Row_: TPanel;
   Lb: TLabel;
+  CmdBox: TYField;
 begin
   P := TPanel.Create(Self);
   P.Parent := Root;
@@ -1234,6 +1266,8 @@ begin
   P.ChildSizing.TopBottomSpacing := 8;
 
   Row_ := Holder(P);
+  Row_.AutoSize := False;
+  Row_.Height := CtlH;
   // alRight: the one created last sits at the far left of them
   StartBtn := TYButton.Create(Self);
   StartBtn.Parent := Row_;
@@ -1254,11 +1288,12 @@ begin
   Lb.Layout := tlCenter;
   Lb.Font.Color := cDim;
   Lb.Caption := L(sCommand);
-  Cmd := TEdit.Create(Self);
-  Cmd.Parent := Row_;
-  Cmd.Align := alClient;
+  Lb.BorderSpacing.Right := 8;
+  CmdBox := TYField.Create(Self);
+  CmdBox.Parent := Row_;
+  CmdBox.Align := alClient;
+  Cmd := CmdBox.Edit;
   Cmd.ReadOnly := True;
-  StyleField(Cmd);
   Cmd.Font.Color := cAccentHi;
 
   Row_ := Holder(P);

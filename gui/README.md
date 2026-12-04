@@ -4,6 +4,10 @@ A window over `ytool` (0.9.9h). It runs the `ytool` next to it as a separate
 process, so it does exactly what the command line does, a job can be
 cancelled, and the window never freezes.
 
+Every control in a row has the same height (fields, buttons, numbers,
+choices, check boxes), fields and choices fill the column to the same right
+edge, and the labels share one column per section.
+
 Black theme with a coral red accent, in Ubuntu Mono (carried inside the
 program, see THIRD_PARTY.md). Buttons, check boxes, tabs and number fields
 are drawn by ytool-gui itself (`gui/GuiTheme.pas`), so they look the same on
@@ -18,9 +22,10 @@ stay light).
   - The result: final compression (fast-lzma2 with level, `x`, dictionary
     and overlap; zpaq-std by level and block, or one of its algorithms with
     `:ma`; or a program, `-e`), repeated data (`-dd`, srep `-dd1..5` with
-    `-sp` and `-seed`, OSREP `-ddo` with `-osp`; `-dm`, `-f`) and `-chunk`.
-  - Advanced: `-t`, `-d`, `-lm`, `-T`, `-c`, `-p`, `-db`, `-df`, `-r`, `-x`,
-    `-X`, `-cfg`, `-s`, `-o`, `-pa`, `-v`, and any other option.
+    `-sp` and `-seed`, OSREP `-ddo` with `-osp`; `-dm`, `-f`), `-chunk`, and
+    memory and blocks (`-lm`, `-c`, `-p`, `-db`).
+  - Advanced: `-t`, `-d`, `-T`, `-df`, `-r`, `-x`, `-X`, `-cfg`, `-s`, `-o`,
+    `-pa`, `-v`, and any other option.
   The columns scroll when the window is too low for them.
 - **Unpack**: a `.ytp` in, the original out (never suggested over an
   existing file), and decode's options (`-t`, `-T`, `-dm`, `-p`, `-sp`, `-e`,

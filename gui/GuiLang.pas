@@ -40,7 +40,7 @@ type
     sSeedHint, sOsrepParams, sDedupMem, sFullScan, sSecAdv, sScanBlock, sLowMem,
     sPriority, sPrefetch, sDecBlock, sSkipVerify, sOptimise, sPatchAll, sVerbose,
     sPatchDiff, sRule, sXDir, sXFail, sCfg, sThreadsT, sDepthD, sSplitC, sUnProg,
-    sSecUnpack, sSecTool, sSecReport);
+    sSecUnpack, sSecTool, sSecReport, sSecMem);
 
 const
   LangCodes: array[TLang] of string = ('en', 'es', 'pt', 'ru');
@@ -352,11 +352,11 @@ const
     // sAuto
     ('auto', 'auto', 'auto', 'авто'),
     // sZsBy
-    ('By', 'Por', 'Por', 'Режим'),
+    ('By (:ma)', 'Por (:ma)', 'Por (:ma)', 'Режим (:ma)'),
     // sZsLevels
     ('level', 'nivel', 'nível', 'уровень'),
     // sZsAlgo
-    ('algorithm (:ma)', 'algoritmo (:ma)', 'algoritmo (:ma)', 'алгоритм (:ma)'),
+    ('algorithm', 'algoritmo', 'algoritmo', 'алгоритм'),
     // sBlock
     ('Block (2^n MiB)', 'Bloque (2^n MiB)', 'Bloco (2^n MiB)', 'Блок (2^n МиБ)'),
     // sAlgo
@@ -372,7 +372,7 @@ const
     // sMethod
     ('Method', 'Método', 'Método', 'Метод'),
     // sSrepParams
-    ('srep options (-sp)', 'opciones de srep (-sp)', 'opções do srep (-sp)', 'параметры srep (-sp)'),
+    ('Options for srep (-sp)', 'Opciones de srep (-sp)', 'Opções do srep (-sp)', 'Параметры srep (-sp)'),
     // sSrepHint
     ('joined with : (l512:a1)', 'unidas con : (l512:a1)', 'unidas com : (l512:a1)', 'через : (l512:a1)'),
     // sSeed
@@ -380,7 +380,7 @@ const
     // sSeedHint
     ('64 hex digits: the same .ytp every time', '64 dígitos hex: el mismo .ytp siempre', '64 dígitos hex: o mesmo .ytp sempre', '64 hex-цифры: одинаковый .ytp'),
     // sOsrepParams
-    ('OSREP options (-osp)', 'opciones de OSREP (-osp)', 'opções do OSREP (-osp)', 'параметры OSREP (-osp)'),
+    ('OSREP options (-osp)', 'Opciones de OSREP (-osp)', 'Opções do OSREP (-osp)', 'Параметры OSREP (-osp)'),
     // sDedupMem
     ('Memory limit (-dm)', 'Límite de memoria (-dm)', 'Limite de memória (-dm)', 'Лимит памяти (-dm)'),
     // sFullScan
@@ -428,7 +428,9 @@ const
     // sSecTool
     ('Tool', 'Herramienta', 'Ferramenta', 'Инструмент'),
     // sSecReport
-    ('Report', 'Informe', 'Relatório', 'Отчёт')
+    ('Report', 'Informe', 'Relatório', 'Отчёт'),
+    // sSecMem
+    ('Memory and blocks', 'Memoria y bloques', 'Memória e blocos', 'Память и блоки')
   );
 
 function L(S: TStr): string;

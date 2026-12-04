@@ -18,7 +18,7 @@ unit GuiTheme;
 interface
 
 uses
-  Classes, SysUtils, Controls, Graphics, ExtCtrls, Forms, LCLType, LCLIntf, Types;
+  Classes, SysUtils, Controls, Graphics, ExtCtrls, Forms, StdCtrls, LCLType, LCLIntf, Types;
 
 const
   // colours are $BBGGRR
@@ -177,6 +177,22 @@ type
     property OnChange: TNotifyEvent read FOnChange write FOnChange;
   end;
 
+  { a text field: a native edit, without its frame, inside a box drawn like
+    the other controls (same height, border and corners on every platform) }
+  TYField = class(TCustomControl)
+  private
+    FEdit: TEdit;
+    procedure EdFocus(Sender: TObject);
+  protected
+    procedure Paint; override;
+    procedure MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer); override;
+    procedure CalculatePreferredSize(var PreferredWidth, PreferredHeight: Integer;
+      WithThemeSpace: Boolean); override;
+  public
+    constructor Create(AOwner: TComponent); override;
+    property Edit: TEdit read FEdit;
+  end;
+
   { a progress bar; Marquee for work of unknown length }
   TYBar = class(TCustomControl)
   private
@@ -195,6 +211,12 @@ type
     property Marquee: Boolean read FMarquee write SetMarquee;
   end;
 
+// the one height of every control in a row: fields, buttons, numbers,
+// choices and check boxes
+function CtlH: Integer;
+// the narrowest a button gets (Browse..., Folder..., Copy line up)
+function BtnW: Integer;
+
 // the text field look: dark field, light text (native controls)
 procedure StyleField(C: TControl);
 // after the window's handles exist: the native parts' dark mode (Windows)
@@ -208,7 +230,7 @@ uses
   {$IFDEF WINDOWS}Windows,{$ENDIF}
   {$IFDEF LCLGTK2}gtk2, glib2,{$ENDIF}
   {$IFDEF UNIX}dynlibs,{$ENDIF}
-  StdCtrls, Math;
+  Math;
 
 {$R ytool-gui-fonts.res}
 
@@ -230,6 +252,39 @@ begin
     Result.cy := Abs(F.Height);
   if Result.cy = 0 then
     Result.cy := 15;
+end;
+
+var
+  FCtlH: Integer = 0;
+  FBtnW: Integer = 0;
+
+procedure Metrics;
+var
+  F: TFont;
+begin
+  F := TFont.Create;
+  try
+    F.Name := UiFontName;
+    F.Size := UiFontSize;
+    FCtlH := TextSize(F, 'Ay').cy + 10;
+    FBtnW := TextSize(F, 'M').cx * 12 + 24;
+  finally
+    F.Free;
+  end;
+end;
+
+function CtlH: Integer;
+begin
+  if FCtlH = 0 then
+    Metrics;
+  Result := FCtlH;
+end;
+
+function BtnW: Integer;
+begin
+  if FBtnW = 0 then
+    Metrics;
+  Result := FBtnW;
 end;
 
 procedure RoundBox(C: TCanvas; const R: TRect; Fill, Line: TColor; Rad: Integer);
@@ -283,8 +338,8 @@ var
   Sz: TSize;
 begin
   Sz := TextSize(Font, Caption);
-  PreferredWidth := Sz.cx + 28;
-  PreferredHeight := Sz.cy + 12;
+  PreferredWidth := Max(Sz.cx + 32, BtnW);
+  PreferredHeight := CtlH;
 end;
 
 procedure TYButton.TextChanged;
@@ -416,7 +471,7 @@ begin
     PreferredWidth := BoxSize + 4
   else
     PreferredWidth := BoxSize + 8 + Sz.cx + 2;
-  PreferredHeight := Max(Sz.cy, BoxSize) + 6;
+  PreferredHeight := CtlH;
 end;
 
 procedure TYCheck.TextChanged;
@@ -578,19 +633,30 @@ end;
 
 function TYSeg.ItemHeight: Integer;
 begin
-  Result := TextSize(Font, 'Ay').cy + 12;
+  Result := CtlH;
 end;
 
 function TYSeg.ItemRect(I: Integer): TRect;
 var
-  J, X: Integer;
+  J, X, All, Extra: Integer;
 begin
   if FVertical then
     exit(Types.Rect(0, I * ItemHeight, ClientWidth, (I + 1) * ItemHeight));
+  // wider than the items need (a row that fills its column): the room left
+  // is shared out, the last one up to the edge
+  All := 0;
+  for J := 0 to FItems.Count - 1 do
+    Inc(All, ItemWidth(J));
+  // narrower than they need: each gives up the same share
+  Extra := 0;
+  if not FTabs and (ClientWidth > 0) and (ClientWidth <> All) and (FItems.Count > 0) then
+    Extra := (ClientWidth - All) div FItems.Count;
   X := 0;
   for J := 0 to I - 1 do
-    Inc(X, ItemWidth(J));
-  Result := Types.Rect(X, 0, X + ItemWidth(I), ClientHeight);
+    Inc(X, ItemWidth(J) + Extra);
+  Result := Types.Rect(X, 0, X + ItemWidth(I) + Extra, ClientHeight);
+  if (Extra <> 0) and (I = FItems.Count - 1) then
+    Result.Right := ClientWidth;
 end;
 
 function TYSeg.ItemAt(X: Integer): Integer;
@@ -631,9 +697,9 @@ begin
     Inc(PreferredWidth, ItemWidth(I));
   if PreferredWidth = 0 then
     PreferredWidth := 20;
-  PreferredHeight := TextSize(Font, 'Ay').cy + 12;
+  PreferredHeight := CtlH;
   if FTabs then
-    Inc(PreferredHeight, 8);
+    Inc(PreferredHeight, 6);
 end;
 
 procedure TYSeg.Paint;
@@ -1061,7 +1127,7 @@ begin
   if FAutoText <> '' then
     W := Max(W, TextSize(Font, FAutoText).cx);
   PreferredWidth := 2 * NumBtn + W + 16;
-  PreferredHeight := TextSize(Font, 'Ay').cy + 10;
+  PreferredHeight := CtlH;
 end;
 
 procedure TYNum.Paint;
@@ -1295,6 +1361,69 @@ begin
     if W > 0 then
       RoundBox(Canvas, Types.Rect(0, 0, Math.Max(W, ClientHeight), ClientHeight), cAccent, cAccent, ClientHeight);
   end;
+end;
+
+// --- TYField ---------------------------------------------------------------
+
+constructor TYField.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  ControlStyle := ControlStyle - [csAcceptsControls];
+  ParentColor := True;
+  Cursor := crIBeam;
+  FEdit := TEdit.Create(Self);
+  FEdit.Parent := Self;
+  // the edit is made before the field has a parent: it would keep the
+  // system font on Windows
+  FEdit.ParentFont := False;
+  FEdit.Font.Name := UiFontName;
+  FEdit.Font.Size := UiFontSize;
+  StyleField(FEdit);
+  {$IFNDEF LCLGTK2}
+  FEdit.BorderStyle := bsNone;
+  {$ENDIF}
+  FEdit.BorderSpacing.Left := 8;
+  FEdit.BorderSpacing.Right := 8;
+  FEdit.AnchorSideLeft.Control := Self;
+  FEdit.AnchorSideLeft.Side := asrLeft;
+  FEdit.AnchorSideRight.Control := Self;
+  FEdit.AnchorSideRight.Side := asrRight;
+  FEdit.AnchorVerticalCenterTo(Self);
+  FEdit.Anchors := [akLeft, akRight, akTop];
+  FEdit.OnEnter := @EdFocus;
+  FEdit.OnExit := @EdFocus;
+end;
+
+procedure TYField.EdFocus(Sender: TObject);
+begin
+  Invalidate;
+end;
+
+procedure TYField.CalculatePreferredSize(var PreferredWidth, PreferredHeight: Integer;
+  WithThemeSpace: Boolean);
+begin
+  PreferredWidth := 120;
+  PreferredHeight := CtlH;
+end;
+
+procedure TYField.Paint;
+var
+  R: TRect;
+begin
+  R := ClientRect;
+  Canvas.Brush.Color := Parent.Brush.Color;
+  Canvas.FillRect(R);
+  if FEdit.Focused then
+    RoundBox(Canvas, R, cField, cAccent, 8)
+  else
+    RoundBox(Canvas, R, cField, cBorder, 8);
+end;
+
+procedure TYField.MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+begin
+  inherited MouseDown(Button, Shift, X, Y);
+  if FEdit.CanFocus then
+    FEdit.SetFocus;
 end;
 
 // --- native controls -------------------------------------------------------
