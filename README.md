@@ -24,8 +24,8 @@ ytool decode output.ytp restored                 # the original, byte for byte
 ```
 
 Common options: `-m<codecs>` (joined with `+`), `-t#` threads, `-l#` final LZMA2 compression or
-`-zsp#` final zpaq-std compression, `-chunk<size>` output in parts (`-chunk4gb`), `-dd`
-deduplication, `-v` verbose. `ytool help precomp` (or `ytool precomp -h`) lists them all, by group,
+`-zsp#` final zpaq-std compression (or one of its 27 algorithms: `-zsp:ma:zstd:19`), `-chunk<size>`
+output in parts (`-chunk4gb`), `-dd` deduplication, `-v` verbose. `ytool help precomp` (or `ytool precomp -h`) lists them all, by group,
 with the codecs whose library was found; the
 [CLI reference](https://github.com/YadeWira/ytool/wiki/CLI-Reference) explains each.
 
@@ -34,6 +34,10 @@ between runs in a few bytes: zlib streams are rebuilt by trying levels, each thr
 level that worked last for it, and a small stream that several levels rebuild exactly keeps whichever
 was tried first. Every such `.ytp` decodes to the same original; only a comparison by hash tells
 them apart. (With `-zsp`, the difference carries into the compressed result.)
+
+**ytool-gui**, next to `ytool` in the Windows and Linux x64 packages, is a window over it: pack, unpack, analyze and the
+tools, with a control for every `precomp` option and the command line it runs shown below. It runs
+the `ytool` next to it, so it does exactly what the command line does. See [gui/README.md](gui/README.md).
 
 On a terminal, precomp and decode show one progress line (bar, speed, time left, streams) and then a
 summary. Redirected to a file or a pipe they print only the summary, as plain text; `-bar` prints
