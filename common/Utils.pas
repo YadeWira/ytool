@@ -19,6 +19,11 @@ uses
 
 procedure ShowMessage(Msg: string; Caption: string = '');
 procedure WriteLine(S: String);
+var
+  // a folder or pattern given as input leaves this file out: the output,
+  // when it is written inside what is being read ("ytool precomp * out.ytp");
+  // also its -chunk parts, out.ytp.001...
+  DirInputExclude: String = '';
 // Logical processors. FPC 3.2.2's CPUCount is 1 on Linux (not implemented
 // there), which made "-t50p" (the default) one thread on every Linux machine.
 function CPUCores: Integer;
@@ -225,11 +230,14 @@ type
     FLength: Word;
     FBytes: TBytes;
     FStream: TFileStream;
-    FPosition, FSize: Int64;
+    FPosition, FSize, FTotal: Int64;
   public
     constructor Create(const APath: String);
     destructor Destroy; override;
     function Read(var Buffer; Count: LongInt): LongInt; override;
+    // every byte Read gives: each file's name and size, and its data
+    property TotalSize: Int64 read FTotal;
+    property FileCount: Integer read FCount;
   end;
 
   TDirOutputStream = class(TStream)
@@ -1816,6 +1824,9 @@ begin
 end;
 
 constructor TDirInputStream.Create(const APath: String);
+var
+  I: Integer;
+  X: String;
 begin
   inherited Create;
   FState := TInState.iNone;
@@ -1827,7 +1838,23 @@ begin
   else
     FBaseDir := ExtractFilePath(TPath.GetFullPath(FPath));
   FList := GetFileList([FPath], True);
+  if DirInputExclude <> '' then
+  begin
+    X := TPath.GetFullPath(DirInputExclude);
+    I := 0;
+    while I < Length(FList) do
+      if SameFileName(FList[I], X) or (SameFileName(ChangeFileExt(FList[I], ''), X)
+        and (Length(ExtractFileExt(FList[I])) = 4) and
+        (StrToIntDef(Copy(ExtractFileExt(FList[I]), 2, 3), -1) >= 0)) then
+        Delete(FList, I, 1)
+      else
+        Inc(I);
+  end;
   FCount := Length(FList);
+  FTotal := 0;
+  for I := 0 to FCount - 1 do
+    Inc(FTotal, SizeOf(Word) + Length(BytesOf(ReplaceText(FList[I], FBaseDir, ''))) +
+      SizeOf(Int64) + FileSize(FList[I]));
   if FCount = 0 then
     // 0.9.9f: it said "No file name specified"
     raise EFOpenError.CreateFmt('no files in %s (an empty folder has ' +
@@ -5069,7 +5096,7 @@ begin
       LList := TDirectory.GetFiles(LPath, '*', LSO);
       Insert(LList, Result, Length(Result));
     end
-    else if Pos('*', LPath) > 0 then
+    else if (Pos('*', LPath) > 0) or (Pos('?', LPath) > 0) then
     begin
       LList := TDirectory.GetFiles(IfThen(ExtractFileDir(LPath) = '',
         GetCurrentDir, ExtractFilePath(LPath)), ExtractFileName(LPath), LSO);

@@ -89,12 +89,15 @@ begin
   WriteLine('  Finds the compressed streams inside input (deflate, JPEG, zstd, lz4...),');
   WriteLine('  unpacks them and writes output, which a general compressor packs better.');
   WriteLine('  ''ytool decode'' rebuilds input from it byte for byte. input or output');
-  WriteLine('  can be - (stdin, stdout).');
+  WriteLine('  can be - (stdin, stdout). input can be a folder (with its subfolders)');
+  WriteLine('  or a pattern in quotes, "Folder/*.pak" (also in subfolders), so that the');
+  WriteLine('  shell does not expand it.');
 
   HelpSection('Examples');
   WriteLine('  ytool precomp -mzlib+zstd+pja game.pak game.ytp');
   WriteLine('  ytool precomp -mpreflate+png -t8 -dd -l9 data.bin data.ytp');
   WriteLine('  ytool precomp -mzlib+pja -zsp2 -chunk4gb MyGame MyGame.ytp');
+  WriteLine('  ytool precomp -mzlib "MyGame/*.pak" paks.ytp');
   WriteLine('  ytool decode game.ytp game.pak');
 
   Missing := False;
@@ -271,9 +274,14 @@ begin
   WriteLine('  file: none of precomp''s options are needed. input or output can be -.');
   WriteLine('  A file written in parts (-chunk) is read from its first part, x.ytp.001,');
   WriteLine('  or from its name without the number.');
+  WriteLine('  A .ytp made from a folder is rebuilt in the folder given as output, made');
+  WriteLine('  if it is not there. A .ytp of one file goes into an existing folder under');
+  WriteLine('  the name it had (.ytp files from 0.9.9i on).');
 
   HelpSection('Examples');
   WriteLine('  ytool decode game.ytp game.pak');
+  WriteLine('  ytool decode MyGame.ytp D:\Games\MyGame');
+  WriteLine('  ytool decode game.ytp D:\Restored');
   WriteLine('  ytool decode -t4 game.ytp - | sha256sum');
   WriteLine('  ytool decode game.ytp.001 game.pak');
 

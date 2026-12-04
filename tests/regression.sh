@@ -522,7 +522,9 @@ mk('evil.dat', [(b'ok.txt', b'x'), (b'../evil.txt', b'pwned')])
 mk('abs.dat', [(b'/tmp/ytool-abs-test.txt', b'pwned')])
 PY
   for f in win evil abs; do
-    "$XTOOL" precomp "$FD/$f.dat" "$FD/$f.ytp" >/dev/null 2>&1; mkdir -p "$FD/out_$f"
+    # from stdin: no file name in the .ytp (0.9.9i), so decode into an
+    # existing folder takes the data as a folder's, as for a 0.9.9h .ytp
+    "$XTOOL" precomp - "$FD/$f.ytp" < "$FD/$f.dat" >/dev/null 2>&1; mkdir -p "$FD/out_$f"
     "$XTOOL" decode "$FD/$f.ytp" "$FD/out_$f" > "$FD/$f.log" 2>&1
   done
   { [ -f "$FD/out_win/sub/b.txt" ] && [ -f "$FD/out_win/c.txt" ]; } || { fok=0; echo "-- *** carpetas: el nombre con '\\' no es una subcarpeta *** --"; }
@@ -1134,6 +1136,35 @@ if [ -x "$XTOOL" ] && [ -d "$ROOT/tests/golden" ]; then
   else
     echo "-- *** archivos de referencia: $gok ok, $gbad mal, $gskip saltados *** --"; fail=$((fail+1))
   fi
+fi
+
+# --- carpetas y patrones como entrada, carpeta como salida (0.9.9i) ---------
+# Un patron sin comillas lo expande el shell: precomp tomaba el 1.o como
+# entrada y SOBRESCRIBIA el 2.o como salida. La salida dentro de lo que se lee
+# se excluye. Un .ytp de carpeta se reconstruye en una carpeta que decode crea;
+# uno de archivo va a una carpeta existente con su nombre. Los .ytp de 0.9.9h
+# (sin las marcas) siguen igual.
+if [ -x "$XTOOL" ]; then
+  FD="$WORK/folders"; rm -rf "$FD"; mkdir -p "$FD/In/sub/deep"; fok=1; why=""
+  head -c 3000 "$CORPUS/21_zlib_many.bin" > "$FD/In/a.bin" 2>/dev/null || echo a > "$FD/In/a.bin"
+  echo dos > "$FD/In/sub/b.txt"; : > "$FD/In/sub/deep/vacio"; echo tres > "$FD/In/c.txt"
+  cp "$FD/In/c.txt" "$FD/c.bak"
+  ( cd "$FD" && "$XABS" precomp -mzlib In/a.bin In/c.txt x.ytp > log 2>&1 ); r=$?
+  { [ $r != 0 ] && cmp -s "$FD/In/c.txt" "$FD/c.bak" && grep -q "one input and one output" "$FD/log"; } || { fok=0; why="$why tres-nombres($r)"; }
+  ( cd "$FD" && "$XABS" decode a b c > log 2>&1 ); r=$?
+  { [ $r != 0 ] && [ ! -e "$FD/b" ]; } || { fok=0; why="$why decode-tres($r)"; }
+  ( cd "$FD/In" && "$XABS" precomp -mzlib '*' f.ytp > /dev/null 2>&1 ) || { fok=0; why="$why patron"; }
+  mv "$FD/In/f.ytp" "$FD/f.ytp" 2>/dev/null
+  "$XTOOL" decode "$FD/f.ytp" "$FD/nueva/dest" > /dev/null 2>&1 || { fok=0; why="$why decode-carpeta"; }
+  diff -r "$FD/In" "$FD/nueva/dest" > /dev/null 2>&1 || { fok=0; why="$why carpeta-distinta"; }
+  echo x > "$FD/file"; "$XTOOL" decode "$FD/f.ytp" "$FD/file" > /dev/null 2>&1 && { fok=0; why="$why carpeta-a-archivo"; }
+  [ "$(cat "$FD/file")" = x ] || { fok=0; why="$why archivo-pisado"; }
+  "$XTOOL" precomp -mzlib "$FD/In/sub/b.txt" "$FD/b.ytp" > /dev/null 2>&1
+  mkdir -p "$FD/od"; "$XTOOL" decode "$FD/b.ytp" "$FD/od" > /dev/null 2>&1
+  cmp -s "$FD/In/sub/b.txt" "$FD/od/b.txt" || { fok=0; why="$why archivo-a-carpeta"; }
+  "$XTOOL" precomp -mzlib "$FD/In/?.txt" "$FD/q.ytp" > /dev/null 2>&1 || { fok=0; why="$why interrogacion"; }
+  if [ "$fok" = 1 ]; then echo "-- carpetas: nombres de mas rechazados sin tocar nada, patron, salida excluida, carpeta creada, archivo a carpeta, ?: ok --"; pass=$((pass+1))
+  else echo "-- *** carpetas:$why *** --"; fail=$((fail+1)); fi
 fi
 
 # --- -chunk, -zsp y el parser (0.9.9g) --------------------------------------

@@ -277,13 +277,111 @@ begin
     DeleteFile(Path);
 end;
 
+// decode's output, opened at its first byte: by then the .ytp's header has
+// said whether it holds a folder (PrecompMain.DecFolder) or a file and its
+// name (DecName), which decides what Path means:
+// - a folder .ytp: Path is the folder to rebuild it in, made if missing;
+// - a file .ytp and Path an existing folder: the file goes in it, under the
+//   name it had (0.9.9i; earlier .ytp files do not carry it, and an existing
+//   folder is taken as a folder .ytp, as before);
+// - otherwise Path is the file to write.
+// An error before the first byte leaves Path as it was.
+type
+  TDeferredOutput = class(TStream)
+  private
+    FPath: string;
+    FReal: TStream;
+    function Real: TStream;
+  public
+    Complete: Boolean;
+    constructor Create(const APath: string);
+    destructor Destroy; override;
+    function Read(var Buffer; Count: LongInt): LongInt; override;
+    function Write(const Buffer; Count: LongInt): LongInt; override;
+    function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
+  end;
+
+var
+  // what decode wrote: the file or folder TDeferredOutput opened
+  DecodeMade: string = '';
+
+constructor TDeferredOutput.Create(const APath: string);
+begin
+  inherited Create;
+  FPath := APath;
+end;
+
+function TDeferredOutput.Real: TStream;
+begin
+  if FReal = nil then
+  begin
+    if PrecompMain.DecFolder then
+    begin
+      if FileExists(FPath) and not DirectoryExists(FPath) then
+        raise Exception.CreateFmt('this .ytp holds a folder: give a folder as ' +
+          'the output (%s is a file)', [FPath]);
+      if not DirectoryExists(FPath) and not ForceDirectories(FPath) then
+        raise EFCreateError.CreateFmt('cannot make the folder %s', [FPath]);
+      FReal := TDirOutputStream.Create(FPath);
+      DecodeMade := FPath;
+    end
+    else if DirectoryExists(FPath) and (PrecompMain.DecName <> '') then
+    begin
+      DecodeMade := IncludeTrailingPathDelimiter(FPath) + PrecompMain.DecName;
+      FReal := TFileStream.Create(DecodeMade, fmCreate);
+    end
+    else if DirectoryExists(FPath) then
+    begin
+      FReal := TDirOutputStream.Create(FPath);
+      DecodeMade := FPath;
+    end
+    else
+    begin
+      FReal := TFileStream.Create(FPath, fmCreate);
+      DecodeMade := FPath;
+    end;
+  end;
+  Result := FReal;
+end;
+
+destructor TDeferredOutput.Destroy;
+begin
+  // a decode that wrote nothing (an empty input) still makes its output
+  if Complete and (FReal = nil) then
+    Real;
+  FReal.Free;
+  inherited Destroy;
+end;
+
+function TDeferredOutput.Read(var Buffer; Count: LongInt): LongInt;
+begin
+  raise EReadError.Create('decode output is write only');
+end;
+
+function TDeferredOutput.Write(const Buffer; Count: LongInt): LongInt;
+begin
+  Result := Real.Write(Buffer, Count);
+end;
+
+function TDeferredOutput.Seek(const Offset: Int64; Origin: TSeekOrigin): Int64;
+begin
+  if FReal = nil then
+    Result := 0
+  else
+    Result := FReal.Seek(Offset, Origin);
+end;
+
 // Size of the input file and the stream to read its position from, for the
-// progress line. Nothing for stdin, a URL or a directory.
+// progress line. Nothing for stdin or a URL; for a folder, its total.
 procedure SetProgressInput(Stream: TStream);
 begin
   PrecompMain.UIInputTotal := 0;
   PrecompMain.UIInputStream := nil;
   if (Stream is TBufferedStream) and
+    (TBufferedStream(Stream).Instance is TDirInputStream) then
+    PrecompMain.UIInputTotal := TDirInputStream(TBufferedStream(Stream).Instance)
+      .TotalSize
+  else if (Stream is TBufferedStream) and
     (TBufferedStream(Stream).Instance is TFileStream) then
   begin
     PrecompMain.UIInputStream := TBufferedStream(Stream).Instance;
@@ -393,6 +491,7 @@ var
   IsParam: boolean;
   T: String;
   Input, Output: TStream;
+  Deferred: TDeferredOutput;
   Chunk: Int64 = 0;
   PrecompEnc: PrecompMain.TEncodeOptions;
   PrecompDec: PrecompMain.TDecodeOptions;
@@ -673,9 +772,23 @@ begin
         MissingFiles(PrecompMain.PrintHelp)
       else
       begin
+        // 0.9.9i: a third name was ignored. An unquoted pattern the shell
+        // expands (precomp Folder/*.txt out.ytp) gave precomp the first file
+        // as input and the second as output, which it overwrote.
+        if Length(ParamArg[1]) > 2 then
+          raise Exception.CreateFmt('precomp takes one input and one output, ' +
+            'not %d names (%s ...). For several files give their folder, or a ' +
+            'pattern in quotes so the shell does not expand it: "Folder/*.txt"',
+            [Length(ParamArg[1]), ParamArg[1, 2]]);
+        if (ParamArgSafe(1, 1) <> '') and (ParamArgSafe(1, 1) <> '-') then
+          DirInputExclude := ParamArgSafe(1, 1);
         Input := TBufferedStream.Create(GetInStream(ParamArgSafe(1, 0)), True,
           BufferSize);
         SetProgressInput(Input);
+        PrecompMain.InputIsFolder := TBufferedStream(Input).Instance is
+          TDirInputStream;
+        if TBufferedStream(Input).Instance is TFileStream then
+          PrecompMain.InputName := ParamArgSafe(1, 0);
         // 0.9.9g: options are read before the output is opened. A bad one
         // (-tabc) used to fail after it, and the error path deleted the
         // output: an existing file given as output was lost.
@@ -821,23 +934,44 @@ begin
               begin
                 // XTP2 blocks carry a hash of their literal data; XTP1 do not
                 PrecompMain.LITHASH := I = YTOOL_PRECOMP2;
-                for J := 2 to High(ParamArg[1]) do
-                  WriteLine('warning: ' + ParamArg[1, J] + ' ignored: decode' +
-                    ' takes input and output, options go before them');
+                // 0.9.9i: more names were ignored with a warning, after the
+                // second had been opened as the output: "decode *.ytp" in a
+                // shell overwrote the second .ytp
+                if Length(ParamArg[1]) > 2 then
+                  raise Exception.CreateFmt('decode takes one input and one ' +
+                    'output, not %d names (%s ...); options go before them',
+                    [Length(ParamArg[1]), ParamArg[1, 2]]);
                 PrecompMain.Parse(ParamArg[0], PrecompDec);
-                Output := TBufferedStream.Create(GetOutStream(ParamArgSafe(1, 1)
-                  ), False, BufferSize);
+                // a file or folder name: opened at the first byte, as the
+                // .ytp's header says (TDeferredOutput)
+                Deferred := nil;
+                if (ParamArgSafe(1, 1) <> '') and (ParamArgSafe(1, 1) <> '-') then
+                begin
+                  Deferred := TDeferredOutput.Create(ParamArgSafe(1, 1));
+                  Output := TBufferedStream.Create(Deferred, False, BufferSize);
+                end
+                else
+                  Output := TBufferedStream.Create(GetOutStream(ParamArgSafe(1, 1)
+                    ), False, BufferSize);
                 PrecompMain.UIOutputStream := Output;
                 WriteLine('Processing input: ' + ParamArgSafe(1, 0));
                 WriteLine('');
+                DecodeMade := '';
                 try
                   try
                     PrecompMain.Decode(Input, Output, PrecompDec);
+                    if Assigned(Deferred) then
+                      Deferred.Complete := True;
                   finally
                     Output.Free;
                   end;
+                  if (DecodeMade <> '') and (DecodeMade <> ParamArgSafe(1, 1)) then
+                    WriteLine('Written to ' + DecodeMade);
                 except
-                  DropOutput(ParamArgSafe(1, 1));
+                  // only what this decode made: an error before the first
+                  // byte leaves an existing file alone
+                  if DecodeMade <> '' then
+                    DropOutput(DecodeMade);
                   raise;
                 end;
               end;

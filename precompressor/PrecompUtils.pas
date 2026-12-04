@@ -1350,8 +1350,11 @@ function PrecompGetResource(Index: Integer; Data: Pointer;
   Size: PInteger): Boolean;
 begin
   Result := False;
+  // 'ytool:...' resources (folder flag, original name) are for ytool itself,
+  // not a codec's data: a codec asking for one gets nothing, as before 0.9.9i
   if (InRange(Index, 0, Pred(Length(Resources))) = False) or
-    (Length(Resources) <= 0) then
+    (Length(Resources) <= 0) or
+    (Copy(Resources[Index].Name, 1, 6) = 'ytool:') then
   begin
     Size^ := -1;
     exit;

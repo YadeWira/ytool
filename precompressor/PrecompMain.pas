@@ -82,6 +82,16 @@ var
   UIInputStream: TStream = nil;
   // decode's output, whose Size is the bytes written so far
   UIOutputStream: TStream = nil;
+  // precomp: set by the caller when the input is a folder or a pattern. The
+  // .ytp then says so (a resource, RES_FOLDER), and decode sets DecFolder
+  // from it, so that the caller can make the output folder (0.9.9i; files
+  // from earlier versions do not say it)
+  InputIsFolder: Boolean = False;
+  DecFolder: Boolean = False;
+  // the same for a file: its name (RES_NAME), so that decode can write it
+  // into a folder given as the output under the name it had
+  InputName: String = '';
+  DecName: String = '';
   // srep's stderr during a decode, for the top-level error message: when srep
   // fails mid-stream, ytool's own error is only a read error.
   SrepDecodeErr: TStringStream = nil;
@@ -146,6 +156,12 @@ procedure DecFree; forward;
 procedure DecChunk(Input, Output: TStream; Index, Depth: Integer); forward;
 procedure SrepCheckVersion; forward;
 procedure OsrepCheckVersion; forward;
+const
+  // header resources: a .ytp made from a folder, and the name of the file
+  // a .ytp was made from
+  RES_FOLDER = 'ytool:folder';
+  RES_NAME = 'ytool:name';
+
 // precomp's step (see EncStageLine)
 const
   STAGE_PRECOMP = 0;
@@ -2618,6 +2634,30 @@ begin
   // 0.9.1 (removes recompress): the file header is now always written (previously it was
   // omitted under "if REPROCESS=''" because -r mode did not produce a decodable .ytp).
   begin
+    // a resource no codec asks for: earlier versions read it and go on
+    if InputIsFolder then
+    begin
+      SetLength(Resources, Length(Resources) + 1);
+      with Resources[High(Resources)] do
+      begin
+        Name := RES_FOLDER;
+        Size := 1;
+        GetMem(Data, 1);
+        PByte(Data)^ := 1;
+      end;
+    end
+    else if InputName <> '' then
+    begin
+      Bytes := BytesOf(ExtractFileName(InputName));
+      SetLength(Resources, Length(Resources) + 1);
+      with Resources[High(Resources)] do
+      begin
+        Name := RES_NAME;
+        Size := Length(Bytes);
+        GetMem(Data, Size);
+        Move(Bytes[0], Data^, Size);
+      end;
+    end;
     Bytes := BytesOf(S);
     B := Length(Bytes);
     Output.WriteBuffer(B, B.Size);
@@ -4039,6 +4079,18 @@ begin
     GetMem(LResData.Data, LResData.Size);
     Input.ReadBuffer(LResData.Data^, LResData.Size);
     Insert(LResData, Resources, Length(Resources));
+    if LResData.Name = RES_FOLDER then
+      DecFolder := True
+    else if (LResData.Name = RES_NAME) and (LResData.Size > 0) then
+    begin
+      SetLength(Bytes, LResData.Size);
+      Move(LResData.Data^, Bytes[0], LResData.Size);
+      // a name only: nothing that climbs out of the folder it goes in
+      DecName := ExtractFileName(StringReplace(StringOf(Bytes), '\', '/',
+        [rfReplaceAll]));
+      if (DecName = '.') or (DecName = '..') then
+        DecName := '';
+    end;
   end;
   if Options^.Threads > 1 then
     SetLength(Tasks, Options^.Threads);
@@ -4945,6 +4997,8 @@ var
 begin
   LInput := nil;
   Compressed := 0;
+  DecFolder := False;
+  DecName := '';
   SetLength(Codecs, 0);
   Insert(PrecompINI.Codec, Codecs, Length(Codecs));
   Insert(PrecompINIEx.Codec, Codecs, Length(Codecs));

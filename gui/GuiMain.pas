@@ -948,7 +948,7 @@ begin
   PathRow(Page, L(sInShort), UnIn, False, False, 3);
   UnIn.TextHint := L(sUnIn);
   UnIn.OnChange := @UnInChange;
-  PathRow(Page, L(sOutShort), UnOut, False, True, 4);
+  PathRow(Page, L(sOutShort), UnOut, True, True, 4);
   UnOut.TextHint := L(sUnOut);
   UnOut.OnChange := @AnyChange;
   UnBody := TPanel.Create(Self);
@@ -1944,8 +1944,13 @@ var
 begin
   D := TSelectDirectoryDialog.Create(Self);
   try
+    // Pack's input, or Unpack's output: the folder to unpack into (ytool
+    // makes it; a file .ytp goes into it under its own name)
     if D.Execute then
-      PackIn.Text := D.FileName;
+      if TYButton(Sender).Tag = 4 then
+        UnOut.Text := D.FileName
+      else
+        PackIn.Text := D.FileName;
   finally
     D.Free;
   end;
@@ -2284,6 +2289,9 @@ begin
     exit;
   if Copy(Line, 1, 6) = 'ytool ' then
     exit; // the banner
+  // decode into a folder: where the file went
+  if (Job = jkUnpack) and (Copy(Line, 1, 11) = 'Written to ') then
+    JobOutput := Copy(Line, 12, MaxInt);
   Captured.Add(Line);
   if Job = jkAnalyze then
     AnReport.Lines.Add(Line)
