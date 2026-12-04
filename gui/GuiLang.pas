@@ -40,7 +40,8 @@ type
     sSeedHint, sOsrepParams, sDedupMem, sFullScan, sSecAdv, sScanBlock, sLowMem,
     sPriority, sPrefetch, sDecBlock, sSkipVerify, sOptimise, sPatchAll, sVerbose,
     sPatchDiff, sRule, sXDir, sXFail, sCfg, sThreadsT, sDepthD, sSplitC, sUnProg,
-    sSecUnpack, sSecTool, sSecReport, sSecMem);
+    sSecUnpack, sSecTool, sSecReport, sSecMem, sStageWith, sStageDedup,
+    sStageFinal, sStagePrecomp);
 
 const
   LangCodes: array[TLang] of string = ('en', 'es', 'pt', 'ru');
@@ -430,7 +431,18 @@ const
     // sSecReport
     ('Report', 'Informe', 'Relatório', 'Отчёт'),
     // sSecMem
-    ('Memory and blocks', 'Memoria y bloques', 'Memória e blocos', 'Память и блоки')
+    ('Memory and blocks', 'Memoria y bloques', 'Memória e blocos', 'Память и блоки'),
+    // sStageWith (the final compressor, working at the same time)
+    ('(+ %s)', '(+ %s)', '(+ %s)', '(+ %s)'),
+    // sStageDedup (srep or OSREP)
+    ('Removing repeated data with %s...', 'Quitando datos repetidos con %s...',
+     'Removendo dados repetidos com %s...', 'Удаление повторов с %s...'),
+    // sStageFinal (fast-lzma2, zpaq-std or the -e program)
+    ('Finishing the final compression (%s)...', 'Terminando la compresión final (%s)...',
+     'Terminando a compressão final (%s)...', 'Завершение сжатия (%s)...'),
+    // sStagePrecomp
+    ('Finding and unpacking streams', 'Buscando y desempaquetando streams',
+     'Procurando e desempacotando streams', 'Поиск и распаковка потоков')
   );
 
 function L(S: TStr): string;

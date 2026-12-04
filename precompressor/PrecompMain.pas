@@ -146,6 +146,17 @@ procedure DecFree; forward;
 procedure DecChunk(Input, Output: TStream; Index, Depth: Integer); forward;
 procedure SrepCheckVersion; forward;
 procedure OsrepCheckVersion; forward;
+// precomp's step (see EncStageLine)
+const
+  STAGE_PRECOMP = 0;
+  STAGE_DEDUP = 1;
+  STAGE_FINAL = 2;
+
+var
+  EncStage: Integer = STAGE_PRECOMP;
+
+procedure SetEncStage(Stage: Integer); forward;
+
 function DDName: String; forward;
 function DDExe: String; forward;
 procedure SrepDirRemove; forward;
@@ -3541,6 +3552,7 @@ begin
           // still holds cannot be opened by osrep ("being used by another
           // process", exit 3); srep's fopen happened to share it.
           FreeAndNil(LOutput);
+          SetEncStage(STAGE_DEDUP);
           // S is relative to the user's directory; srep starts in SrepDir.
           SrepProc := TProcessStream.Create(ExpandPath(PluginsPath + DDExe,
             True), DDEncodeArgs(Index, Max(1, Length(Tasks) div
@@ -4479,6 +4491,85 @@ begin
     Result := '';
 end;
 
+// What is working now, for the status line and -bar's STAGE lines.
+// precomp: 0 finding and unpacking streams (the final compressor takes the
+// result as it comes, unless srep/OSREP has to see it all first), 1 srep or
+// OSREP on that result (the final compressor takes theirs as it comes),
+// 2 the final compressor finishing. decode runs every step at once.
+// the final stage's name: fast-lzma2, zpaq-std, or the -e program's
+function FinalName(Method: Integer): String;
+begin
+  case Method of
+    1:
+      Result := 'fast-lzma2';
+    2:
+      Result := StringReplace(ChangeFileExt(ExtractFileName(ExtractExec(EXTCOMP)),
+        ''), ' ', '_', [rfReplaceAll]);
+    3:
+      Result := 'zpaq-std';
+  else
+    Result := '';
+  end;
+end;
+
+// -bar: "STAGE precomp [final]", "STAGE dedup srep|osrep [final]",
+// "STAGE final <final>"; for decode "STAGE decode [final] [srep|osrep]",
+// in the order the data goes through them
+function EncStageLine: String;
+begin
+  case EncStage of
+    STAGE_DEDUP:
+      Result := 'STAGE dedup ' + DDName;
+    STAGE_FINAL:
+      Result := 'STAGE final';
+  else
+    Result := 'STAGE precomp';
+  end;
+  // the final compressor works along with precomp only without srep/OSREP
+  // in between (with them it starts on their output)
+  if (COMPRESS > 0) and ((EncStage <> STAGE_PRECOMP) or (StoreDD <= 0)) then
+    Result := Result + ' ' + FinalName(COMPRESS);
+end;
+
+// the same for people: "precomp + fast-lzma2", "srep + zpaq-std",
+// "fast-lzma2: finishing"
+function EncStageText: String;
+var
+  F: String;
+begin
+  F := FinalName(COMPRESS);
+  case EncStage of
+    STAGE_DEDUP:
+      Result := DDName;
+    STAGE_FINAL:
+      exit(F + ': finishing');
+  else
+    Result := 'precomp';
+  end;
+  if (COMPRESS > 0) and ((EncStage <> STAGE_PRECOMP) or (StoreDD <= 0)) then
+    Result := Result + ' + ' + F;
+end;
+
+// a new step: -bar says so at once (the stats thread looks only twice a
+// second, and a short step would go unseen)
+procedure SetEncStage(Stage: Integer);
+begin
+  EncStage := Stage;
+  if SHOWPROGRESS and not SCANONLY then
+    WriteLine(EncStageLine);
+end;
+
+var
+  DecStageNames: String = '';
+
+// "fast-lzma2 > srep > restore": decode's steps, all running at once
+function DecStageText: String;
+begin
+  Result := StringReplace(Trim(DecStageNames), ' ', ' > ', [rfReplaceAll]);
+  if Result <> '' then
+    Result := Result + ' > restore';
+end;
+
 // The line that redraws itself while a terminal watches:
 // [=========>     ]  45%  12.3 MB/s  ETA 0:12  streams 340/512  out 45.2 MB
 // Without a known input size (stdin) it shows the bytes read instead of a bar.
@@ -4489,7 +4580,7 @@ var
   StatusSecs: Double = 0;
 
 function StatusLine(Done, Total, OutSize: Int64; Processed, Count: Integer;
-  const OutLabel: string): string;
+  const OutLabel, Stage: string): string;
 var
   Secs, Speed: Double;
 begin
@@ -4503,11 +4594,14 @@ begin
     Speed := StatusDone / StatusSecs
   else
     Speed := 0;
+  // Total < 0: nothing to measure (the step's own output is not seen)
   if Total > 0 then
     Result := UIBar(Done / Total, 24) + Format(' %3d%%',
       [Min(100, Done * 100 div Total)])
+  else if Total = 0 then
+    Result := UISize(Done)
   else
-    Result := UISize(Done);
+    Result := '';
   if Speed >= 1 then
     Result := Result + '  ' + UISize(Round(Speed)) + '/s';
   if (Total > 0) and (Speed >= 1) and (Done < Total) and (Done > 0) then
@@ -4517,6 +4611,8 @@ begin
   Result := Result + Format('  streams %d/%d', [Processed, Count]);
   if OutSize > 0 then
     Result := Result + '  ' + OutLabel + ' ' + UISize(OutSize);
+  if Stage <> '' then
+    Result := UICyan('[' + Stage + ']') + ' ' + TrimLeft(Result);
 end;
 
 // Bytes read so far from the input file, for decode, whose own counters are
@@ -4646,9 +4742,20 @@ begin
       // piping of the actual payload -- stdout must stay clean for that.
       if SHOWPROGRESS then
         WriteLine(Format('PROGRESS %d %d', [EncInfo.CovSize, EncInfo.InSize]));
+      // srep/OSREP and the final compressor's end have no measure of their
+      // own: what they wrote so far
       if Live then
-        UIStatus(StatusLine(EncInfo.InSize, UIInputTotal, EncInfo.InflSize,
-          EncInfo.Processed, EncInfo.Count, 'out'));
+        case EncStage of
+          STAGE_DEDUP:
+            UIStatus(StatusLine(EncInfo.SrepSize, IfThen(EncInfo.SrepSize > 0,
+              0, -1), 0, EncInfo.Processed, EncInfo.Count, 'out', EncStageText));
+          STAGE_FINAL:
+            UIStatus(StatusLine(0, -1, 0, EncInfo.Processed, EncInfo.Count,
+              'out', EncStageText));
+        else
+          UIStatus(StatusLine(EncInfo.InSize, UIInputTotal, EncInfo.InflSize,
+            EncInfo.Processed, EncInfo.Count, 'out', EncStageText));
+        end;
     end;
     Inc(Tick);
     Sleep(100);
@@ -4680,7 +4787,8 @@ begin
         WriteLine(Format('PROGRESS %d %d', [EncInfo.Processed, EncInfo.Count]));
       if Live then
         UIStatus(StatusLine(InputDone, UIInputTotal, OutputDone,
-          EncInfo.Processed, EncInfo.Count, 'out'));
+          EncInfo.Processed, EncInfo.Count, 'out',
+          DecStageText));
     end;
     Inc(Tick);
     Sleep(100);
@@ -4729,6 +4837,7 @@ begin
   LInput := TCacheReadStream.Create(Input, LCache, ccNone);
   FillChar(EncInfo, SizeOf(EncInfo), 0);
   EncFreed := False;
+  SetEncStage(STAGE_PRECOMP);
   ConTask := TTask.Create;
   ConTask.Priority := tpIdle;
   Stopwatch := TStopwatch.Create;
@@ -4782,6 +4891,7 @@ begin
   finally
     if (COMPRESS > 0) and Assigned(LOutput) then
     begin
+      SetEncStage(STAGE_FINAL);
       case COMPRESS of
         1:
           TLZMACompressStream(LOutput).Flush;
@@ -4871,6 +4981,14 @@ begin
     // if it were a wrapper
     if Compressed > 3 then
       Damaged('final-stage method ' + Compressed.ToString);
+    // what the data goes through, in order, before ytool restores the streams
+    DecStageNames := '';
+    if Compressed > 0 then
+      DecStageNames := ' ' + FinalName(Compressed);
+    if StoreDD > 0 then
+      DecStageNames := DecStageNames + ' ' + DDName;
+    if SHOWPROGRESS then
+      WriteLine('STAGE decode' + DecStageNames);
     if Compressed = 1 then
     begin
       // -l#: without the library the stream called a nil FL2_ function, an

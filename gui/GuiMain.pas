@@ -101,6 +101,8 @@ type
     Job: TJobKind;
     JobOutput: string;
     JobTotal: Int64;
+    // what ytool is doing now (its STAGE lines): kind and the programs
+    StageKind, StageText: string;
     Cancelled: Boolean;
     Pending: string;
     Captured: TStringList;
@@ -2142,6 +2144,8 @@ begin
     Job := Kind;
     JobOutput := OutPath;
     JobTotal := Total;
+    StageKind := '';
+    StageText := '';
     Cancelled := False;
     Pending := '';
     Captured.Clear;
@@ -2193,7 +2197,59 @@ procedure TMainForm.HandleLine(const Line: string);
 var
   W: TStringList;
   Done: Int64;
+  I: Integer;
+  Final: string;
 begin
+  // STAGE precomp [final] | dedup <srep|osrep> [final] | final <final> |
+  // decode [final] [srep|osrep]
+  if Copy(Line, 1, 6) = 'STAGE ' then
+  begin
+    W := TStringList.Create;
+    try
+      W.Delimiter := ' ';
+      W.DelimitedText := Line;
+      StageKind := W[1];
+      Final := '';
+      if StageKind = 'precomp' then
+      begin
+        if W.Count > 2 then
+          Final := W[2];
+        StageText := IfThen(Final <> '', Format(L(sStageWith), [Final]), '');
+        Bar.Marquee := False;
+      end
+      else if StageKind = 'dedup' then
+      begin
+        if W.Count > 3 then
+          Final := W[3];
+        StageText := Format(L(sStageDedup), [IfThen(W[2] = 'osrep', 'OSREP', W[2])]) +
+          IfThen(Final <> '', ' ' + Format(L(sStageWith), [Final]), '');
+        // srep/OSREP's own progress is not seen: working, not a share
+        Bar.Marquee := True;
+        Status.Caption := StageText;
+      end
+      else if StageKind = 'final' then
+      begin
+        StageText := Format(L(sStageFinal), [W[2]]);
+        Bar.Marquee := True;
+        Status.Caption := StageText;
+      end
+      else if StageKind = 'decode' then
+      begin
+        StageText := '';
+        for I := 2 to W.Count - 1 do
+          StageText := StageText + IfThen(W[I] = 'osrep', 'OSREP', W[I]) + ' > ';
+        if StageText <> '' then
+          StageText := StageText + 'ytool';
+      end;
+      if StageKind = 'precomp' then
+        Log.Lines.Add('· ' + L(sStagePrecomp) + IfThen(StageText <> '', ' ' + StageText, ''))
+      else if StageText <> '' then
+        Log.Lines.Add('· ' + StageText);
+    finally
+      W.Free;
+    end;
+    exit;
+  end;
   if Copy(Line, 1, 9) = 'PROGRESS ' then
   begin
     W := TStringList.Create;
@@ -2203,15 +2259,20 @@ begin
       if W.Count >= 3 then
       begin
         Done := StrToInt64Def(W[2], 0);
-        if (Job = jkPack) and (JobTotal > 0) then
+        // after precomp (srep/OSREP, the final compressor's end) the
+        // counters stand still: the stage says what is going on
+        if (Job = jkPack) and (JobTotal > 0) and (StageKind <> 'dedup') and
+          (StageKind <> 'final') then
         begin
           Bar.Position := Round(1000 * Done / JobTotal);
-          Status.Caption := Format(L(sPackingOf), [HumanSize(Done), HumanSize(JobTotal)]);
+          Status.Caption := Format(L(sPackingOf), [HumanSize(Done), HumanSize(JobTotal)]) +
+            IfThen(StageText <> '', '  ' + StageText, '');
         end
         else if (Job = jkUnpack) and (Done > 0) then
         begin
           Bar.Position := Round(1000 * StrToInt64Def(W[1], 0) / Done);
-          Status.Caption := Format(L(sUnpackingOf), [W[1], W[2]]);
+          Status.Caption := Format(L(sUnpackingOf), [W[1], W[2]]) +
+            IfThen(StageText <> '', '  (' + StageText + ')', '');
         end;
       end;
     finally
