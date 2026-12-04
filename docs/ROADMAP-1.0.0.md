@@ -329,6 +329,11 @@ contiguo: el bloque libre más grande es mucho menor. Lo que se lo come:
   y es una carrera de `decode` x86 con la máquina cargada. Puede ser de la misma familia que el
   "`-mzlib -dd1` una vez en siete corridas" de Known Issues. Reproducir con
   `taskset`/carga artificial y mirar los hilos de decode.
+  **También en x64** (2026-12-04, release 0.9.9h): la suite estricta de `package-release.sh` falló
+  una vez con `ytool-plugins` x64 decodificando `tests/golden/0.9.9b/pja_j2k_l3.ytp`. Con 40-60
+  `decode` en paralelo de ese archivo: 0.9.9h 2 fallos en 8.000, 0.9.9g 0 en 8.000. La diferencia no
+  alcanza para decir que es regresión. No es solo de x86 ni solo de `-rxor`: es una carrera de `decode`
+  bajo carga.
 
 Lo general, que también vale para 64 bits; el primer paso es medirlo, porque hoy no hay ninguna medida
 publicada:
