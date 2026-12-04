@@ -40,6 +40,12 @@ found, and no grant of rights should be read into the silence.
 | plzo (LZO 2.10 rewritten) | github.com/YadeWira/plzo, commit 5487191, its Pascal units vendored in `contrib/plzo/` (`contrib/fetch-plzo-unit.sh`); built into ytool since 0.9.9g for `-mlzo1x`, `-mlzo1c`, `-mlzo2a` (`imports/LZODLL.pas`). Written from black-box observation of LZO 2.10, byte-exact with it for every function ytool calls | YadeWira (plzo) | MIT |
 | LZO | oberhumer.com, lzo-2.10 | Markus F.X.J. Oberhumer | **GPL 2.0**. **Not shipped since 0.9.9g** (plzo replaces it); 0.9.9f and earlier shipped its library next to ytool. `-lzo<library>` still loads a user's own LZO library instead of plzo |
 
+## In ytool-gui
+
+| Component | Where | Author | Terms |
+|---|---|---|---|
+| Ubuntu Mono (Regular, Bold) | `gui/fonts/`, from github.com/google/fonts (`ufl/ubuntumono`); carried inside ytool-gui (`gui/ytool-gui-fonts.res`) and loaded for its own process only, nothing is installed | Canonical Ltd. (Dalton Maag) | Ubuntu Font Licence 1.0 (`gui/fonts/UFL.txt`), which allows bundling and embedding |
+
 ## Not included: SREP
 
 `-dd<N>` (external dedup) runs **SREP 3.93a beta** by Bulat Ziganshin as a

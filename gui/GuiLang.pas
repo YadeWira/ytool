@@ -17,17 +17,14 @@ type
   TStr = (
     sTabPack, sTabUnpack, sTabAnalyze, sLanguage,
     sPackIn, sSaveAs, sBrowse, sFolder,
-    sWhatInside, sDetect, sDetectHint,
+    sDetect, sDetectHint,
     sGrpDeflate, sGrpJpeg, sGrpZstd, sGrpLzma, sGrpLzo, sGrpWav,
     sHZlib, sHPreflate, sHLibdeflate, sHPng, sHPja, sHBrunsli, sHZstd, sHLz4,
     sHLz4hc, sHLz4f, sHLzma, sHLzip, sHLzo1x, sHLzo1c, sHLzo2a, sHFlac, sHWavpack,
     sNoLibrary,
-    sResult, sCompressResult, sRepeated,
-    sLvOff, sLvFast, sLvNormal, sLvGood, sLvStrong, sLvMax,
-    sDdOff, sDdStreams, sDdOsrep,
-    sAdvanced, sThreads, sThreadsAuto, sDepth, sDepthHint, sOther, sOtherHint,
-    sUnIn, sUnOut, sOptions, sUnThreadsAuto,
-    sAnIn, sAnAbout,
+    sRepeated,
+    sDepthHint, sOther, sOtherHint,
+    sUnIn, sUnOut, sOptions, sAnIn, sAnAbout,
     sCommand, sCopy, sBtnPack, sBtnUnpack, sBtnAnalyze, sBtnCancel,
     sReady, sPacking, sPackingOf, sUnpacking, sUnpackingOf, sTrying, sAnalyzing,
     sDone, sDoneSizes, sSavedAs, sCancelled, sFailed, sTicked, sNothingHelps,
@@ -37,7 +34,13 @@ type
     sDescFind, sDescExtract, sDescErase, sDescReplace, sDescPutBack,
     sFStreams, sFOriginal, sFMapOut, sFMapIn, sFOutFolder, sFOldFolder, sFNewFolder,
     sFTarget, sKeepOriginal, sInPlace, sCopying, sBtnRun, sWorking, sFilterMap,
-    sLvZsp, sSplit, sSplitHint);
+    sInShort, sOutShort, sSecCodecs, sMoreCodecs, sMoreHint, sSecFinal, sLevel,
+    sHighX, sDict, sOverlap, sAuto, sZsBy, sZsLevels, sZsAlgo, sBlock, sAlgo,
+    sProgram, sProgHint, sOff, sDdMem, sMethod, sSrepParams, sSrepHint, sSeed,
+    sSeedHint, sOsrepParams, sDedupMem, sFullScan, sSecAdv, sScanBlock, sLowMem,
+    sPriority, sPrefetch, sDecBlock, sSkipVerify, sOptimise, sPatchAll, sVerbose,
+    sPatchDiff, sRule, sXDir, sXFail, sCfg, sThreadsT, sDepthD, sSplitC, sUnProg,
+    sSecUnpack, sSecTool, sSecReport);
 
 const
   LangCodes: array[TLang] of string = ('en', 'es', 'pt', 'ru');
@@ -78,8 +81,6 @@ const
     ('Browse...', 'Examinar...', 'Procurar...', 'Обзор...'),
     // sFolder
     ('Folder...', 'Carpeta...', 'Pasta...', 'Папка...'),
-    // sWhatInside
-    (' What to look for inside ', ' Qué buscar adentro ', ' O que procurar dentro ', ' Что искать внутри '),
     // sDetect
     ('Detect for this file', 'Detectar para este archivo', 'Detectar para este arquivo', 'Определить для этого файла'),
     // sDetectHint
@@ -139,44 +140,8 @@ const
     // sNoLibrary
     (' (its library is not next to ytool)', ' (su biblioteca no está junto a ytool)',
      ' (a biblioteca dele não está junto ao ytool)', ' (его библиотеки нет рядом с ytool)'),
-    // sResult
-    (' Result ', ' Resultado ', ' Resultado ', ' Результат '),
-    // sCompressResult
-    ('Compress the result', 'Comprimir el resultado', 'Comprimir o resultado', 'Сжать результат'),
     // sRepeated
     ('Repeated data', 'Datos repetidos', 'Dados repetidos', 'Повторяющиеся данные'),
-    // sLvOff
-    ('Off - leave the .ytp for another compressor (7-Zip, zpaq...)',
-     'No - dejar el .ytp para otro compresor (7-Zip, zpaq...)',
-     'Não - deixar o .ytp para outro compressor (7-Zip, zpaq...)',
-     'Нет - оставить .ytp для другого архиватора (7-Zip, zpaq...)'),
-    // sLvFast
-    ('Fast (-l1)', 'Rápido (-l1)', 'Rápido (-l1)', 'Быстро (-l1)'),
-    // sLvNormal
-    ('Normal (-l3)', 'Normal (-l3)', 'Normal (-l3)', 'Обычно (-l3)'),
-    // sLvGood
-    ('Good (-l5)', 'Bueno (-l5)', 'Bom (-l5)', 'Хорошо (-l5)'),
-    // sLvStrong
-    ('Strong (-l7)', 'Fuerte (-l7)', 'Forte (-l7)', 'Сильно (-l7)'),
-    // sLvMax
-    ('Maximum (-l9)', 'Máximo (-l9)', 'Máximo (-l9)', 'Максимум (-l9)'),
-    // sDdOff
-    ('Off', 'No', 'Não', 'Нет'),
-    // sDdStreams
-    ('Store repeated streams once (-dd)', 'Guardar una vez los streams repetidos (-dd)',
-     'Guardar uma vez os streams repetidos (-dd)', 'Хранить повторяющиеся потоки один раз (-dd)'),
-    // sDdOsrep
-    ('Also repeated data, with OSREP (-ddo)', 'También los datos repetidos, con OSREP (-ddo)',
-     'Também os dados repetidos, com OSREP (-ddo)', 'Также повторяющиеся данные, с OSREP (-ddo)'),
-    // sAdvanced
-    ('Advanced options', 'Opciones avanzadas', 'Opções avançadas', 'Дополнительные параметры'),
-    // sThreads
-    ('Threads', 'Hilos', 'Threads', 'Потоки'),
-    // sThreadsAuto
-    ('Automatic (half the CPUs)', 'Automático (la mitad de los CPU)', 'Automático (metade das CPUs)',
-     'Автоматически (половина процессоров)'),
-    // sDepth
-    ('Depth', 'Profundidad', 'Profundidade', 'Глубина'),
     // sDepthHint
     ('also look inside what it unpacks', 'buscar también dentro de lo que desempaqueta',
      'procurar também dentro do que desempacota', 'искать и внутри распакованного'),
@@ -192,8 +157,6 @@ const
     ('Save the original as', 'Guardar el original como', 'Salvar o original como', 'Сохранить оригинал как'),
     // sOptions
     (' Options ', ' Opciones ', ' Opções ', ' Параметры '),
-    // sUnThreadsAuto
-    ('Threads: automatic', 'Hilos: automático', 'Threads: automático', 'Потоки: автоматически'),
     // sAnIn
     ('File to analyze', 'Archivo a analizar', 'Arquivo para analisar', 'Файл для анализа'),
     // sAnAbout
@@ -366,14 +329,106 @@ const
     // sFilterMap
     ('Maps (*.map)|*.map|All files|*', 'Mapas (*.map)|*.map|Todos los archivos|*',
      'Mapas (*.map)|*.map|Todos os arquivos|*', 'Карты (*.map)|*.map|Все файлы|*'),
-    // sLvZsp (level, level)
-    ('zpaq-std, level %d (-zsp%d)', 'zpaq-std, nivel %d (-zsp%d)', 'zpaq-std, nível %d (-zsp%d)',
-     'zpaq-std, уровень %d (-zsp%d)'),
-    // sSplit
-    ('Split into parts of', 'Partir en partes de', 'Dividir em partes de', 'Разбить на части по'),
-    // sSplitHint
-    ('as 700mb or 4gb; empty: one file', 'como 700mb o 4gb; vacío: un solo archivo',
-     'como 700mb ou 4gb; vazio: um só arquivo', 'например 700mb или 4gb; пусто: один файл')
+    // sInShort
+    ('Input', 'Entrada', 'Entrada', 'Вход'),
+    // sOutShort
+    ('Output', 'Salida', 'Saída', 'Выход'),
+    // sSecCodecs
+    ('Codecs (-m)', 'Códecs (-m)', 'Codecs (-m)', 'Кодеки (-m)'),
+    // sMoreCodecs
+    ('More (-m)', 'Más (-m)', 'Mais (-m)', 'Ещё (-m)'),
+    // sMoreHint
+    ('kraken, a plugin... joined with +', 'kraken, un plugin... unidos con +', 'kraken, um plugin... unidos com +', 'kraken, плагин... через +'),
+    // sSecFinal
+    ('Final compression', 'Compresión final', 'Compressão final', 'Финальное сжатие'),
+    // sLevel
+    ('Level', 'Nivel', 'Nível', 'Уровень'),
+    // sHighX
+    ('x: high compression', 'x: compresión alta', 'x: compressão alta', 'x: сильное сжатие'),
+    // sDict
+    ('Dictionary (:d)', 'Diccionario (:d)', 'Dicionário (:d)', 'Словарь (:d)'),
+    // sOverlap
+    ('Overlap (:o)', 'Solapamiento (:o)', 'Sobreposição (:o)', 'Перекрытие (:o)'),
+    // sAuto
+    ('auto', 'auto', 'auto', 'авто'),
+    // sZsBy
+    ('By', 'Por', 'Por', 'Режим'),
+    // sZsLevels
+    ('level', 'nivel', 'nível', 'уровень'),
+    // sZsAlgo
+    ('algorithm (:ma)', 'algoritmo (:ma)', 'algoritmo (:ma)', 'алгоритм (:ma)'),
+    // sBlock
+    ('Block (2^n MiB)', 'Bloque (2^n MiB)', 'Bloco (2^n MiB)', 'Блок (2^n МиБ)'),
+    // sAlgo
+    ('Algorithm', 'Algoritmo', 'Algoritmo', 'Алгоритм'),
+    // sProgram
+    ('Program', 'Programa', 'Programa', 'Программа'),
+    // sProgHint
+    ('the program and its options, as -e takes them', 'el programa y sus opciones, como los toma -e', 'o programa e suas opções, como -e os recebe', 'программа и её параметры, как для -e'),
+    // sOff
+    ('off', 'no', 'não', 'нет'),
+    // sDdMem
+    ('in memory (-dd)', 'en memoria (-dd)', 'na memória (-dd)', 'в памяти (-dd)'),
+    // sMethod
+    ('Method', 'Método', 'Método', 'Метод'),
+    // sSrepParams
+    ('srep options (-sp)', 'opciones de srep (-sp)', 'opções do srep (-sp)', 'параметры srep (-sp)'),
+    // sSrepHint
+    ('joined with : (l512:a1)', 'unidas con : (l512:a1)', 'unidas com : (l512:a1)', 'через : (l512:a1)'),
+    // sSeed
+    ('Seed (-seed)', 'Semilla (-seed)', 'Semente (-seed)', 'Зерно (-seed)'),
+    // sSeedHint
+    ('64 hex digits: the same .ytp every time', '64 dígitos hex: el mismo .ytp siempre', '64 dígitos hex: o mesmo .ytp sempre', '64 hex-цифры: одинаковый .ytp'),
+    // sOsrepParams
+    ('OSREP options (-osp)', 'opciones de OSREP (-osp)', 'opções do OSREP (-osp)', 'параметры OSREP (-osp)'),
+    // sDedupMem
+    ('Memory limit (-dm)', 'Límite de memoria (-dm)', 'Limite de memória (-dm)', 'Лимит памяти (-dm)'),
+    // sFullScan
+    ('full scan (-f)', 'búsqueda completa (-f)', 'busca completa (-f)', 'полный поиск (-f)'),
+    // sSecAdv
+    ('Advanced', 'Avanzadas', 'Avançadas', 'Дополнительно'),
+    // sScanBlock
+    ('Scan block (-c)', 'Bloque de búsqueda (-c)', 'Bloco de busca (-c)', 'Блок поиска (-c)'),
+    // sLowMem
+    ('Low memory (-lm)', 'Poca memoria (-lm)', 'Pouca memória (-lm)', 'Мало памяти (-lm)'),
+    // sPriority
+    ('Priority (-T)', 'Prioridad (-T)', 'Prioridade (-T)', 'Приоритет (-T)'),
+    // sPrefetch
+    ('Prefetch (-p)', 'Precarga (-p)', 'Pré-carga (-p)', 'Предзагрузка (-p)'),
+    // sDecBlock
+    ('Decode block (-db)', 'Bloque de decode (-db)', 'Bloco de decode (-db)', 'Блок декода (-db)'),
+    // sSkipVerify
+    ('skip verification (-s)', 'sin verificar (-s)', 'sem verificar (-s)', 'без проверки (-s)'),
+    // sOptimise
+    ('optimise decode (-o)', 'optimizar decode (-o)', 'otimizar decode (-o)', 'ускорить декод (-o)'),
+    // sPatchAll
+    ('patch the rest (-pa)', 'parchear el resto (-pa)', 'corrigir o resto (-pa)', 'патчить остальное (-pa)'),
+    // sVerbose
+    ('verbose (-v)', 'detallado (-v)', 'detalhado (-v)', 'подробно (-v)'),
+    // sPatchDiff
+    ('As a patch (-df)', 'Como parche (-df)', 'Como patch (-df)', 'Как патч (-df)'),
+    // sRule
+    ('Codec a by b (-r)', 'Códec a con b (-r)', 'Codec a com b (-r)', 'Кодек a через b (-r)'),
+    // sXDir
+    ('Streams to (-x)', 'Streams a (-x)', 'Streams para (-x)', 'Потоки в (-x)'),
+    // sXFail
+    ('Failed ones to (-X)', 'Fallidos a (-X)', 'Falhos para (-X)', 'Неудачные в (-X)'),
+    // sCfg
+    ('Codec settings (-cfg)', 'Ajustes de códec (-cfg)', 'Ajustes de codec (-cfg)', 'Настройки кодека (-cfg)'),
+    // sThreadsT
+    ('Threads (-t)', 'Hilos (-t)', 'Threads (-t)', 'Потоки (-t)'),
+    // sDepthD
+    ('Depth (-d)', 'Profundidad (-d)', 'Profundidade (-d)', 'Глубина (-d)'),
+    // sSplitC
+    ('Parts of (-chunk)', 'Partes de (-chunk)', 'Partes de (-chunk)', 'Части по (-chunk)'),
+    // sUnProg
+    ('Packed with (-e)', 'Empaquetado con (-e)', 'Empacotado com (-e)', 'Упаковано с (-e)'),
+    // sSecUnpack
+    ('Unpacking', 'Desempaquetado', 'Desempacotamento', 'Распаковка'),
+    // sSecTool
+    ('Tool', 'Herramienta', 'Ferramenta', 'Инструмент'),
+    // sSecReport
+    ('Report', 'Informe', 'Relatório', 'Отчёт')
   );
 
 function L(S: TStr): string;

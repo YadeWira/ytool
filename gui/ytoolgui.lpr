@@ -10,7 +10,7 @@ program ytoolgui;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  Interfaces, Forms, GuiMain;
+  Interfaces, Forms, GuiTheme, GuiMain;
 
 // Windows: the manifest for themed controls (common controls 6) and DPI
 // awareness (ytool-gui.manifest; ytool-gui-win.res is made from it with
@@ -24,6 +24,8 @@ begin
   Application.Title := 'ytool';
   Application.Scaled := True;
   Application.Initialize;
+  // the black theme and the font, before any window is made
+  ThemeStart;
   Application.CreateForm(TMainForm, MainForm);
   Application.Run;
 end.

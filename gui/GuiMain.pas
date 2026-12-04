@@ -1,20 +1,24 @@
 unit GuiMain;
 
 { ytool-gui's window. Everything is built in code (no .lfm), laid out with
-  alignment and auto-size, so it reads as text and follows the system's font.
+  alignment and auto-size, in the black and coral theme of GuiTheme (its own
+  buttons, boxes, tabs and number fields; Ubuntu Mono).
 
-  Three pages:
-  - Pack: a file or folder in, a .ytp out. Codecs grouped by the kind of data
-    they handle, a Detect button that runs `ytool analyze` and ticks what it
-    recommends, two plain choices (final compression, repeated data), and an
-    Advanced box for the rest.
-  - Unpack: a .ytp in, the original out.
+  Four pages, chosen with the tabs at the top:
+  - Pack: a file or folder in, a .ytp out, and three columns: the codecs
+    (grouped by the kind of data, with Detect, which runs `ytool analyze`
+    and ticks what it recommends), the result (final compression with
+    fast-lzma2, zpaq-std or a program, and repeated data), and the advanced
+    options. Every precomp option has its control.
+  - Unpack: a .ytp in, the original out, and decode's options.
   - Analyze: the whole `ytool analyze` report for a file.
+  - Tools: find, extract, erase, replace, put back.
   The command line each page would run is always shown, and can be copied.
 
   Texts come from GuiLang (English, Spanish, Portuguese, Russian). Changing
   the language rebuilds the window's contents (Root) and puts back what was
-  filled in; the choice is kept in the user's config file. }
+  filled in (every option control is registered under a key, Keyed); the
+  choice is kept in the user's config file. }
 
 {$mode objfpc}{$H+}
 {$codepage utf8}
@@ -22,8 +26,8 @@ unit GuiMain;
 interface
 
 uses
-  Classes, SysUtils, Forms, Controls, StdCtrls, ExtCtrls, ComCtrls, Dialogs,
-  Spin, Graphics, Clipbrd, Process, LCLType, IniFiles, GuiLang;
+  Classes, SysUtils, Forms, Controls, StdCtrls, ExtCtrls, Dialogs,
+  Graphics, Clipbrd, Process, LCLType, IniFiles, GuiLang, GuiTheme;
 
 type
   TJobKind = (jkNone, jkPack, jkUnpack, jkAnalyze, jkDetect, jkTool);
@@ -35,64 +39,60 @@ type
     Panel: TPanel;
     Lbl: TLabel;
     Ed: TEdit;
-    Btn: TButton;
+    Btn: TYButton;
     Mode: TFieldMode;
   end;
 
   TCodecBox = record
     Name: string;
-    Box: TCheckBox;
-  end;
-
-  // what the user filled in, kept across a rebuild of the window
-  TState = record
-    Valid: Boolean;
-    Page: Integer;
-    PackIn, PackOut, Extra, UnIn, UnOut, AnIn, AnReport, Log, Status: string;
-    Ticked: string;
-    Level, Dedup, Threads, Depth, UnThreads: Integer;
-    Adv, ThreadsAuto, UnThreadsAuto: Boolean;
-    Split: string;
-    ToolAct: Integer;
-    ToolText: array[TToolField] of string;
-    Keep: Boolean;
+    Box: TYCheck;
   end;
 
   { TMainForm }
 
   TMainForm = class(TForm)
   private
-    Root: TPanel;
-    Pages: TPageControl;
-    LangBox: TComboBox;
+    Root, PageHost, PackBody, UnBody: TPanel;
+    PackScroll: TScrollBox;
+    PagePanels: array[0..3] of TPanel;
+    Cols: array[0..2] of TPanel;
+    UnCols: array[0..1] of TPanel;
+    Tabs: TYSeg;
+    LangBox: TYSeg;
+    // option controls by key: kept across a rebuild of the window
+    Keyed: TStringList;
     // Pack
     PackIn, PackOut: TEdit;
     Codecs: array of TCodecBox;
-    LevelBox, DedupBox: TComboBox;
-    AdvBox: TGroupBox;
-    AdvToggle: TCheckBox;
-    ThreadsAuto: TCheckBox;
-    Threads, Depth: TSpinEdit;
-    Extra, SplitEd: TEdit;
-    // what each entry of LevelBox passes: '', -l#, -zsp#
-    LevelArgList: TStringList;
-    DetectBtn: TButton;
+    MoreCodecs: TEdit;
+    DetectBtn: TYButton;
+    FinalSeg, ZsMode, DedupSeg, LowMem: TYSeg;
+    FlBox, ZsBox, ExBox, ZsLvBox, ZsAlBox, SrepBox, OsrepBox, DmBox: TPanel;
+    FlLevel, FlDict, FlOverlap, ZsLevel, ZsBlock, ZsAlgoLevel, SrepMethod: TYNum;
+    FlX, FullScan: TYCheck;
+    ZsAlgo: TYNum;
+    ExProg, SrepParams, SrepSeed, OsrepParams, DedupMem, SplitEd: TEdit;
+    ThreadsAuto: TYCheck;
+    Threads, Depth, Priority: TYNum;
+    ScanBlock, Prefetch, DecBlock, PatchDiff, Rule, XDir, XFail, CfgEd, Extra: TEdit;
+    SkipVerify, Optimise, PatchAll, Verbose: TYCheck;
     // Unpack
     UnIn, UnOut: TEdit;
-    UnThreadsAuto: TCheckBox;
-    UnThreads: TSpinEdit;
+    UnThreadsAuto, UnVerbose: TYCheck;
+    UnThreads, UnPriority: TYNum;
+    UnDedupMem, UnPrefetch, UnSrep, UnProg, UnExtra: TEdit;
     // Analyze
     AnIn: TEdit;
     AnReport: TMemo;
     // Tools
-    ToolBox: TComboBox;
+    ToolSeg: TYSeg;
     ToolDesc, InPlaceLbl: TLabel;
     ToolRows: array[TToolField] of TToolRow;
-    KeepBox: TCheckBox;
+    KeepBox: TYCheck;
     // bottom
     Cmd: TEdit;
-    CopyBtn, StartBtn: TButton;
-    Bar: TProgressBar;
+    CopyBtn, StartBtn: TYButton;
+    Bar: TYBar;
     Status: TLabel;
     Log: TMemo;
     // running job
@@ -108,28 +108,48 @@ type
     FUpdating: Boolean;
     function YtoolPath: string;
     function ConfigFile: string;
+    function PageIdx: Integer;
+    procedure SetPage(I: Integer);
+    procedure TabsChange(Sender: TObject);
     procedure BuildAll;
-    procedure BuildPack(Tab: TTabSheet);
-    procedure BuildUnpack(Tab: TTabSheet);
-    procedure BuildAnalyze(Tab: TTabSheet);
-    procedure BuildTools(Tab: TTabSheet);
+    procedure BuildPack(Page: TPanel);
+    procedure BuildUnpack(Page: TPanel);
+    procedure BuildAnalyze(Page: TPanel);
+    procedure BuildTools(Page: TPanel);
+    procedure BuildBottom;
+    procedure BuildTop;
+    // building blocks
+    function Section(AParent: TWinControl; const Title: string; AAlign: TAlign): TPanel;
+    function Holder(AParent: TWinControl): TPanel;
+    function Row(AParent: TWinControl; const ACaption: string; C: TControl;
+      Stretch: Boolean; LabelW: Integer = 0): TPanel;
+    function EditRow(AParent: TWinControl; const ACaption, Key, AHint: string): TEdit;
+    function NumRow(AParent: TWinControl; const ACaption, Key: string;
+      AMin, AMax, ADefault: Integer): TYNum;
+    function NewNum(AParent: TWinControl; const Key: string; AMin, AMax, ADefault: Integer): TYNum;
+    function NewCheck(AParent: TWinControl; const ACaption, Key: string): TYCheck;
+    function NewSeg(AParent: TWinControl; const Key: string; const Items: array of string): TYSeg;
+    function PathRow(AParent: TWinControl; const ACaption: string; out Ed: TEdit;
+      Folder, Save: Boolean; ATag: Integer): TPanel;
+    procedure ColsResize(Sender: TObject);
+    procedure PackLayout(Sender: TObject);
+    procedure LaterLayout(Data: PtrInt);
+    procedure UnColsResize(Sender: TObject);
+    procedure ShapeChange(Sender: TObject);
+    procedure AlgoChange(Sender: TObject);
+    procedure AlgoRange(Reset: Boolean);
     procedure ToolActChange(Sender: TObject);
     procedure ToolBrowseClick(Sender: TObject);
     function ToolAct: TToolAct;
     function ToolTarget: string;
     function ToolInPlace: Boolean;
-    procedure BuildBottom;
-    procedure BuildTop;
-    function SaveState: TState;
-    procedure LoadState(const S: TState);
-    function PathRow(AParent: TWinControl; const ACaption: string; out Ed: TEdit;
-      Folder, Save: Boolean; ATag: Integer): TPanel;
+    function SaveState: TStringList;
+    procedure LoadState(S: TStringList);
     procedure BrowseClick(Sender: TObject);
     procedure BrowseFolderClick(Sender: TObject);
     procedure AnyChange(Sender: TObject);
     procedure PackInChange(Sender: TObject);
     procedure UnInChange(Sender: TObject);
-    procedure AdvToggleClick(Sender: TObject);
     procedure LangChange(Sender: TObject);
     procedure Rebuild(Data: PtrInt);
     procedure DetectClick(Sender: TObject);
@@ -139,6 +159,7 @@ type
     procedure TimerTick(Sender: TObject);
     procedure FilesDropped(Sender: TObject; const FileNames: array of string);
     procedure FormCloseQuery(Sender: TObject; var CanClose: Boolean);
+    procedure FormShow(Sender: TObject);
     function Args(Kind: TJobKind): TStringList;
     procedure RefreshCommand;
     procedure RunJob(Kind: TJobKind; A: TStringList; const OutPath: string; Total: Int64);
@@ -158,6 +179,9 @@ var
 
 implementation
 
+uses
+  Math, StrUtils, LazUTF8;
+
 const
   // codec groups: what kind of data, and the codecs for it (ytool help precomp)
   GroupTitles: array[0..5] of TStr = (sGrpDeflate, sGrpJpeg, sGrpZstd, sGrpLzma, sGrpLzo, sGrpWav);
@@ -168,11 +192,17 @@ const
   CodecHints: array[0..17] of TStr = (sHZlib, sHPreflate, sHLibdeflate, sHPng,
     sHPja, sHBrunsli, sHZstd, sHLz4, sHLz4hc, sHLz4f, sHLzma, sHLzip,
     sHLzo1x, sHLzo1c, sHLzo2a, sHFlac, sHWavpack, sHWavpack);
-  // the final compression: ytool's -l
-  LevelNames: array[0..5] of TStr = (sLvOff, sLvFast, sLvNormal, sLvGood, sLvStrong, sLvMax);
-  LevelArgs: array[0..5] of string = ('', '-l1', '-l3', '-l5', '-l7', '-l9');
-  DedupNames: array[0..2] of TStr = (sDdOff, sDdStreams, sDdOsrep);
-  DedupArgs: array[0..2] of string = ('', '-dd', '-ddo');
+  // zpaq-std's algorithms for -zsp:ma: name:lowest:highest:default level
+  // (as ZspAlgorithm in PrecompMain)
+  ZsAlgos: array[0..26] of string = ('zstd:1:22:3', 'brotli:0:11:11',
+    'lzma:0:9:6', 'flzma2:1:10:5', 'uflzma2:1:11:5', 'lz:0:9:6', 'bzip2:1:9:9',
+    'deflate:0:12:6', 'lizard:10:49:17', 'lz5:1:15:9', 'lz5hc:1:15:9',
+    'lz5f:1:15:9', 'snappy:1:2:2', 'lzfse:0:1:1', 'hs:0:2:1', 'bzip3:1:9:9',
+    'bsc:1:10:3', 'lzh:1:4:4', 'ppmd:2:32:6', 'kanzi:1:9:2', 'lz6:1:13:7',
+    'lz6hc:0:15:0', 'zxc:1:7:3', 'lz4:1:12:9', 'lz4hc:1:12:9', 'lz4f:1:12:9',
+    'lzav:0:1:1');
+  // label column width of the option rows
+  LblW = 196;
 
 const
   ToolActNames: array[TToolAct] of TStr = (sActFind, sActExtract, sActErase, sActReplace, sActPutBack);
@@ -277,9 +307,26 @@ begin
   C.Top := StackTop;
 end;
 
-function MonoFont: string;
+// " Result " -> "Result": the old group box captions carry spaces
+function Bare(const S: string): string;
 begin
-  Result := {$IFDEF WINDOWS}'Consolas'{$ELSE}'Monospace'{$ENDIF};
+  Result := Trim(S);
+end;
+
+// a part of a codec spec: the field N (0-based) of 'name:lo:hi:def'
+function AlgoField(const Spec: string; N: Integer): string;
+var
+  P: TStringList;
+begin
+  P := TStringList.Create;
+  try
+    P.Delimiter := ':';
+    P.StrictDelimiter := True;
+    P.DelimitedText := Spec;
+    if N < P.Count then Result := P[N] else Result := '';
+  finally
+    P.Free;
+  end;
 end;
 
 { TMainForm }
@@ -308,54 +355,205 @@ begin
   Result := IncludeTrailingPathDelimiter(D) + 'ytool-gui' + PathDelim + 'ytool-gui.cfg';
 end;
 
-function TMainForm.PathRow(AParent: TWinControl; const ACaption: string;
-  out Ed: TEdit; Folder, Save: Boolean; ATag: Integer): TPanel;
+function TMainForm.PageIdx: Integer;
+begin
+  if Tabs = nil then
+    Result := 0
+  else
+    Result := Tabs.ItemIndex;
+end;
+
+procedure TMainForm.SetPage(I: Integer);
+var
+  J: Integer;
+begin
+  Tabs.ItemIndex := I;
+  for J := 0 to High(PagePanels) do
+    PagePanels[J].Visible := J = Tabs.ItemIndex;
+  // Unpack and Tools have few fields: the log takes the room
+  if Tabs.ItemIndex in [1, 3] then
+    Log.Height := Max(110, ClientHeight div 2 - 60)
+  else if ClientHeight < 760 then
+    Log.Height := 64
+  else
+    Log.Height := 110;
+end;
+
+procedure TMainForm.TabsChange(Sender: TObject);
+begin
+  SetPage(Tabs.ItemIndex);
+  RefreshCommand;
+end;
+
+// --- building blocks -------------------------------------------------------
+
+// a dark card with a coral title; its rows go alTop inside
+function TMainForm.Section(AParent: TWinControl; const Title: string; AAlign: TAlign): TPanel;
 var
   Lb: TLabel;
-  B: TButton;
+begin
+  Result := TPanel.Create(Self);
+  Result.Parent := AParent;
+  Result.Align := AAlign;
+  if AAlign = alTop then
+  begin
+    Stack(Result);
+    Result.AutoSize := True;
+  end;
+  Result.BevelOuter := bvNone;
+  Result.Color := cPanel;
+  Result.ParentColor := False;
+  Result.BorderSpacing.Around := 4;
+  Result.ChildSizing.LeftRightSpacing := 12;
+  Result.ChildSizing.TopBottomSpacing := 8;
+  Lb := TLabel.Create(Self);
+  Lb.Parent := Result;
+  Lb.Align := alTop;
+  Stack(Lb);
+  Lb.Caption := Title;
+  Lb.Font.Color := cAccent;
+  Lb.Font.Style := [fsBold];
+  Lb.BorderSpacing.Bottom := 6;
+end;
+
+// an invisible box holding controls that come and go, so that showing them
+// again keeps their place among the rows around it
+function TMainForm.Holder(AParent: TWinControl): TPanel;
 begin
   Result := TPanel.Create(Self);
   Result.Parent := AParent;
   Result.Align := alTop;
   Stack(Result);
-  Result.BevelOuter := bvNone;
   Result.AutoSize := True;
-  Result.BorderSpacing.Bottom := 6;
+  Result.BevelOuter := bvNone;
+  Result.ParentColor := True;
+end;
+
+// label | control
+function TMainForm.Row(AParent: TWinControl; const ACaption: string; C: TControl;
+  Stretch: Boolean; LabelW: Integer): TPanel;
+var
+  Lb: TLabel;
+begin
+  Result := TPanel.Create(Self);
+  Result.Parent := AParent;
+  Result.Align := alTop;
+  Stack(Result);
+  Result.AutoSize := True;
+  Result.BevelOuter := bvNone;
+  Result.ParentColor := True;
+  Result.BorderSpacing.Bottom := 4;
+  if LabelW = 0 then
+    LabelW := LblW;
   Lb := TLabel.Create(Self);
   Lb.Parent := Result;
+  Lb.Align := alLeft;
+  Lb.AutoSize := False;
+  Lb.Width := LabelW;
+  Lb.Layout := tlCenter;
   Lb.Caption := ACaption;
-  Lb.Align := alTop;
-  Stack(Lb);
-  Lb.BorderSpacing.Bottom := 2;
-  B := TButton.Create(Self);
+  Lb.Font.Color := cDim;
+  C.Parent := Result;
+  if Stretch then
+    C.Align := alClient
+  else
+  begin
+    C.Align := alLeft;
+    C.Left := LabelW + 10;
+  end;
+end;
+
+function TMainForm.EditRow(AParent: TWinControl; const ACaption, Key, AHint: string): TEdit;
+begin
+  Result := TEdit.Create(Self);
+  StyleField(Result);
+  Result.TextHint := AHint;
+  Result.OnChange := @AnyChange;
+  Row(AParent, ACaption, Result, True);
+  if Key <> '' then
+    Keyed.AddObject(Key, Result);
+end;
+
+function TMainForm.NewNum(AParent: TWinControl; const Key: string;
+  AMin, AMax, ADefault: Integer): TYNum;
+begin
+  Result := TYNum.Create(Self);
+  if AParent <> nil then
+    Result.Parent := AParent;
+  Result.SetRange(AMin, AMax);
+  Result.Value := ADefault;
+  Result.OnChange := @AnyChange;
+  if Key <> '' then
+    Keyed.AddObject(Key, Result);
+end;
+
+function TMainForm.NumRow(AParent: TWinControl; const ACaption, Key: string;
+  AMin, AMax, ADefault: Integer): TYNum;
+begin
+  Result := NewNum(nil, Key, AMin, AMax, ADefault);
+  Row(AParent, ACaption, Result, False);
+end;
+
+function TMainForm.NewCheck(AParent: TWinControl; const ACaption, Key: string): TYCheck;
+begin
+  Result := TYCheck.Create(Self);
+  if AParent <> nil then
+    Result.Parent := AParent;
+  Result.Caption := ACaption;
+  Result.OnChange := @AnyChange;
+  if Key <> '' then
+    Keyed.AddObject(Key, Result);
+end;
+
+function TMainForm.NewSeg(AParent: TWinControl; const Key: string; const Items: array of string): TYSeg;
+var
+  S: string;
+begin
+  Result := TYSeg.Create(Self);
+  if AParent <> nil then
+    Result.Parent := AParent;
+  for S in Items do
+    Result.Items.Add(S);
+  Result.ItemIndex := 0;
+  Result.OnChange := @AnyChange;
+  if Key <> '' then
+    Keyed.AddObject(Key, Result);
+end;
+
+function TMainForm.PathRow(AParent: TWinControl; const ACaption: string;
+  out Ed: TEdit; Folder, Save: Boolean; ATag: Integer): TPanel;
+var
+  B: TYButton;
+begin
+  Ed := TEdit.Create(Self);
+  StyleField(Ed);
+  Ed.Tag := ATag;
+  Result := Row(AParent, ACaption, Ed, True, 110);
+  Result.BorderSpacing.Bottom := 6;
+  B := TYButton.Create(Self);
   B.Parent := Result;
   B.Caption := L(sBrowse);
   B.Tag := ATag;
-  B.AutoSize := True;
   B.Align := alRight;
-  B.BorderSpacing.Left := 4;
+  B.BorderSpacing.Left := 6;
   if Save then
-    B.Hint := 'save'
+    B.HelpKeyword := 'save'
   else
-    B.Hint := 'open';
-  B.ShowHint := False;
+    B.HelpKeyword := 'open';
   B.OnClick := @BrowseClick;
   if Folder then
   begin
-    B := TButton.Create(Self);
+    B := TYButton.Create(Self);
     B.Parent := Result;
     B.Caption := L(sFolder);
     B.Tag := ATag;
-    B.AutoSize := True;
     B.Align := alRight;
-    B.BorderSpacing.Left := 4;
+    B.BorderSpacing.Left := 6;
     B.OnClick := @BrowseFolderClick;
   end;
-  Ed := TEdit.Create(Self);
-  Ed.Parent := Result;
-  Ed.Align := alClient;
-  Ed.Tag := ATag;
 end;
+
+// --- the window ------------------------------------------------------------
 
 procedure TMainForm.BuildTop;
 var
@@ -368,92 +566,184 @@ begin
   P.Align := alTop;
   P.BevelOuter := bvNone;
   P.AutoSize := True;
-  P.BorderSpacing.Around := 6;
-  LangBox := TComboBox.Create(Self);
+  P.Color := cPanel;
+  P.ParentColor := False;
+  P.ChildSizing.LeftRightSpacing := 12;
+  P.ChildSizing.TopBottomSpacing := 4;
+  Lb := TLabel.Create(Self);
+  Lb.Parent := P;
+  Lb.Align := alLeft;
+  Lb.Layout := tlCenter;
+  Lb.Caption := 'ytool';
+  Lb.Font.Color := cAccent;
+  Lb.Font.Style := [fsBold];
+  Lb.Font.Size := UiFontSize + 5;
+  Lb.BorderSpacing.Right := 18;
+  Tabs := TYSeg.Create(Self);
+  Tabs.Tabs := True;
+  Tabs.Parent := P;
+  Tabs.Align := alLeft;
+  Tabs.Left := 200;
+  Tabs.Items.Add(Bare(L(sTabPack)));
+  Tabs.Items.Add(Bare(L(sTabUnpack)));
+  Tabs.Items.Add(Bare(L(sTabAnalyze)));
+  Tabs.Items.Add(Bare(L(sTabTools)));
+  Tabs.ItemIndex := 0;
+  Tabs.OnChange := @TabsChange;
+  LangBox := TYSeg.Create(Self);
   LangBox.Parent := P;
   LangBox.Align := alRight;
-  LangBox.Style := csDropDownList;
-  LangBox.Width := 130;
+  LangBox.BorderSpacing.Top := 6;
+  LangBox.BorderSpacing.Bottom := 6;
   for G := Low(TLang) to High(TLang) do
-    LangBox.Items.Add(LangNames[G]);
+  begin
+    LangBox.Items.Add(UpperCase(LangCodes[G]));
+    LangBox.Hint := LangBox.Hint + IfThen(LangBox.Hint <> '', ', ', '') + LangNames[G];
+  end;
+  LangBox.ShowHint := True;
+  // alRight goes by Left: the language name, then its choices
+  LangBox.Left := 3000;
   LangBox.ItemIndex := Ord(Lang);
   LangBox.OnChange := @LangChange;
   Lb := TLabel.Create(Self);
   Lb.Parent := P;
   Lb.Align := alRight;
   Lb.Layout := tlCenter;
-  Lb.BorderSpacing.Right := 6;
+  Lb.BorderSpacing.Right := 8;
+  Lb.Font.Color := cDim;
   Lb.Caption := L(sLanguage);
+  Lb.Left := 2000;
 end;
 
-procedure TMainForm.BuildPack(Tab: TTabSheet);
+procedure TMainForm.ColsResize(Sender: TObject);
 var
-  SB: TScrollBox;
-  G, I, K: Integer;
-  Box: TGroupBox;
-  Parts: TStringList;
-  Row: TPanel;
-  Grid: TPanel;
-  Lb: TLabel;
-  N: TStr;
+  W: Integer;
 begin
-  // the page scrolls when Advanced options do not fit
-  SB := TScrollBox.Create(Self);
-  SB.Parent := Tab;
-  SB.Align := alClient;
-  SB.BorderStyle := bsNone;
-  SB.HorzScrollBar.Visible := False;
-  SB.VertScrollBar.Tracking := True;
-  SB.ChildSizing.LeftRightSpacing := 10;
-  SB.ChildSizing.TopBottomSpacing := 8;
+  // codecs 30%, the result 32%, the advanced options the rest
+  W := PackBody.ClientWidth;
+  Cols[0].Width := W * 30 div 100;
+  Cols[1].Width := W * 32 div 100;
+end;
 
-  PathRow(SB, L(sPackIn), PackIn, True, False, 1);
+// how far down the visible contents of P go
+function ContentBottom(P: TWinControl): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to P.ControlCount - 1 do
+    if P.Controls[I].Visible then
+      Result := Max(Result, P.Controls[I].Top + P.Controls[I].Height);
+  Inc(Result, P.ChildSizing.TopBottomSpacing);
+end;
+
+// the columns as high as the tallest one needs, at least the room there is
+procedure TMainForm.PackLayout(Sender: TObject);
+var
+  I, J, H, Need: Integer;
+  C: TControl;
+begin
+  // only once the rows have their real places (before, Top is Stack's)
+  if (PackScroll = nil) or (PackBody = nil) or FUpdating or not Showing then
+    exit;
+  Need := 0;
+  for I := 0 to 2 do
+  begin
+    H := 0;
+    for J := 0 to Cols[I].ControlCount - 1 do
+    begin
+      C := Cols[I].Controls[J];
+      if not C.Visible then
+        continue;
+      if C.Align = alClient then
+        Inc(H, ContentBottom(TWinControl(C)))
+      else
+        Inc(H, C.Height);
+      Inc(H, C.BorderSpacing.Around * 2);
+    end;
+    Need := Max(Need, H);
+  end;
+  PackBody.Height := Max(Min(Need, 4000), PackScroll.ClientHeight);
+end;
+
+procedure TMainForm.LaterLayout(Data: PtrInt);
+begin
+  PackLayout(nil);
+end;
+
+procedure TMainForm.UnColsResize(Sender: TObject);
+begin
+  UnCols[0].Width := (UnBody.ClientWidth - 2 * UnBody.ChildSizing.LeftRightSpacing) div 2;
+end;
+
+procedure TMainForm.BuildPack(Page: TPanel);
+var
+  Names: TStringList;
+  G, I, K: Integer;
+  S, Box, Grid, Flow, R: TPanel;
+  Parts: TStringList;
+  Lb: TLabel;
+  A: string;
+begin
+  PathRow(Page, L(sInShort), PackIn, True, False, 1);
+  PackIn.TextHint := L(sPackIn);
   PackIn.OnChange := @PackInChange;
-  PathRow(SB, L(sSaveAs), PackOut, False, True, 2);
+  PathRow(Page, L(sOutShort), PackOut, False, True, 2);
+  PackOut.TextHint := L(sSaveAs);
   PackOut.OnChange := @AnyChange;
 
-  // codecs
-  Box := TGroupBox.Create(Self);
-  Box.Parent := SB;
-  Box.Align := alTop;
-  Stack(Box);
-  Box.AutoSize := True;
-  Box.Caption := L(sWhatInside);
-  Box.BorderSpacing.Bottom := 6;
-  Box.ChildSizing.LeftRightSpacing := 8;
-  Box.ChildSizing.TopBottomSpacing := 4;
+  // the columns scroll when the window is too low for them (PackLayout)
+  PackScroll := TScrollBox.Create(Self);
+  PackScroll.Parent := Page;
+  PackScroll.Align := alClient;
+  PackScroll.BorderStyle := bsNone;
+  PackScroll.HorzScrollBar.Visible := False;
+  PackScroll.VertScrollBar.Tracking := True;
+  PackScroll.Color := cBg;
+  PackScroll.OnResize := @PackLayout;
+  PackBody := TPanel.Create(Self);
+  PackBody.Parent := PackScroll;
+  PackBody.Align := alTop;
+  // room for the sections until PackLayout knows: with none, the ones that
+  // fill a column loop in LCL's auto-size
+  PackBody.Height := 640;
+  PackBody.BevelOuter := bvNone;
+  PackBody.ParentColor := True;
+  PackBody.ChildSizing.LeftRightSpacing := 0;
+  PackBody.OnResize := @ColsResize;
+  for I := 0 to 2 do
+  begin
+    Cols[I] := TPanel.Create(Self);
+    Cols[I].Parent := PackBody;
+    Cols[I].BevelOuter := bvNone;
+    Cols[I].ParentColor := True;
+    if I < 2 then
+    begin
+      Cols[I].Align := alLeft;
+      Cols[I].Left := I * 1000;
+      Cols[I].Width := 380;
+    end
+    else
+      Cols[I].Align := alClient;
+  end;
 
-  Row := TPanel.Create(Self);
-  Row.Parent := Box;
-  Row.Align := alTop;
-  Stack(Row);
-  Row.BevelOuter := bvNone;
-  Row.AutoSize := True;
-  DetectBtn := TButton.Create(Self);
-  DetectBtn.Parent := Row;
+  // --- column 1: codecs
+  S := Section(Cols[0], L(sSecCodecs), alClient);
+  R := Holder(S);
+  DetectBtn := TYButton.Create(Self);
+  DetectBtn.Parent := R;
   DetectBtn.Caption := L(sDetect);
-  DetectBtn.AutoSize := True;
-  DetectBtn.Align := alLeft;
+  DetectBtn.Align := alTop;
   DetectBtn.OnClick := @DetectClick;
   Lb := TLabel.Create(Self);
-  Lb.Parent := Row;
-  Lb.Align := alClient;
-  Lb.Layout := tlCenter;
-  Lb.BorderSpacing.Left := 8;
+  Lb.Parent := S;
+  Lb.Align := alTop;
+  Stack(Lb);
   Lb.WordWrap := True;
+  Lb.Font.Color := cDim;
   Lb.Caption := L(sDetectHint);
-
-  Grid := TPanel.Create(Self);
-  Grid.Parent := Box;
-  Grid.Align := alTop;
-  Stack(Grid);
-  Grid.BevelOuter := bvNone;
-  Grid.AutoSize := True;
-  Grid.BorderSpacing.Top := 6;
-  Grid.ChildSizing.Layout := cclLeftToRightThenTopToBottom;
-  Grid.ChildSizing.ControlsPerLine := 2;
-  Grid.ChildSizing.HorizontalSpacing := 16;
-  Grid.ChildSizing.VerticalSpacing := 2;
+  Lb.BorderSpacing.Top := 4;
+  Lb.BorderSpacing.Bottom := 6;
 
   SetLength(Codecs, 0);
   Parts := TStringList.Create;
@@ -462,299 +752,302 @@ begin
     for G := 0 to High(GroupTitles) do
     begin
       Lb := TLabel.Create(Self);
-      Lb.Parent := Grid;
+      Lb.Parent := S;
+      Lb.Align := alTop;
+      Stack(Lb);
       Lb.Caption := L(GroupTitles[G]);
+      Lb.Font.Color := cText;
       Lb.Font.Style := [fsBold];
-      Row := TPanel.Create(Self);
-      Row.Parent := Grid;
-      Row.BevelOuter := bvNone;
-      Row.AutoSize := True;
-      Row.ChildSizing.Layout := cclLeftToRightThenTopToBottom;
-      Row.ChildSizing.ControlsPerLine := 4;
-      Row.ChildSizing.HorizontalSpacing := 10;
+      Lb.BorderSpacing.Top := 4;
+      Flow := Holder(S);
+      Flow.ChildSizing.Layout := cclLeftToRightThenTopToBottom;
+      Flow.ChildSizing.ControlsPerLine := 4;
+      Flow.ChildSizing.HorizontalSpacing := 12;
+      Flow.BorderSpacing.Left := 8;
       Parts.DelimitedText := GroupCodecs[G];
       for I := 0 to Parts.Count - 1 do
       begin
         K := Length(Codecs);
         SetLength(Codecs, K + 1);
         Codecs[K].Name := Parts[I];
-        Codecs[K].Box := TCheckBox.Create(Self);
-        Codecs[K].Box.Parent := Row;
-        Codecs[K].Box.Caption := Parts[I];
+        Codecs[K].Box := NewCheck(Flow, Parts[I], 'codec.' + Parts[I]);
         Codecs[K].Box.Hint := L(CodecHints[K]);
         Codecs[K].Box.ShowHint := True;
-        Codecs[K].Box.OnChange := @AnyChange;
       end;
     end;
   finally
     Parts.Free;
   end;
-
-  // the two plain choices
-  Box := TGroupBox.Create(Self);
-  Box.Parent := SB;
-  Box.Align := alTop;
-  Stack(Box);
-  Box.AutoSize := True;
-  Box.Caption := L(sResult);
-  Box.BorderSpacing.Bottom := 6;
-  Box.ChildSizing.LeftRightSpacing := 8;
-  Box.ChildSizing.TopBottomSpacing := 4;
-  Box.ChildSizing.Layout := cclLeftToRightThenTopToBottom;
-  Box.ChildSizing.ControlsPerLine := 2;
-  Box.ChildSizing.HorizontalSpacing := 8;
-  Box.ChildSizing.VerticalSpacing := 4;
   Lb := TLabel.Create(Self);
-  Lb.Parent := Box;
-  Lb.Caption := L(sCompressResult);
-  LevelBox := TComboBox.Create(Self);
-  LevelBox.Parent := Box;
-  LevelBox.Style := csDropDownList;
-  LevelBox.Constraints.MinWidth := 460;
-  // fast-lzma2's levels (built in), then zpaq-std's when ytool has it
-  // (-zsp, 0.9.9g)
-  LevelArgList.Clear;
-  for I := 0 to High(LevelNames) do
-  begin
-    if I = 0 then
-      LevelBox.Items.Add(L(LevelNames[I]))
-    else
-      LevelBox.Items.Add('fast-lzma2: ' + L(LevelNames[I]));
-    LevelArgList.Add(LevelArgs[I]);
+  Lb.Parent := S;
+  Lb.Align := alTop;
+  Stack(Lb);
+  Lb.BorderSpacing.Top := 6;
+  MoreCodecs := EditRow(S, L(sMoreCodecs), 'more', L(sMoreHint));
+  TPanel(MoreCodecs.Parent).Controls[0].Width := 90;
+
+  // --- column 2: the result
+  S := Section(Cols[1], L(sSecFinal), alTop);
+  FinalSeg := NewSeg(nil, 'final', [L(sOff), 'fast-lzma2', 'zpaq-std', UTF8LowerCase(L(sProgram))]);
+  // fast-lzma2 -l3 unless changed, as before
+  FinalSeg.ItemIndex := 1;
+  FinalSeg.OnChange := @ShapeChange;
+  Holder(S).InsertControl(FinalSeg);
+  FinalSeg.Align := alLeft;
+  FinalSeg.BorderSpacing.Bottom := 8;
+  Box := Holder(S);
+  // fast-lzma2: -l#[x][:d#][:o#]
+  FlBox := Holder(Box);
+  FlLevel := NumRow(FlBox, L(sLevel) + ' (-l)', 'fl.level', 1, 10, 3);
+  FlX := NewCheck(nil, L(sHighX), 'fl.x');
+  Row(FlBox, '', FlX, False);
+  FlDict := NewNum(nil, 'fl.dict', 0, 1024, 0);
+  FlDict.SetSteps([0, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024]);
+  FlDict.Suffix := 'mb';
+  FlDict.AutoText := L(sAuto);
+  Row(FlBox, L(sDict), FlDict, False);
+  FlOverlap := NumRow(FlBox, L(sOverlap), 'fl.overlap', -1, 14, -1);
+  FlOverlap.AutoText := L(sAuto);
+  // zpaq-std: -zsp[#[#]] or -zsp[#[#]]:ma:<a>[:#]
+  ZsBox := Holder(Box);
+  ZsMode := NewSeg(nil, 'zs.mode', [L(sZsLevels), L(sZsAlgo)]);
+  ZsMode.OnChange := @ShapeChange;
+  Row(ZsBox, L(sZsBy), ZsMode, False, 60);
+  Grid := Holder(ZsBox);
+  ZsLvBox := Holder(Grid);
+  ZsLevel := NumRow(ZsLvBox, L(sLevel) + ' (-zsp)', 'zs.level', 0, 5, 2);
+  ZsAlBox := Holder(Grid);
+  ZsAlgo := TYNum.Create(Self);
+  Names := TStringList.Create;
+  try
+    for A in ZsAlgos do
+      Names.Add(AlgoField(A, 0));
+    ZsAlgo.SetNames(Names.ToStringArray);
+  finally
+    Names.Free;
   end;
-  // ytool's help marks zpaq-std "zsp*" when it has no zpaq-std: inside the
-  // full build, its library next to ytool-plugins
-  if FileExists(YtoolPath) and (Missing.IndexOf('zsp') < 0) then
-    for I := 1 to 5 do
-    begin
-      LevelBox.Items.Add(Format(L(sLvZsp), [I, I]));
-      LevelArgList.Add('-zsp' + IntToStr(I));
-    end;
-  LevelBox.ItemIndex := 2;
-  LevelBox.OnChange := @AnyChange;
-  Lb := TLabel.Create(Self);
-  Lb.Parent := Box;
-  Lb.Caption := L(sRepeated);
-  DedupBox := TComboBox.Create(Self);
-  DedupBox.Parent := Box;
-  DedupBox.Style := csDropDownList;
-  DedupBox.Constraints.MinWidth := 460;
-  for N in DedupNames do
-    DedupBox.Items.Add(L(N));
-  DedupBox.ItemIndex := 0;
-  DedupBox.OnChange := @AnyChange;
+  ZsAlgo.Value := 0;
+  ZsAlgo.OnChange := @AlgoChange;
+  Keyed.AddObject('zs.algo', ZsAlgo);
+  Row(ZsAlBox, L(sAlgo), ZsAlgo, False);
+  ZsAlgoLevel := NumRow(ZsAlBox, L(sLevel), 'zs.alevel', 0, 22, 0);
+  AlgoRange(True);
+  ZsBlock := NumRow(ZsBox, L(sBlock), 'zs.block', -1, 11, -1);
+  ZsBlock.AutoText := L(sAuto);
+  // a program: -e
+  ExBox := Holder(Box);
+  ExProg := EditRow(ExBox, L(sProgram) + ' (-e)', 'ex.prog', L(sProgHint));
 
-  // advanced
-  AdvToggle := TCheckBox.Create(Self);
-  AdvToggle.Parent := SB;
-  AdvToggle.Align := alTop;
-  Stack(AdvToggle);
-  AdvToggle.Caption := L(sAdvanced);
-  AdvToggle.OnChange := @AdvToggleClick;
-  AdvBox := TGroupBox.Create(Self);
-  AdvBox.Parent := SB;
-  AdvBox.Align := alTop;
-  Stack(AdvBox);
-  AdvBox.AutoSize := True;
-  AdvBox.Visible := False;
-  AdvBox.ChildSizing.LeftRightSpacing := 8;
-  AdvBox.ChildSizing.TopBottomSpacing := 4;
-  AdvBox.ChildSizing.Layout := cclLeftToRightThenTopToBottom;
-  AdvBox.ChildSizing.ControlsPerLine := 3;
-  AdvBox.ChildSizing.HorizontalSpacing := 8;
-  AdvBox.ChildSizing.VerticalSpacing := 4;
-  Lb := TLabel.Create(Self);
-  Lb.Parent := AdvBox;
-  Lb.Caption := L(sThreads);
-  ThreadsAuto := TCheckBox.Create(Self);
-  ThreadsAuto.Parent := AdvBox;
-  ThreadsAuto.Caption := L(sThreadsAuto);
+  S := Section(Cols[1], L(sRepeated), alClient);
+  DedupSeg := NewSeg(nil, 'dedup', [L(sOff), L(sDdMem), 'srep', 'OSREP']);
+  DedupSeg.OnChange := @ShapeChange;
+  Holder(S).InsertControl(DedupSeg);
+  DedupSeg.Align := alLeft;
+  DedupSeg.BorderSpacing.Bottom := 8;
+  Box := Holder(S);
+  SrepBox := Holder(Box);
+  SrepMethod := NumRow(SrepBox, L(sMethod) + ' (-dd#)', 'srep.method', 1, 5, 3);
+  SrepParams := EditRow(SrepBox, L(sSrepParams), 'srep.sp', L(sSrepHint));
+  SrepSeed := EditRow(SrepBox, L(sSeed), 'srep.seed', L(sSeedHint));
+  OsrepBox := Holder(Box);
+  OsrepParams := EditRow(OsrepBox, L(sOsrepParams), 'osrep.osp', 'm3:l64');
+  // in a box of its own: shown again, it would go after the next rows
+  DmBox := Holder(Holder(S));
+  DedupMem := EditRow(DmBox, L(sDedupMem), 'dedup.dm', '75p');
+  FullScan := NewCheck(nil, L(sFullScan), 'dedup.f');
+  Row(DmBox, '', FullScan, False);
+  R := Holder(S);
+  R.BorderSpacing.Top := 10;
+  SplitEd := EditRow(R, L(sSplitC), 'chunk', '700mb, 4gb');
+
+  // --- column 3: advanced
+  S := Section(Cols[2], L(sSecAdv), alClient);
+  R := Holder(S);
+  ThreadsAuto := NewCheck(nil, L(sAuto), 'threads.auto');
   ThreadsAuto.Checked := True;
-  ThreadsAuto.OnChange := @AnyChange;
-  Threads := TSpinEdit.Create(Self);
-  Threads.Parent := AdvBox;
-  Threads.MinValue := 1;
-  Threads.MaxValue := 256;
-  Threads.Value := 4;
-  Threads.OnChange := @AnyChange;
-  Lb := TLabel.Create(Self);
-  Lb.Parent := AdvBox;
-  Lb.Caption := L(sDepth);
-  Depth := TSpinEdit.Create(Self);
-  Depth.Parent := AdvBox;
-  Depth.MinValue := 0;
-  Depth.MaxValue := 10;
-  Depth.Value := 0;
-  Depth.OnChange := @AnyChange;
-  Lb := TLabel.Create(Self);
-  Lb.Parent := AdvBox;
-  Lb.Caption := L(sDepthHint);
-  Lb := TLabel.Create(Self);
-  Lb.Parent := AdvBox;
-  Lb.Caption := L(sOther);
-  Extra := TEdit.Create(Self);
-  Extra.Parent := AdvBox;
-  Extra.Width := 220;
-  Extra.OnChange := @AnyChange;
-  Lb := TLabel.Create(Self);
-  Lb.Parent := AdvBox;
-  Lb.Caption := L(sOtherHint);
-  Lb := TLabel.Create(Self);
-  Lb.Parent := AdvBox;
-  Lb.Caption := L(sSplit);
-  SplitEd := TEdit.Create(Self);
-  SplitEd.Parent := AdvBox;
-  SplitEd.Width := 220;
-  SplitEd.OnChange := @AnyChange;
-  Lb := TLabel.Create(Self);
-  Lb.Parent := AdvBox;
-  Lb.Caption := L(sSplitHint);
+  Row(R, L(sThreadsT), ThreadsAuto, False);
+  Threads := NewNum(TPanel(ThreadsAuto.Parent), 'threads', 1, 256, 4);
+  Threads.Align := alLeft;
+  Threads.Left := 2000;
+  Threads.BorderSpacing.Left := 10;
+  Depth := NumRow(S, L(sDepthD), 'depth', 0, 10, 0);
+  Depth.Hint := L(sDepthHint);
+  Depth.ShowHint := True;
+  LowMem := NewSeg(nil, 'lm', ['0', '1', '2', '3']);
+  Row(S, L(sLowMem), LowMem, False);
+  Priority := NumRow(S, L(sPriority), 'priority', 0, 6, 3);
+  ScanBlock := EditRow(S, L(sScanBlock), 'c', '16mb');
+  Prefetch := EditRow(S, L(sPrefetch), 'p', '0mb');
+  DecBlock := EditRow(S, L(sDecBlock), 'db', '512mb');
+  PatchDiff := EditRow(S, L(sPatchDiff), 'df', '5p, 5p:l3');
+  Rule := EditRow(S, L(sRule), 'r', 'zlib=preflate');
+  XDir := EditRow(S, L(sXDir), 'x', '');
+  XFail := EditRow(S, L(sXFail), 'X', '');
+  CfgEd := EditRow(S, L(sCfg), 'cfg', 'zstd:wl22');
+  Flow := Holder(S);
+  Flow.BorderSpacing.Top := 4;
+  Flow.ChildSizing.Layout := cclLeftToRightThenTopToBottom;
+  Flow.ChildSizing.ControlsPerLine := 2;
+  Flow.ChildSizing.HorizontalSpacing := 16;
+  Flow.ChildSizing.VerticalSpacing := 4;
+  SkipVerify := NewCheck(Flow, L(sSkipVerify), 's');
+  Optimise := NewCheck(Flow, L(sOptimise), 'o');
+  PatchAll := NewCheck(Flow, L(sPatchAll), 'pa');
+  Verbose := NewCheck(Flow, L(sVerbose), 'v');
+  R := Holder(S);
+  R.BorderSpacing.Top := 6;
+  Extra := EditRow(R, L(sOther), 'extra', L(sOtherHint));
+  ShapeChange(nil);
 end;
 
-procedure TMainForm.BuildUnpack(Tab: TTabSheet);
+procedure TMainForm.BuildUnpack(Page: TPanel);
 var
-  Box: TGroupBox;
+  S: TPanel;
+  R: TPanel;
 begin
-  Tab.ChildSizing.LeftRightSpacing := 10;
-  Tab.ChildSizing.TopBottomSpacing := 8;
-  PathRow(Tab, L(sUnIn), UnIn, False, False, 3);
+  PathRow(Page, L(sInShort), UnIn, False, False, 3);
+  UnIn.TextHint := L(sUnIn);
   UnIn.OnChange := @UnInChange;
-  PathRow(Tab, L(sUnOut), UnOut, False, True, 4);
+  PathRow(Page, L(sOutShort), UnOut, False, True, 4);
+  UnOut.TextHint := L(sUnOut);
   UnOut.OnChange := @AnyChange;
-  Box := TGroupBox.Create(Self);
-  Box.Parent := Tab;
-  Box.Align := alTop;
-  Stack(Box);
-  Box.AutoSize := True;
-  Box.Caption := L(sOptions);
-  Box.ChildSizing.LeftRightSpacing := 8;
-  Box.ChildSizing.TopBottomSpacing := 4;
-  Box.ChildSizing.Layout := cclLeftToRightThenTopToBottom;
-  Box.ChildSizing.ControlsPerLine := 2;
-  Box.ChildSizing.HorizontalSpacing := 8;
-  UnThreadsAuto := TCheckBox.Create(Self);
-  UnThreadsAuto.Parent := Box;
-  UnThreadsAuto.Caption := L(sUnThreadsAuto);
+  UnBody := TPanel.Create(Self);
+  UnBody.Parent := Page;
+  UnBody.Align := alClient;
+  UnBody.BevelOuter := bvNone;
+  UnBody.ParentColor := True;
+  UnBody.OnResize := @UnColsResize;
+  UnCols[0] := TPanel.Create(Self);
+  UnCols[0].Parent := UnBody;
+  UnCols[0].Align := alLeft;
+  UnCols[0].BevelOuter := bvNone;
+  UnCols[0].ParentColor := True;
+  UnCols[1] := TPanel.Create(Self);
+  UnCols[1].Parent := UnBody;
+  UnCols[1].Align := alClient;
+  UnCols[1].BevelOuter := bvNone;
+  UnCols[1].ParentColor := True;
+
+  S := Section(UnCols[0], L(sSecUnpack), alClient);
+  R := Holder(S);
+  UnThreadsAuto := NewCheck(nil, L(sAuto), 'un.threads.auto');
   UnThreadsAuto.Checked := True;
-  UnThreadsAuto.OnChange := @AnyChange;
-  UnThreads := TSpinEdit.Create(Self);
-  UnThreads.Parent := Box;
-  UnThreads.MinValue := 1;
-  UnThreads.MaxValue := 256;
-  UnThreads.Value := 4;
-  UnThreads.OnChange := @AnyChange;
+  Row(R, L(sThreadsT), UnThreadsAuto, False);
+  UnThreads := NewNum(TPanel(UnThreadsAuto.Parent), 'un.threads', 1, 256, 4);
+  UnThreads.Align := alLeft;
+  UnThreads.Left := 2000;
+  UnThreads.BorderSpacing.Left := 10;
+  UnPriority := NumRow(S, L(sPriority), 'un.priority', 0, 6, 3);
+  UnDedupMem := EditRow(S, L(sDedupMem), 'un.dm', '75p');
+  UnPrefetch := EditRow(S, L(sPrefetch), 'un.p', '0mb');
+
+  S := Section(UnCols[1], Bare(L(sOptions)), alClient);
+  UnSrep := EditRow(S, L(sSrepParams), 'un.sp', L(sSrepHint));
+  UnProg := EditRow(S, L(sUnProg), 'un.e', L(sProgHint));
+  UnExtra := EditRow(S, L(sOther), 'un.extra', L(sOtherHint));
+  UnVerbose := NewCheck(nil, L(sVerbose), 'un.v');
+  Row(S, '', UnVerbose, False);
 end;
 
-procedure TMainForm.BuildAnalyze(Tab: TTabSheet);
+procedure TMainForm.BuildAnalyze(Page: TPanel);
 var
   Lb: TLabel;
+  S: TPanel;
 begin
-  Tab.ChildSizing.LeftRightSpacing := 10;
-  Tab.ChildSizing.TopBottomSpacing := 8;
-  PathRow(Tab, L(sAnIn), AnIn, False, False, 5);
+  PathRow(Page, L(sInShort), AnIn, False, False, 5);
+  AnIn.TextHint := L(sAnIn);
   AnIn.OnChange := @AnyChange;
+  S := Section(Page, L(sSecReport), alClient);
   Lb := TLabel.Create(Self);
-  Lb.Parent := Tab;
+  Lb.Parent := S;
   Lb.Align := alTop;
   Stack(Lb);
   Lb.WordWrap := True;
+  Lb.Font.Color := cDim;
   Lb.Caption := L(sAnAbout);
   Lb.BorderSpacing.Bottom := 6;
   AnReport := TMemo.Create(Self);
-  AnReport.Parent := Tab;
+  AnReport.Parent := S;
   AnReport.Align := alClient;
   AnReport.ReadOnly := True;
   AnReport.ScrollBars := ssAutoBoth;
-  AnReport.Font.Name := MonoFont;
+  AnReport.BorderStyle := bsNone;
+  StyleField(AnReport);
 end;
 
-procedure TMainForm.BuildTools(Tab: TTabSheet);
+procedure TMainForm.BuildTools(Page: TPanel);
 var
-  P: TPanel;
-  Lb: TLabel;
+  S, Acts: TPanel;
   A: TToolAct;
   F: TToolField;
 const
   Modes: array[TToolField] of TFieldMode = (fmFolder, fmFolder, fmFolder, fmOpen, fmOpen, fmFolder, fmSave);
 begin
-  Tab.ChildSizing.LeftRightSpacing := 10;
-  Tab.ChildSizing.TopBottomSpacing := 8;
-  P := TPanel.Create(Self);
-  P.Parent := Tab;
-  P.Align := alTop;
-  Stack(P);
-  P.BevelOuter := bvNone;
-  P.AutoSize := True;
-  P.BorderSpacing.Bottom := 4;
-  Lb := TLabel.Create(Self);
-  Lb.Parent := P;
-  Lb.Align := alLeft;
-  Lb.Layout := tlCenter;
-  Lb.BorderSpacing.Right := 8;
-  Lb.Caption := L(sWhatToDo);
-  ToolBox := TComboBox.Create(Self);
-  ToolBox.Parent := P;
-  ToolBox.Align := alClient;
-  ToolBox.Style := csDropDownList;
+  // the actions as a list on the left, the chosen one's fields on the right
+  Acts := Section(Page, L(sWhatToDo), alLeft);
+  Acts.AutoSize := True;
+  ToolSeg := TYSeg.Create(Self);
+  ToolSeg.Vertical := True;
+  ToolSeg.Parent := Acts;
+  ToolSeg.Align := alTop;
+  Stack(ToolSeg);
   for A := Low(TToolAct) to High(TToolAct) do
-    ToolBox.Items.Add(L(ToolActNames[A]));
-  ToolBox.ItemIndex := 0;
-  ToolBox.OnChange := @ToolActChange;
+    ToolSeg.Items.Add(L(ToolActNames[A]));
+  ToolSeg.ItemIndex := 0;
+  ToolSeg.OnChange := @ToolActChange;
+  Keyed.AddObject('tool.act', ToolSeg);
+  S := Section(Page, L(sSecTool), alClient);
   ToolDesc := TLabel.Create(Self);
-  ToolDesc.Parent := Tab;
+  ToolDesc.Parent := S;
   ToolDesc.Align := alTop;
   Stack(ToolDesc);
   ToolDesc.WordWrap := True;
-  ToolDesc.BorderSpacing.Bottom := 8;
+  ToolDesc.Font.Color := cDim;
+  ToolDesc.BorderSpacing.Top := 4;
+  ToolDesc.BorderSpacing.Bottom := 10;
   // one row per field, in an order that suits every action; ToolActChange
   // shows the ones the action uses and names them
   for F := Low(TToolField) to High(TToolField) do
   begin
-    P := TPanel.Create(Self);
-    P.Parent := Tab;
-    P.Align := alTop;
-    Stack(P);
-    P.BevelOuter := bvNone;
-    P.AutoSize := True;
-    P.BorderSpacing.Bottom := 6;
-    ToolRows[F].Panel := P;
+    ToolRows[F].Ed := TEdit.Create(Self);
+    StyleField(ToolRows[F].Ed);
+    ToolRows[F].Ed.OnChange := @AnyChange;
+    Keyed.AddObject('tool.f' + IntToStr(Ord(F)), ToolRows[F].Ed);
+    ToolRows[F].Panel := Row(S, '', ToolRows[F].Ed, True, 280);
+    ToolRows[F].Panel.BorderSpacing.Bottom := 6;
+    ToolRows[F].Lbl := TLabel(ToolRows[F].Panel.Controls[0]);
     ToolRows[F].Mode := Modes[F];
-    ToolRows[F].Lbl := TLabel.Create(Self);
-    ToolRows[F].Lbl.Parent := P;
-    ToolRows[F].Lbl.Align := alTop;
-    Stack(ToolRows[F].Lbl);
-    ToolRows[F].Lbl.BorderSpacing.Bottom := 2;
-    ToolRows[F].Btn := TButton.Create(Self);
-    ToolRows[F].Btn.Parent := P;
+    ToolRows[F].Btn := TYButton.Create(Self);
+    ToolRows[F].Btn.Parent := ToolRows[F].Panel;
     ToolRows[F].Btn.Align := alRight;
-    ToolRows[F].Btn.AutoSize := True;
-    ToolRows[F].Btn.BorderSpacing.Left := 4;
+    ToolRows[F].Btn.BorderSpacing.Left := 6;
     ToolRows[F].Btn.Tag := Ord(F);
     if Modes[F] = fmFolder then
       ToolRows[F].Btn.Caption := L(sFolder)
     else
       ToolRows[F].Btn.Caption := L(sBrowse);
     ToolRows[F].Btn.OnClick := @ToolBrowseClick;
-    ToolRows[F].Ed := TEdit.Create(Self);
-    ToolRows[F].Ed.Parent := P;
-    ToolRows[F].Ed.Align := alClient;
-    ToolRows[F].Ed.OnChange := @AnyChange;
     if F = tfFile then
     begin
       // right under the file: work on a copy (the default)
-      KeepBox := TCheckBox.Create(Self);
-      KeepBox.Parent := Tab;
+      KeepBox := TYCheck.Create(Self);
+      KeepBox.Parent := S;
       KeepBox.Align := alTop;
       Stack(KeepBox);
+      KeepBox.BorderSpacing.Left := 290;
+      KeepBox.BorderSpacing.Bottom := 4;
       KeepBox.Checked := True;
+      Keyed.AddObject('tool.keep', KeepBox);
       // shows or hides the warning, which moves the rows: reorder
       KeepBox.OnChange := @ToolActChange;
       InPlaceLbl := TLabel.Create(Self);
-      InPlaceLbl.Parent := Tab;
+      InPlaceLbl.Parent := S;
       InPlaceLbl.Align := alTop;
       Stack(InPlaceLbl);
       InPlaceLbl.Font.Style := [fsBold];
+      InPlaceLbl.Font.Color := cAccent;
       InPlaceLbl.Caption := L(sInPlace);
+      InPlaceLbl.BorderSpacing.Left := 290;
       InPlaceLbl.BorderSpacing.Bottom := 6;
     end;
   end;
@@ -763,7 +1056,7 @@ end;
 
 function TMainForm.ToolAct: TToolAct;
 begin
-  Result := TToolAct(ToolBox.ItemIndex);
+  Result := TToolAct(ToolSeg.ItemIndex);
 end;
 
 function TMainForm.ToolInPlace: Boolean;
@@ -842,7 +1135,7 @@ var
   SD: TSaveDialog;
   D: TSelectDirectoryDialog;
 begin
-  F := TToolField(TButton(Sender).Tag);
+  F := TToolField(TYButton(Sender).Tag);
   case ToolRows[F].Mode of
     fmFolder:
       begin
@@ -883,9 +1176,51 @@ begin
   end;
 end;
 
+// the boxes that depend on a choice: final compression, zpaq-std's way,
+// repeated data
+procedure TMainForm.ShapeChange(Sender: TObject);
+begin
+  if FinalSeg = nil then
+    exit;
+  FlBox.Visible := FinalSeg.ItemIndex = 1;
+  ZsBox.Visible := FinalSeg.ItemIndex = 2;
+  ExBox.Visible := FinalSeg.ItemIndex = 3;
+  ZsLvBox.Visible := ZsMode.ItemIndex = 0;
+  ZsAlBox.Visible := ZsMode.ItemIndex = 1;
+  SrepBox.Visible := DedupSeg.ItemIndex = 2;
+  OsrepBox.Visible := DedupSeg.ItemIndex = 3;
+  DmBox.Visible := DedupSeg.ItemIndex > 0;
+  PackLayout(nil);
+  RefreshCommand;
+end;
+
+// the chosen algorithm's levels; below them "auto", its own default
+procedure TMainForm.AlgoRange(Reset: Boolean);
+var
+  Spec: string;
+  V: Integer;
+begin
+  Spec := ZsAlgos[ZsAlgo.Value];
+  V := ZsAlgoLevel.Value;
+  ZsAlgoLevel.SetRange(StrToInt(AlgoField(Spec, 1)) - 1, StrToInt(AlgoField(Spec, 2)));
+  ZsAlgoLevel.AutoText := L(sAuto) + ' (' + AlgoField(Spec, 3) + ')';
+  if Reset then
+    ZsAlgoLevel.Value := ZsAlgoLevel.MinValue
+  else
+    ZsAlgoLevel.Value := V;
+  ZsAlgoLevel.InvalidatePreferredSize;
+  ZsAlgoLevel.AdjustSize;
+end;
+
+procedure TMainForm.AlgoChange(Sender: TObject);
+begin
+  AlgoRange(True);
+  RefreshCommand;
+end;
+
 procedure TMainForm.BuildBottom;
 var
-  P, Row: TPanel;
+  P, Row_: TPanel;
   Lb: TLabel;
 begin
   P := TPanel.Create(Self);
@@ -893,176 +1228,176 @@ begin
   P.Align := alBottom;
   P.BevelOuter := bvNone;
   P.AutoSize := True;
-  P.ChildSizing.LeftRightSpacing := 10;
-  P.ChildSizing.TopBottomSpacing := 6;
+  P.Color := cPanel;
+  P.ParentColor := False;
+  P.ChildSizing.LeftRightSpacing := 12;
+  P.ChildSizing.TopBottomSpacing := 8;
 
-  Row := TPanel.Create(Self);
-  Row.Parent := P;
-  Row.Align := alTop;
-  Stack(Row);
-  Row.BevelOuter := bvNone;
-  Row.AutoSize := True;
-  Row.BorderSpacing.Top := 6;
+  Row_ := Holder(P);
+  // alRight: the one created last sits at the far left of them
+  StartBtn := TYButton.Create(Self);
+  StartBtn.Parent := Row_;
+  StartBtn.Align := alRight;
+  StartBtn.Accent := True;
+  StartBtn.Constraints.MinWidth := 150;
+  StartBtn.BorderSpacing.Left := 8;
+  StartBtn.OnClick := @StartClick;
+  CopyBtn := TYButton.Create(Self);
+  CopyBtn.Parent := Row_;
+  CopyBtn.Align := alRight;
+  CopyBtn.Caption := L(sCopy);
+  CopyBtn.BorderSpacing.Left := 8;
+  CopyBtn.OnClick := @CopyClick;
+  Lb := TLabel.Create(Self);
+  Lb.Parent := Row_;
+  Lb.Align := alLeft;
+  Lb.Layout := tlCenter;
+  Lb.Font.Color := cDim;
+  Lb.Caption := L(sCommand);
+  Cmd := TEdit.Create(Self);
+  Cmd.Parent := Row_;
+  Cmd.Align := alClient;
+  Cmd.ReadOnly := True;
+  StyleField(Cmd);
+  Cmd.Font.Color := cAccentHi;
+
+  Row_ := Holder(P);
+  Row_.BorderSpacing.Top := 6;
   Status := TLabel.Create(Self);
-  Status.Parent := Row;
+  Status.Parent := Row_;
   Status.Align := alTop;
   Stack(Status);
   Status.Caption := L(sReady);
-  Bar := TProgressBar.Create(Self);
-  Bar.Parent := Row;
+  Bar := TYBar.Create(Self);
+  Bar.Parent := Row_;
   Bar.Align := alTop;
   Stack(Bar);
-  Bar.Max := 1000;
-  Bar.BorderSpacing.Top := 2;
-
-  Row := TPanel.Create(Self);
-  Row.Parent := P;
-  Row.Align := alTop;
-  Stack(Row);
-  Row.BevelOuter := bvNone;
-  Row.AutoSize := True;
-  Row.BorderSpacing.Top := 6;
-  // alRight: the one created last sits at the far right
-  CopyBtn := TButton.Create(Self);
-  CopyBtn.Parent := Row;
-  CopyBtn.Align := alRight;
-  CopyBtn.AutoSize := True;
-  CopyBtn.Caption := L(sCopy);
-  CopyBtn.BorderSpacing.Left := 4;
-  CopyBtn.OnClick := @CopyClick;
-  StartBtn := TButton.Create(Self);
-  StartBtn.Parent := Row;
-  StartBtn.Align := alRight;
-  StartBtn.AutoSize := True;
-  StartBtn.Constraints.MinWidth := 130;
-  StartBtn.Default := True;
-  StartBtn.BorderSpacing.Left := 6;
-  StartBtn.OnClick := @StartClick;
-  Lb := TLabel.Create(Self);
-  Lb.Parent := Row;
-  Lb.Align := alLeft;
-  Lb.Layout := tlCenter;
-  Lb.Caption := L(sCommand);
-  Cmd := TEdit.Create(Self);
-  Cmd.Parent := Row;
-  Cmd.Align := alClient;
-  Cmd.ReadOnly := True;
-  Cmd.Font.Name := MonoFont;
+  Bar.Height := 6;
+  Bar.BorderSpacing.Top := 4;
 
   Log := TMemo.Create(Self);
   Log.Parent := P;
   Log.Align := alTop;
   Stack(Log);
-  Log.Height := 130;
-  Log.BorderSpacing.Top := 6;
+  Log.Height := 110;
+  Log.BorderSpacing.Top := 8;
   Log.ReadOnly := True;
   Log.ScrollBars := ssAutoVertical;
-  Log.Font.Name := MonoFont;
+  Log.BorderStyle := bsNone;
+  StyleField(Log);
 end;
 
 procedure TMainForm.BuildAll;
 var
-  T: TTabSheet;
+  I: Integer;
 begin
   FUpdating := True;
+  Keyed.Clear;
   Root := TPanel.Create(Self);
   Root.Parent := Self;
   Root.Align := alClient;
   Root.BevelOuter := bvNone;
+  Root.ParentColor := True;
   BuildTop;
   BuildBottom;
-  Pages := TPageControl.Create(Self);
-  Pages.Parent := Root;
-  Pages.Align := alClient;
-  Pages.BorderSpacing.Left := 6;
-  Pages.BorderSpacing.Right := 6;
-  Pages.OnChange := @AnyChange;
-  T := Pages.AddTabSheet;
-  T.Caption := L(sTabPack);
-  BuildPack(T);
-  T := Pages.AddTabSheet;
-  T.Caption := L(sTabUnpack);
-  BuildUnpack(T);
-  T := Pages.AddTabSheet;
-  T.Caption := L(sTabAnalyze);
-  BuildAnalyze(T);
-  T := Pages.AddTabSheet;
-  T.Caption := L(sTabTools);
-  BuildTools(T);
+  PageHost := TPanel.Create(Self);
+  PageHost.Parent := Root;
+  PageHost.Align := alClient;
+  PageHost.BevelOuter := bvNone;
+  PageHost.ParentColor := True;
+  for I := 0 to High(PagePanels) do
+  begin
+    PagePanels[I] := TPanel.Create(Self);
+    PagePanels[I].Parent := PageHost;
+    PagePanels[I].Align := alClient;
+    PagePanels[I].BevelOuter := bvNone;
+    PagePanels[I].ParentColor := True;
+    PagePanels[I].ChildSizing.LeftRightSpacing := 10;
+    PagePanels[I].ChildSizing.TopBottomSpacing := 10;
+    PagePanels[I].Visible := I = 0;
+  end;
+  BuildPack(PagePanels[0]);
+  BuildUnpack(PagePanels[1]);
+  BuildAnalyze(PagePanels[2]);
+  BuildTools(PagePanels[3]);
   FUpdating := False;
   MarkMissing;
 end;
 
-function TMainForm.SaveState: TState;
+// what was filled in, as key=value
+function TMainForm.SaveState: TStringList;
 var
   I: Integer;
-  F: TToolField;
+  O: TObject;
+  V: string;
 begin
-  Result.Valid := True;
-  Result.Page := Pages.ActivePageIndex;
-  Result.PackIn := PackIn.Text;
-  Result.PackOut := PackOut.Text;
-  Result.Extra := Extra.Text;
-  Result.UnIn := UnIn.Text;
-  Result.UnOut := UnOut.Text;
-  Result.AnIn := AnIn.Text;
-  Result.AnReport := AnReport.Text;
-  Result.Log := Log.Text;
-  Result.Status := Status.Caption;
-  Result.Ticked := ' ';
-  for I := 0 to High(Codecs) do
-    if Codecs[I].Box.Checked then
-      Result.Ticked := Result.Ticked + Codecs[I].Name + ' ';
-  Result.Level := LevelBox.ItemIndex;
-  Result.Dedup := DedupBox.ItemIndex;
-  Result.Threads := Threads.Value;
-  Result.Depth := Depth.Value;
-  Result.UnThreads := UnThreads.Value;
-  Result.Adv := AdvToggle.Checked;
-  Result.Split := SplitEd.Text;
-  Result.ThreadsAuto := ThreadsAuto.Checked;
-  Result.UnThreadsAuto := UnThreadsAuto.Checked;
-  Result.ToolAct := ToolBox.ItemIndex;
-  for F := Low(TToolField) to High(TToolField) do
-    Result.ToolText[F] := ToolRows[F].Ed.Text;
-  Result.Keep := KeepBox.Checked;
+  Result := TStringList.Create;
+  for I := 0 to Keyed.Count - 1 do
+  begin
+    O := Keyed.Objects[I];
+    if O is TEdit then V := TEdit(O).Text
+    else if O is TYCheck then V := IntToStr(Ord(TYCheck(O).Checked))
+    else if O is TYSeg then V := IntToStr(TYSeg(O).ItemIndex)
+    else if O is TYNum then V := IntToStr(TYNum(O).Value)
+    else continue;
+    Result.Values[Keyed[I]] := V;
+  end;
+  Result.Values['@page'] := IntToStr(PageIdx);
+  Result.Values['@packin'] := PackIn.Text;
+  Result.Values['@packout'] := PackOut.Text;
+  Result.Values['@unin'] := UnIn.Text;
+  Result.Values['@unout'] := UnOut.Text;
+  Result.Values['@anin'] := AnIn.Text;
+  Result.Values['@status'] := Status.Caption;
+  // the texts with line breaks go as objects
+  Result.AddObject('@log', TStringList.Create);
+  TStringList(Result.Objects[Result.Count - 1]).Text := Log.Text;
+  Result.AddObject('@report', TStringList.Create);
+  TStringList(Result.Objects[Result.Count - 1]).Text := AnReport.Text;
 end;
 
-procedure TMainForm.LoadState(const S: TState);
+procedure TMainForm.LoadState(S: TStringList);
 var
-  I: Integer;
-  F: TToolField;
+  I, J: Integer;
+  O: TObject;
+  V: string;
 begin
   FUpdating := True;
   try
-    Pages.ActivePageIndex := S.Page;
-    PackIn.Text := S.PackIn;
-    PackOut.Text := S.PackOut;
-    Extra.Text := S.Extra;
-    UnIn.Text := S.UnIn;
-    UnOut.Text := S.UnOut;
-    AnIn.Text := S.AnIn;
-    AnReport.Text := S.AnReport;
-    Log.Text := S.Log;
-    for I := 0 to High(Codecs) do
-      Codecs[I].Box.Checked := Pos(' ' + Codecs[I].Name + ' ', S.Ticked) > 0;
-    LevelBox.ItemIndex := S.Level;
-    DedupBox.ItemIndex := S.Dedup;
-    Threads.Value := S.Threads;
-    Depth.Value := S.Depth;
-    UnThreads.Value := S.UnThreads;
-    AdvToggle.Checked := S.Adv;
-    SplitEd.Text := S.Split;
-    AdvBox.Visible := S.Adv;
-    ThreadsAuto.Checked := S.ThreadsAuto;
-    UnThreadsAuto.Checked := S.UnThreadsAuto;
-    ToolBox.ItemIndex := S.ToolAct;
-    for F := Low(TToolField) to High(TToolField) do
-      ToolRows[F].Ed.Text := S.ToolText[F];
-    KeepBox.Checked := S.Keep;
+    for I := 0 to Keyed.Count - 1 do
+    begin
+      J := S.IndexOfName(Keyed[I]);
+      if J < 0 then
+        continue;
+      V := S.ValueFromIndex[J];
+      O := Keyed.Objects[I];
+      if O is TEdit then TEdit(O).Text := V
+      else if O is TYCheck then TYCheck(O).Checked := V = '1'
+      else if O is TYSeg then TYSeg(O).ItemIndex := StrToIntDef(V, 0)
+      else if O is TYNum then
+      begin
+        TYNum(O).Value := StrToIntDef(V, 0);
+        // its levels before the level (registered right after it)
+        if O = ZsAlgo then
+          AlgoRange(False);
+      end;
+    end;
+    SetPage(StrToIntDef(S.Values['@page'], 0));
+    PackIn.Text := S.Values['@packin'];
+    PackOut.Text := S.Values['@packout'];
+    UnIn.Text := S.Values['@unin'];
+    UnOut.Text := S.Values['@unout'];
+    AnIn.Text := S.Values['@anin'];
+    I := S.IndexOf('@log');
+    if I >= 0 then
+      Log.Text := TStringList(S.Objects[I]).Text;
+    I := S.IndexOf('@report');
+    if I >= 0 then
+      AnReport.Text := TStringList(S.Objects[I]).Text;
   finally
     FUpdating := False;
   end;
+  ShapeChange(nil);
   ToolActChange(nil);
 end;
 
@@ -1072,19 +1407,31 @@ var
 begin
   inherited CreateNew(TheOwner, 1);
   Caption := 'ytool';
-  Width := 840;
+  Color := cBg;
+  Font.Name := UiFontName;
+  Font.Size := UiFontSize;
+  Font.Color := cText;
+  Width := 1260;
   Height := 860;
-  // never taller than the screen's work area
+  Constraints.MinWidth := 1000;
+  Constraints.MinHeight := 640;
+  // never bigger than the screen's work area
+  if Width > Screen.WorkAreaWidth - 20 then
+    Width := Screen.WorkAreaWidth - 20;
   if Height > Screen.WorkAreaHeight - 40 then
     Height := Screen.WorkAreaHeight - 40;
   Position := poScreenCenter;
   ShowHint := True;
+  Application.HintColor := cHover;
+  Screen.HintFont.Color := cText;
+  Screen.HintFont.Name := UiFontName;
   AllowDropFiles := True;
   OnDropFiles := @FilesDropped;
   OnCloseQuery := @FormCloseQuery;
+  OnShow := @FormShow;
   Captured := TStringList.Create;
   Missing := TStringList.Create;
-  LevelArgList := TStringList.Create;
+  Keyed := TStringList.Create;
 
   // the language: the one chosen last time, or the system's
   Lang := SystemLang;
@@ -1114,8 +1461,23 @@ destructor TMainForm.Destroy;
 begin
   Captured.Free;
   Missing.Free;
-  LevelArgList.Free;
+  Keyed.Free;
   inherited Destroy;
+end;
+
+procedure TMainForm.FormShow(Sender: TObject);
+begin
+  // the size again, now scaled to the screen's DPI: never bigger than it
+  if Width > Screen.WorkAreaWidth - 20 then
+    Width := Screen.WorkAreaWidth - 20;
+  // (the title bar and frame are not in Height)
+  if Height > Screen.WorkAreaHeight - 70 then
+    Height := Screen.WorkAreaHeight - 70;
+  Left := Screen.WorkAreaLeft + (Screen.WorkAreaWidth - Width) div 2;
+  Top := Screen.WorkAreaTop + (Screen.WorkAreaHeight - Height - 30) div 2;
+  SetPage(PageIdx);
+  Application.QueueAsyncCall(@LaterLayout, 0);
+  DarkenNative(Self);
 end;
 
 procedure TMainForm.LangChange(Sender: TObject);
@@ -1141,23 +1503,35 @@ end;
 
 procedure TMainForm.Rebuild(Data: PtrInt);
 var
-  S: TState;
+  S: TStringList;
+  I: Integer;
 begin
   S := SaveState;
-  DisableAutoSizing;
   try
-    // the form still points at the old Pack button and focused control:
-    // let go of them before they are freed with Root
-    DefaultControl := nil;
-    ActiveControl := nil;
-    Root.Free;
-    StackTop := 0;
-    BuildAll;
-    LoadState(S);
-    Status.Caption := L(sReady);
+    DisableAutoSizing;
+    try
+      // the form still points at the old focused control: let go of it
+      // before it is freed with Root
+      ActiveControl := nil;
+      Root.Free;
+      Tabs := nil;
+      PackScroll := nil;
+      PackBody := nil;
+      FinalSeg := nil;
+      StackTop := 0;
+      BuildAll;
+      LoadState(S);
+      Status.Caption := L(sReady);
+    finally
+      EnableAutoSizing;
+    end;
   finally
-    EnableAutoSizing;
+    for I := 0 to S.Count - 1 do
+      S.Objects[I].Free;
+    S.Free;
   end;
+  DarkenNative(Self);
+  Application.QueueAsyncCall(@LaterLayout, 0);
   RefreshCommand;
 end;
 
@@ -1204,12 +1578,23 @@ begin
       Codecs[I].Box.Enabled := False;
       Codecs[I].Box.Hint := Codecs[I].Box.Hint + L(sNoLibrary);
     end;
+  // ytool's help marks zpaq-std "zsp*" when it has no zpaq-std: inside the
+  // full build, its library next to ytool-plugins
+  if not FileExists(YtoolPath) or (Missing.IndexOf('zsp') >= 0) then
+    FinalSeg.SetItemEnabled(2, False);
+end;
+
+// the text of an option field, '' when empty
+function Opt(E: TEdit): string;
+begin
+  Result := Trim(E.Text);
 end;
 
 function TMainForm.Args(Kind: TJobKind): TStringList;
 var
   I: Integer;
-  M: string;
+  M, S: string;
+  W: TStringList;
 begin
   Result := TStringList.Create;
   case Kind of
@@ -1223,20 +1608,107 @@ begin
             if M <> '' then M := M + '+';
             M := M + Codecs[I].Name;
           end;
+        // more codecs and plugins, by name, joined with +
+        S := StringReplace(StringReplace(Opt(MoreCodecs), ' ', '+', [rfReplaceAll]),
+          ',', '+', [rfReplaceAll]);
+        while Pos('++', S) > 0 do
+          S := StringReplace(S, '++', '+', [rfReplaceAll]);
+        if S <> '' then
+        begin
+          if M <> '' then M := M + '+';
+          M := M + S;
+        end;
         if M <> '' then
           Result.Add('-m' + M);
-        if DedupArgs[DedupBox.ItemIndex] <> '' then
-          Result.Add(DedupArgs[DedupBox.ItemIndex]);
-        if LevelArgList[LevelBox.ItemIndex] <> '' then
-          Result.Add(LevelArgList[LevelBox.ItemIndex]);
-        if Trim(SplitEd.Text) <> '' then
-          Result.Add('-chunk' + Trim(SplitEd.Text));
+        // repeated data
+        case DedupSeg.ItemIndex of
+          1: Result.Add('-dd');
+          2:
+            begin
+              Result.Add('-dd' + IntToStr(SrepMethod.Value));
+              if Opt(SrepParams) <> '' then Result.Add('-sp' + Opt(SrepParams));
+              if Opt(SrepSeed) <> '' then Result.Add('-seed' + Opt(SrepSeed));
+            end;
+          3:
+            begin
+              Result.Add('-ddo');
+              if Opt(OsrepParams) <> '' then Result.Add('-osp' + Opt(OsrepParams));
+            end;
+        end;
+        if DedupSeg.ItemIndex > 0 then
+        begin
+          if Opt(DedupMem) <> '' then Result.Add('-dm' + Opt(DedupMem));
+          if FullScan.Checked then Result.Add('-f');
+        end;
+        // final compression
+        case FinalSeg.ItemIndex of
+          1:
+            begin
+              S := '-l' + IntToStr(FlLevel.Value);
+              if FlX.Checked then S := S + 'x';
+              if not FlDict.IsAuto then S := S + ':d' + IntToStr(FlDict.Value) + 'mb';
+              if not FlOverlap.IsAuto then S := S + ':o' + IntToStr(FlOverlap.Value);
+              Result.Add(S);
+            end;
+          2:
+            if ZsMode.ItemIndex = 0 then
+            begin
+              S := '-zsp' + IntToStr(ZsLevel.Value);
+              if not ZsBlock.IsAuto then S := S + IntToStr(ZsBlock.Value);
+              Result.Add(S);
+            end
+            else
+            begin
+              // the level number does not count with :ma, the block does
+              S := '-zsp';
+              if not ZsBlock.IsAuto then S := S + '2' + IntToStr(ZsBlock.Value);
+              S := S + ':ma:' + ZsAlgo.Text;
+              if not ZsAlgoLevel.IsAuto then S := S + ':' + IntToStr(ZsAlgoLevel.Value);
+              Result.Add(S);
+            end;
+          3:
+            if Opt(ExProg) <> '' then
+              Result.Add('-e' + Opt(ExProg));
+        end;
+        if Opt(SplitEd) <> '' then
+          Result.Add('-chunk' + Opt(SplitEd));
+        // advanced
         if not ThreadsAuto.Checked then
           Result.Add('-t' + IntToStr(Threads.Value));
         if Depth.Value > 0 then
           Result.Add('-d' + IntToStr(Depth.Value));
-        if Trim(Extra.Text) <> '' then
-          Result.AddDelimitedText(Trim(Extra.Text), ' ', True);
+        if LowMem.ItemIndex > 0 then
+          Result.Add('-lm' + IntToStr(LowMem.ItemIndex));
+        if Priority.Value <> 3 then
+          Result.Add('-T' + IntToStr(Priority.Value));
+        if Opt(ScanBlock) <> '' then Result.Add('-c' + Opt(ScanBlock));
+        if Opt(Prefetch) <> '' then Result.Add('-p' + Opt(Prefetch));
+        if Opt(DecBlock) <> '' then Result.Add('-db' + Opt(DecBlock));
+        if Opt(PatchDiff) <> '' then Result.Add('-df' + Opt(PatchDiff));
+        if Opt(Rule) <> '' then Result.Add('-r' + Opt(Rule));
+        if Opt(XDir) <> '' then Result.Add('-x' + Opt(XDir));
+        if Opt(XFail) <> '' then Result.Add('-X' + Opt(XFail));
+        if Opt(CfgEd) <> '' then
+        begin
+          // several, separated by spaces: each its own -cfg
+          W := TStringList.Create;
+          try
+            W.Delimiter := ' ';
+            W.StrictDelimiter := True;
+            W.DelimitedText := Opt(CfgEd);
+            for S in W do
+              if Trim(S) <> '' then
+                if Copy(S, 1, 4) = '-cfg' then Result.Add(S) else Result.Add('-cfg' + S);
+          finally
+            W.Free;
+          end;
+        end;
+        if SkipVerify.Checked then Result.Add('-s');
+        if Optimise.Checked then Result.Add('-o');
+        if PatchAll.Checked then Result.Add('-pa');
+        if Verbose.Checked then Result.Add('-v');
+        if Opt(Extra) <> '' then
+          Result.AddDelimitedText(Opt(Extra), ' ', True);
         Result.Add(PackIn.Text);
         Result.Add(PackOut.Text);
       end;
@@ -1245,6 +1717,15 @@ begin
         Result.Add('decode');
         if not UnThreadsAuto.Checked then
           Result.Add('-t' + IntToStr(UnThreads.Value));
+        if UnPriority.Value <> 3 then
+          Result.Add('-T' + IntToStr(UnPriority.Value));
+        if Opt(UnDedupMem) <> '' then Result.Add('-dm' + Opt(UnDedupMem));
+        if Opt(UnPrefetch) <> '' then Result.Add('-p' + Opt(UnPrefetch));
+        if Opt(UnSrep) <> '' then Result.Add('-sp' + Opt(UnSrep));
+        if Opt(UnProg) <> '' then Result.Add('-e' + Opt(UnProg));
+        if UnVerbose.Checked then Result.Add('-v');
+        if Opt(UnExtra) <> '' then
+          Result.AddDelimitedText(Opt(UnExtra), ' ', True);
         Result.Add(UnIn.Text);
         Result.Add(UnOut.Text);
       end;
@@ -1301,17 +1782,15 @@ var
   I: Integer;
   K: TJobKind;
 begin
-  if FUpdating or (Cmd = nil) or (Pages = nil) then
+  if FUpdating or (Cmd = nil) or (Tabs = nil) or (ToolSeg = nil) then
     exit;
-  case Pages.ActivePageIndex of
+  case PageIdx of
     0: K := jkPack;
     1: K := jkUnpack;
     2: K := jkAnalyze;
   else
     K := jkTool;
   end;
-  if (K = jkTool) and (ToolBox = nil) then
-    exit;
   A := Args(K);
   try
     S := 'ytool';
@@ -1377,18 +1856,13 @@ begin
   RefreshCommand;
 end;
 
-procedure TMainForm.AdvToggleClick(Sender: TObject);
-begin
-  AdvBox.Visible := AdvToggle.Checked;
-end;
-
 procedure TMainForm.BrowseClick(Sender: TObject);
 var
   O: TOpenDialog;
   SD: TSaveDialog;
   Ed: TEdit;
 begin
-  case TButton(Sender).Tag of
+  case TYButton(Sender).Tag of
     1: Ed := PackIn;
     2: Ed := PackOut;
     3: Ed := UnIn;
@@ -1396,7 +1870,7 @@ begin
   else
     Ed := AnIn;
   end;
-  if TButton(Sender).Hint = 'save' then
+  if TYButton(Sender).HelpKeyword = 'save' then
   begin
     SD := TSaveDialog.Create(Self);
     try
@@ -1449,14 +1923,14 @@ begin
   F := FileNames[0];
   if SameText(ExtractFileExt(F), '.ytp') then
   begin
-    Pages.ActivePageIndex := 1;
+    SetPage(1);
     UnIn.Text := F;
   end
-  else if Pages.ActivePageIndex = 2 then
+  else if PageIdx = 2 then
     AnIn.Text := F
   else
   begin
-    Pages.ActivePageIndex := 0;
+    SetPage(0);
     PackIn.Text := F;
   end;
   RefreshCommand;
@@ -1497,12 +1971,12 @@ begin
       Proc.Terminate(1);
     exit;
   end;
-  if Pages.ActivePageIndex = 3 then
+  if PageIdx = 3 then
   begin
     StartTool;
     exit;
   end;
-  case Pages.ActivePageIndex of
+  case PageIdx of
     0: K := jkPack;
     1: K := jkUnpack;
   else
@@ -1641,9 +2115,7 @@ begin
     if Kind = jkAnalyze then
       AnReport.Clear;
     Bar.Position := 0;
-    Bar.Style := pbstNormal;
-    if Kind in [jkAnalyze, jkDetect, jkTool] then
-      Bar.Style := pbstMarquee;
+    Bar.Marquee := Kind in [jkAnalyze, jkDetect, jkTool];
     SetRunning(True);
     Proc.Execute;
     Timer.Enabled := True;
@@ -1661,7 +2133,8 @@ end;
 
 procedure TMainForm.SetRunning(R: Boolean);
 begin
-  Pages.Enabled := not R;
+  PageHost.Enabled := not R;
+  Tabs.Enabled := not R;
   CopyBtn.Enabled := not R;
   DetectBtn.Enabled := not R;
   LangBox.Enabled := not R;
@@ -1773,8 +2246,8 @@ begin
     FUpdating := True;
     for J := 0 to High(Codecs) do
       Codecs[J].Box.Checked := False;
-    DedupBox.ItemIndex := 0;
-    LevelBox.ItemIndex := 0;
+    DedupSeg.ItemIndex := 0;
+    FinalSeg.ItemIndex := 0;
     for I := 0 to W.Count - 1 do
     begin
       if Copy(W[I], 1, 2) = '-m' then
@@ -1784,21 +2257,25 @@ begin
           Codecs[J].Box.Checked := Pos('+' + Codecs[J].Name + '+', M) > 0;
       end
       else if W[I] = '-dd' then
-        DedupBox.ItemIndex := 1
+        DedupSeg.ItemIndex := 1
       else if W[I] = '-ddo' then
-        DedupBox.ItemIndex := 2
-      else if Copy(W[I], 1, 2) = '-l' then
-        for J := 1 to High(LevelArgs) do
-          if LevelArgs[J] = W[I] then
-            LevelBox.ItemIndex := J;
+        DedupSeg.ItemIndex := 3
+      else if (Length(W[I]) = 4) and (Copy(W[I], 1, 3) = '-dd') and (W[I][4] in ['1' .. '5']) then
+      begin
+        DedupSeg.ItemIndex := 2;
+        SrepMethod.Value := Ord(W[I][4]) - Ord('0');
+      end
+      else if (Copy(W[I], 1, 2) = '-l') and (Length(W[I]) > 2) and (W[I][3] in ['0' .. '9']) then
+      begin
+        FinalSeg.ItemIndex := 1;
+        FlLevel.Value := StrToIntDef(Copy(W[I], 3, 2), 5);
+      end;
     end;
-    if (LevelBox.ItemIndex = 0) and (Pos(' -l', Line) > 0) then
-      LevelBox.ItemIndex := 2;
   finally
     FUpdating := False;
     W.Free;
   end;
-  RefreshCommand;
+  ShapeChange(nil);
 end;
 
 procedure TMainForm.EndJob(ExitCode: Integer);
@@ -1810,7 +2287,7 @@ begin
   Kind := Job;
   Job := jkNone;
   FreeAndNil(Proc);
-  Bar.Style := pbstNormal;
+  Bar.Marquee := False;
   SetRunning(False);
   if Cancelled then
   begin
