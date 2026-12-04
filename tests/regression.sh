@@ -407,7 +407,7 @@ fi
 # -tabc/-t0/-t-1 corrian con 1 hilo sin decir nada y -t9999 creaba 9999 hilos;
 # "ytool precomp" o "replace a b" mostraban la ayuda con exit 0. Y una opcion
 # mala fallaba despues de abrir la salida: un archivo existente se perdia
-# (un -m desconocido, hasta 0.9.9h).
+# (un -m desconocido o un valor malo en sus opciones, hasta 0.9.9h).
 if [ -x "$XTOOL" ]; then
   TT="$WORK/opt-t"; mkdir -p "$TT"; ok=1
   for t in abc 0 -1 2.5; do
@@ -422,17 +422,24 @@ if [ -x "$XTOOL" ]; then
   echo guardar > "$TT/keep"
   "$XTOOL" precomp -mzlib -tabc "$CORPUS/20_zlib_streams.bin" "$TT/keep" >/dev/null 2>&1
   "$XTOOL" decode -t0 "$TT/x.ytp" "$TT/keep" >/dev/null 2>&1
-  # 0.9.9h: un -m desconocido tambien (se veia recien en Encode)
-  "$XTOOL" precomp -mzlib+noexiste "$CORPUS/20_zlib_streams.bin" "$TT/keep" >"$TT/l" 2>&1 && ok=0
+  # 0.9.9h: -m se revisa antes de abrir la salida. Sin ningun metodo conocido
+  # cancela; un metodo u opcion desconocidos, o un valor malo (-mzlib:lx, que
+  # antes era un EConvertError con la salida ya abierta), se saltan con aviso.
+  "$XTOOL" precomp -mnoexiste "$CORPUS/20_zlib_streams.bin" "$TT/keep" >"$TT/l" 2>&1 && ok=0
   grep -q "Method 'noexiste' not found" "$TT/l" || ok=0
   [ "$(cat "$TT/keep" 2>/dev/null)" = guardar ] || ok=0
+  "$XTOOL" precomp -mzlib+noexiste:x -mzlib:lx,noexiste "$CORPUS/20_zlib_streams.bin" "$TT/m.ytp" >"$TT/l" 2>&1 || ok=0
+  grep -q "method 'noexiste' not found, skipped" "$TT/l" || ok=0
+  grep -q "option 'lx' has a bad value, skipped" "$TT/l" || ok=0
+  grep -q "unknown option 'noexiste', skipped" "$TT/l" || ok=0
+  "$XTOOL" decode "$TT/m.ytp" "$TT/m.bin" >/dev/null 2>&1 && cmp -s "$TT/m.bin" "$CORPUS/20_zlib_streams.bin" || ok=0
   for c in precomp decode analyze extract execute "replace a b" "find a" "erase a" "generate a b"; do
     "$XTOOL" $c >/dev/null 2>&1 && ok=0
   done
   "$XTOOL" >/dev/null 2>&1 || ok=0
   "$XTOOL" precomp -h >/dev/null 2>&1 || ok=0
   if [ $ok = 1 ]; then
-    echo "-- -t validado (y tope con nota), opcion mala no borra la salida, orden sin archivos sale con 1: ok --"; pass=$((pass+1))
+    echo "-- -t validado (y tope con nota), opcion mala no borra la salida, -m desconocido se salta con aviso, orden sin archivos sale con 1: ok --"; pass=$((pass+1))
   else echo "-- *** -t / orden sin archivos: comportamiento equivocado *** --"; fail=$((fail+1)); fi
 fi
 
@@ -1039,7 +1046,7 @@ fi
 #   2. El output de srep no era reproducible (clave VMAC aleatoria). Con -seed
 #      dos corridas tienen que dar el MISMO .ytp; sin eso no se puede fijar un
 #      archivo por hash ni comparar dos builds.
-if [ -x "$XTOOL" ] && [ -f "$XDIR/srep64" -o -f "$XDIR/srep" -o -f "$XDIR/srep.exe" ]; then
+if [ -x "$XTOOL" ] && [ -f "$XDIR/srep64" -o -f "$XDIR/srep" -o -f "$XDIR/srep32" -o -f "$XDIR/srep.exe" ]; then
   SEED="$(printf 'ab%.0s' $(seq 1 32))"
   SP1="$WORK/rep1.ytp"; SP2="$WORK/rep2.ytp"; SPR="$WORK/rep.out"
   if "$XTOOL" precomp -mzlib -dd3 -seed"$SEED" "$CORPUS/23_dup_streams.bin" "$SP1" >/dev/null 2>&1 \
@@ -1065,6 +1072,17 @@ if [ -x "$XTOOL" ] && [ -f "$XDIR/srep64" -o -f "$XDIR/srep" -o -f "$XDIR/srep.e
     fail=$((fail+1))
   else
     echo "-- srep: -dd9 rechazado --"
+  fi
+  # -sp: hasta 0.9.9h pasaba todo a srep; -spindex= daba exit 0 y un .ytp que
+  # no se decodifica, -spm3 un index-LZ que no pasa por el pipe. Ahora se
+  # saltan con aviso y lo permitido (-spl32) sigue llegando.
+  SPX="$WORK/sp.ytp"
+  if "$XTOOL" precomp -mzlib -dd3 -spl32:index=x.idx:m3:t2 "$CORPUS/23_dup_streams.bin" "$SPX" > "$WORK/sp.log" 2>&1 \
+     && [ "$(grep -c 'is not allowed here' "$WORK/sp.log")" = 3 ] \
+     && "$XTOOL" decode "$SPX" "$SPR" >/dev/null 2>&1 && cmp -s "$CORPUS/23_dup_streams.bin" "$SPR"; then
+    echo "-- srep: -sp salta las opciones peligrosas con aviso y el .ytp se decodifica --"
+  else
+    echo "-- srep: *** -sp: opciones peligrosas no filtradas o round-trip roto *** --"; fail=$((fail+1))
   fi
   # srep que falla: hasta 2026-11-26 ytool no miraba su codigo de salida y
   # dejaba un .ytp roto con exit 0. Un srep falso (exit 4, mensaje en stderr)

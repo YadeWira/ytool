@@ -96,10 +96,19 @@ begin
     PtrInt(ErrH));
 end;
 
-procedure Init(const Filename: String);
+procedure Init(const Filename: String; const Filename32: String = '');
 begin
   Lib := TLibImport.Create;
   Lib.LoadLib(ExpandPath(Filename, True));
+  // 0.9.9h: srep-builds' 32-bit library is libsrep32.so / srep-x86.dll; it
+  // had to be renamed
+  if not Lib.Loaded and (Filename32 <> '') and
+    FileExists(ExpandPath(Filename32, True)) then
+  begin
+    Lib.Free;
+    Lib := TLibImport.Create;
+    Lib.LoadLib(ExpandPath(Filename32, True));
+  end;
   if not Lib.Loaded then
     exit;
   @srep_run := Lib.GetProcAddr('srep_run');
@@ -107,7 +116,8 @@ begin
   DLLLoaded := Assigned(srep_run) and Assigned(srep_version);
   if DLLLoaded then
   begin
-    RegisterInProcess(['srep', 'srep64', 'srep.exe', 'srep64.exe'], @Run);
+    RegisterInProcess(['srep', 'srep64', 'srep.exe', 'srep64.exe', 'srep32',
+      'srep-x86.exe'], @Run);
 {$IFDEF UNIX}
     // srep now writes into ytool's own pipes: a reader that goes away must
     // be a write error, not a signal that ends ytool
@@ -119,9 +129,9 @@ end;
 initialization
 
 {$IFDEF UNIX}
-Init(PluginsPath + 'libsrep.so');
+Init(PluginsPath + 'libsrep.so'{$IFDEF CPU32}, PluginsPath + 'libsrep32.so'{$ENDIF});
 {$ELSE}
-Init(PluginsPath + 'srep.dll');
+Init(PluginsPath + 'srep.dll'{$IFDEF CPU32}, PluginsPath + 'srep-x86.dll'{$ENDIF});
 {$ENDIF}
 
 finalization

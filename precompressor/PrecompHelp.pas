@@ -121,7 +121,7 @@ begin
   WriteLine('  Also plugins (.ini, .dll/.so, programs) from ytool''s folder, by name.');
 
   HelpSection('Scanning');
-  HelpOption('-m<codecs>', 'codecs to use');
+  HelpOption('-m<codecs>', 'codecs to use (-mzlib+zstd, -mzstd:l19); an unknown one is skipped with a warning');
   HelpOption('-d#', 'depth: also scan inside unpacked streams', '0');
   HelpOption('-c#', 'how much of the input is scanned at a time', '16mb');
   HelpOption('-r<a>=<b>', 'process the streams codec a finds with codec b');

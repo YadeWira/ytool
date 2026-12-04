@@ -165,8 +165,10 @@ type
 const
 {$IFDEF MSWINDOWS}
   SREPEXE64 = 'srep64.exe';
+  SREPEXE32 = 'srep-x86.exe';
 {$ELSE}
   SREPEXE64 = 'srep64';
+  SREPEXE32 = 'srep32';
 {$ENDIF}
 
 const
@@ -305,25 +307,174 @@ begin
   Insert(PrecompLZIP.Codec, Codecs, Length(Codecs));
 end;
 
-// 0.9.9h: an unknown -m was found only in Encode (CodecInit), after the
-// output had been opened: an existing file given as the output was lost.
-// Same test, before anything is opened.
-procedure CheckMethods(const Method: String);
+// The options each built-in codec reads from -m<codec>:<option>, one letter
+// and its value: # an integer (StrToInt), $ a size (ConvertToBytes), * any.
+// A codec not listed (INI, DLL and EXE plugins) takes whatever it is given.
+// Keep in step with each codec's Init and Parse.
+const
+  CodecOptionSpecs: array [0 .. 22] of array [0 .. 1] of String = (
+    ('zlib', 'l#w#'), ('libdeflate', 'l#'), ('preflate', ''), ('png', ''),
+    ('lz4', 's$a#b#'), ('lz4hc', 'l#s$b#'), ('lz4f', 'l#s$d#b#'),
+    ('lzo1x', 'v*l#s$'), ('lzo2a', 'v*s$'), ('lzo1c', 'v*s$'),
+    ('zstd', 'l#s$f$w#b#'), ('flac', 'l#'), ('wavpack', ''), ('pja', ''),
+    ('brunsli', ''), ('lzma', ''), ('lzip', ''),
+    ('lzna', 'l#s$w#n#t#b#c*'), ('kraken', 'l#s$w#n#t#b#c*'),
+    ('mermaid', 'l#s$w#n#t#b#c*'), ('selkie', 'l#s$w#n#t#b#c*'),
+    ('hydra', 'l#s$w#n#t#b#c*'), ('leviathan', 'l#s$w#n#t#b#c*'));
+
+// 0.9.9h: -m was checked only in Encode (CodecInit), after the output had
+// been opened, and a bad option value (-mzlib:lx) failed there too: an
+// existing file given as the output was lost. Checked here, before anything
+// is opened. Wira's rule: a method or option that is not known is skipped
+// with a warning; if no method is left, precomp stops.
+function CheckMethods(const Method: String): String;
 var
-  I, X: Integer;
+  I, X, K, N: Integer;
   List: TStringDynArray;
+  Head, Tail, Spec, V, Kept, Bad: String;
+  Parts, Opts: TArray<String>;
+  OkValue: Boolean;
 begin
+  Result := Method;
+  if Method = '' then
+    exit;
   RegisterCodecs;
   for X := Low(Codecs) to High(Codecs) do
     for I := Low(Codecs[X].Names) to High(Codecs[X].Names) do
       Insert(Codecs[X].Names[I], List, Length(List));
-  I := 0;
-  while PrecompGetCodec(PChar(Method), I, False) <> '' do
+  // codec/depth-codec: only the first part names this level's methods
+  I := System.Pos(SPrecompSep4, Method);
+  if I > 0 then
   begin
-    if IndexText(PrecompGetCodec(PChar(Method), I, False), List) < 0 then
-      raise Exception.CreateFmt(SPrecompError1,
-        [PrecompGetCodec(PChar(Method), I, False)]);
-    Inc(I);
+    Head := Copy(Method, 1, I - 1);
+    Tail := Copy(Method, I, MaxInt);
+  end
+  else
+  begin
+    Head := Method;
+    Tail := '';
+  end;
+  Result := '';
+  Bad := '';
+  Parts := Head.Split([SPrecompSep1]);
+  for X := Low(Parts) to High(Parts) do
+  begin
+    Opts := Parts[X].Split([SPrecompSep2]);
+    if (Length(Opts) = 0) or (Opts[0] = '') then
+      continue;
+    if IndexText(Opts[0], List) < 0 then
+    begin
+      if Bad = '' then
+        Bad := Opts[0];
+      WriteLine(Format('warning: method ''%s'' not found, skipped', [Opts[0]]));
+      continue;
+    end;
+    Kept := Opts[0];
+    Spec := #0;
+    for I := Low(CodecOptionSpecs) to High(CodecOptionSpecs) do
+      if SameText(CodecOptionSpecs[I][0], Opts[0]) then
+        Spec := CodecOptionSpecs[I][1];
+    for I := Succ(Low(Opts)) to High(Opts) do
+    begin
+      if (Spec = #0) or (Opts[I] = '') or
+        FileExists(ExpandPath(PluginsPath + Opts[I], True)) then
+      begin
+        if Opts[I] <> '' then
+          Kept := Kept + SPrecompSep2 + Opts[I];
+        continue;
+      end;
+      K := System.Pos(LowerCase(Opts[I][1]), Spec);
+      // (a file next to ytool is a resource, a dictionary: RegisterResources)
+      // the letter must be in the spec as a letter, not as a value marker
+      while (K > 0) and not Odd(K) do
+        K := PosEx(LowerCase(Opts[I][1]), Spec, K + 1);
+      if K = 0 then
+      begin
+        WriteLine(Format('warning: %s: unknown option ''%s'', skipped',
+          [Opts[0], Opts[I]]));
+        continue;
+      end;
+      V := Copy(Opts[I], 2, MaxInt);
+      case Spec[K + 1] of
+        '#':
+          OkValue := TryStrToInt(V, N);
+        '$':
+          try
+            OkValue := (V <> '') and (ConvertToBytes(V) >= 0);
+          except
+            OkValue := False;
+          end;
+      else
+        OkValue := True;
+      end;
+      if not OkValue then
+      begin
+        WriteLine(Format('warning: %s: option ''%s'' has a bad value, skipped',
+          [Opts[0], Opts[I]]));
+        continue;
+      end;
+      Kept := Kept + SPrecompSep2 + Opts[I];
+    end;
+    if Result <> '' then
+      Result := Result + SPrecompSep1;
+    Result := Result + Kept;
+  end;
+  if Result = '' then
+    raise Exception.CreateFmt(SPrecompError1, [Bad]);
+  Result := Result + Tail;
+end;
+
+// 0.9.9h: -sp<options> went to srep as they were. Some make a .ytp that
+// does not decode, with exit 0 (-spindex=: the index goes to another file;
+// -spm3: index-LZ, which decodes only by seeking, not through ytool's pipe),
+// and others take over what ytool sets (-t, -temp=, --seed). Allowed: what
+// tunes matching, memory and checksums (srep 3.99's -h); the rest is skipped
+// with a warning, as an unknown -m is.
+function SrepOptions(const Cfg: String): String;
+const
+  Allowed: array [0 .. 18] of String = ('l', 'c', 'a', 'ia-', 'b', 's',
+    'dh', 'dc', 'dl', 'd', 'mem', 'vmfile=', 'vmblock=', 'hash=', 'hash-',
+    'mmap', 'slp', 'v', 'pc');
+var
+  List: TStringDynArray;
+  I, J: Integer;
+  Ok: Boolean;
+begin
+  Result := '';
+  if Cfg = '' then
+    exit;
+  List := DecodeStr(ReplaceText(Cfg, SPrecompSep3, SPrecompSep2), SPrecompSep2);
+  for I := Low(List) to High(List) do
+  begin
+    if List[I] = '' then
+      continue;
+    Ok := False;
+    for J := Low(Allowed) to High(Allowed) do
+      if List[I].StartsWith(Allowed[J]) then
+      begin
+        Ok := True;
+        // -mem and -mmap are allowed, -m<anything else> is srep's method
+        // (ytool's -dd#); -d<N> is a dictionary size, -d alone decompresses;
+        // -s<N> is a size, -s/-s+/-s- only progress (harmless, allowed)
+        if (Allowed[J] = 'd') and ((Length(List[I]) = 1) or
+          not CharInSet(List[I][2], ['0' .. '9'])) then
+          Ok := False;
+        // -v, -v0..2 is verbosity; -verify... is not
+        if (Allowed[J] = 'v') and (Length(List[I]) > 1) and
+          not CharInSet(List[I][2], ['0' .. '9']) then
+          Ok := False;
+        break;
+      end;
+    if Ok then
+    begin
+      if Result <> '' then
+        Result := Result + SPrecompSep2;
+      Result := Result + List[I];
+    end
+    else
+      WriteLine(Format('warning: -sp: srep option ''-%s'' is not allowed ' +
+        'here (it can make a file that does not decode, or ytool sets it), ' +
+        'skipped', [List[I]]));
   end;
 end;
 
@@ -466,7 +617,8 @@ begin
               end
               else
                 WriteLine(Format('%s: -dd%s needs "%s" next to ytool; using ' +
-                  'in-memory dedup (-dd).', ['warning', S.Substring(1), SREPEXE]));
+                  'in-memory dedup (-dd).', ['warning', S.Substring(1),
+                  SREPEXE{$IFDEF CPU32} + '" or "' + SREPEXE32{$ENDIF}]));
             end;
           end;
         'f':
@@ -569,7 +721,7 @@ begin
       else
         case S[1] of
           'p':
-            SrepCfg := S.Substring(1).ToLower;
+            SrepCfg := SrepOptions(S.Substring(1).ToLower);
         end;
       Inc(I);
     end;
@@ -744,7 +896,7 @@ begin
   end;
   if VERBOSE or EXTRACT then
     Options.Threads := 1;
-  CheckMethods(Options.Method);
+  Options.Method := CheckMethods(Options.Method);
 end;
 
 procedure Parse(ParamArg: TArray<string>; out Options: TDecodeOptions);
@@ -777,7 +929,7 @@ begin
     Options.DedupSysMem := Max(0, Round(ExpParse.Evaluate(S)));
     if B then
       Options.DedupSysMem := -Options.DedupSysMem;
-    SrepCfg := ArgParse.AsString('-sp', 0, '').ToLower;
+    SrepCfg := SrepOptions(ArgParse.AsString('-sp', 0, '').ToLower);
     OsrepCfg := ArgParse.AsString('-osp', 0, '');
     // -seed<hex>: semilla fija para srep. Se valida aca y no alla porque srep
     // ignora en silencio una semilla malformada (vuelve a la aleatoria), y
@@ -4751,6 +4903,13 @@ PrecompFunctions.AddResourceEx := PrecompAddResourceEx;
 {$IFDEF CPU64}
 if FileExists(ExpandPath(PluginsPath + SREPEXE64, True)) then
   SREPEXE := SREPEXE64;
+{$ENDIF}
+// 0.9.9h: srep-builds names its 32-bit program srep32 (Linux) and
+// srep-x86.exe (Windows); they had to be renamed to srep / srep.exe.
+{$IFDEF CPU32}
+if not FileExists(ExpandPath(PluginsPath + SREPEXE, True)) and
+  FileExists(ExpandPath(PluginsPath + SREPEXE32, True)) then
+  SREPEXE := SREPEXE32;
 {$ENDIF}
 
 finalization
