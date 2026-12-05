@@ -60,14 +60,16 @@ Linux: una carpeta con subcarpetas vuelve idéntica (`diff -r`). Pero no está a
   Una carpeta de entrada vacía da "No file name specified".
 - **Windows:** sin probar (Wira lo ve como "solo archivos").
 
-Como el formato de carpeta viaja dentro del `.ytp`, **hay que rediseñarlo antes de congelar**:
+Hecho desde entonces: 0.9.9f acepta `\` y `/` en los nombres y rechaza rutas absolutas o con `..`
+(`SafeRelativeName`, con prueba en la suite); 0.9.9i marca el `.ytp` de carpeta en la cabecera
+(recurso `ytool:folder`), `decode` crea la carpeta de salida, un `.ytp` de un archivo guarda su nombre
+(`ytool:name`) para escribirlo dentro de una carpeta existente, y el progreso cuenta el total de la carpeta.
 
-- una marca en la cabecera (archivo o carpeta);
-- nombres en UTF-8 con `/` como separador;
+Lo que falta, y como viaja dentro del `.ytp` **hay que hacerlo antes de congelar**:
+
+- nombres en UTF-8 definidos (hoy, lo que dé el sistema; los no ASCII no son portables);
 - entradas para carpetas vacías;
-- fecha de modificación y atributos básicos;
-- que `decode` cree la carpeta de salida si no existe y que se niegue a escribir fuera de ella
-  (rutas con `..` o absolutas en un `.ytp` dañado o malicioso).
+- fecha de modificación y atributos básicos.
 
 **Multi-archivo (pedido de Wira, 2026-11-27):** `precomp` acepta varias entradas, archivos y carpetas
 mezclados (`ytool precomp a.bin b.iso carpeta/ salida.ytp`, y comodines `*.pak`), en un solo `.ytp`.

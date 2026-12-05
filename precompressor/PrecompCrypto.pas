@@ -102,6 +102,13 @@ var
 begin
   Result := False;
   X := GetBits(StreamInfo^.Option, 0, 3);
+  // CryptoScan2 hands over the stream as it is (NewSize = OldSize, same bytes).
+  // A stream reassigned here (-rxor) after another codec failed holds that
+  // codec's output instead: decrypting it would store something Restore cannot
+  // turn back into the original, and decode would fail. Leave it as it is.
+  if (StreamInfo^.NewSize <> StreamInfo^.OldSize) or
+    not CompareMem(OldInput, NewInput, StreamInfo^.OldSize) then
+    exit;
   Res := 0;
   if not Funcs^.GetResource(StreamInfo^.Resource, nil, @Res) then
     exit;

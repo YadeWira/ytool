@@ -155,7 +155,7 @@ const
     ('.ytp file to unpack (or drop it on the window)', 'Archivo .ytp a desempaquetar (o arrástralo a la ventana)',
      'Arquivo .ytp para desempacotar (ou arraste-o para a janela)', 'Файл .ytp для распаковки (или перетащите в окно)'),
     // sUnOut
-    ('Save the original as', 'Guardar el original como', 'Salvar o original como', 'Сохранить оригинал как'),
+    ('Save the original as (or a folder)', 'Guardar el original como (o una carpeta)', 'Salvar o original como (ou uma pasta)', 'Сохранить оригинал как (или в папку)'),
     // sOptions
     (' Options ', ' Opciones ', ' Opções ', ' Параметры '),
     // sAnIn
