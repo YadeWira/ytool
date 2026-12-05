@@ -107,8 +107,14 @@ begin
   end;
   if done = Size then
     H := dynlibs.LoadLibrary('/proc/self/fd/' + IntToStr(fd));
-  // the mapping keeps the image; the descriptor is no longer needed
-  fpClose(cint(fd));
+  // The descriptor of a loaded library stays open for the life of the
+  // process. Closed, the next library got the same number, so the same path
+  // /proc/self/fd/<n>, and dlopen, which matches a library already loaded by
+  // its path, returned the first one: with -zsp (zpaq-std loaded first)
+  // preflate got zpaq-std's handle, found no preflate_decode, and did
+  // nothing (0 of 124 streams on a zip; 0.9.9g to 0.9.9i, full build).
+  if H = NilHandle then
+    fpClose(cint(fd));
   Result := H <> NilHandle;
 end;
 {$ENDIF}

@@ -39,6 +39,12 @@ const
   Z_MINSIZE = 128;
   Z_BLKSIZE = 512;
   P_HIFSIZE = 1048576;
+  // A stream up to this size (packed or unpacked) tries the levels in one fixed order (ZFixed)
+  // instead of each thread's own most-recently-used order: a small stream
+  // that several levels rebuild alike kept whichever its thread tried first,
+  // so with -t>1 the .ytp changed a few bytes from run to run (measured:
+  // level 21 or 23 on 37-43 byte streams). Small streams cost little to try.
+  Z_FIXEDMAX = 4096;
 
 var
   SOList: array of array [0 .. CODEC_COUNT - 1] of TSOList;
@@ -55,6 +61,25 @@ var
   Scan2SI: TArray<PStrInfo2>;
   // [instance][level]: libdeflate compressors, allocated when first used
   LDComp: array of array [0 .. LD_MAXLEVEL] of Pointer;
+  // [codec]: the starting order of SOList, the same for every thread
+  ZFixed: array [0 .. CODEC_COUNT - 1] of TArray<Integer>;
+
+// the next level to try: ZFixed for a small stream, else the thread's list
+function NextLevel(Instance, Codec: Integer; Fixed: Boolean;
+  var FI, Level: Integer): Boolean;
+begin
+  if Fixed then
+  begin
+    Result := FI < Length(ZFixed[Codec]);
+    if Result then
+    begin
+      Level := ZFixed[Codec][FI];
+      Inc(FI);
+    end;
+  end
+  else
+    Result := SOList[Instance][Codec].Get(Level) >= 0;
+end;
 
 function LDCompressor(Instance, Level: Integer): Pointer;
 begin
@@ -381,6 +406,17 @@ begin
           end;
         end;
       end;
+    for Y := Low(ZFixed) to High(ZFixed) do
+    begin
+      SetLength(ZFixed[Y], 0);
+      if Length(SOList) > 0 then
+      begin
+        SOList[0, Y].Index := 0;
+        while SOList[0, Y].Get(I) >= 0 do
+          Insert(I, ZFixed[Y], Length(ZFixed[Y]));
+        SOList[0, Y].Index := 0;
+      end;
+    end;
   end
   else
     Result := False;
@@ -698,6 +734,8 @@ var
   Res1, Res2: Integer;
   L, M: Integer;
   I, J: Integer;
+  FI: Integer;
+  Fixed: Boolean;
   X: Integer;
   ZStream: z_streamp;
   Verified: Boolean;
@@ -714,7 +752,10 @@ begin
       begin
         Buffer := Funcs^.Allocator(Instance, Z_WORKMEM);
         SOList[Instance][ZLIB_CODEC].Index := 0;
-        while SOList[Instance][ZLIB_CODEC].Get(I) >= 0 do
+        Fixed := (StreamInfo^.OldSize <= Z_FIXEDMAX) or
+          (StreamInfo^.NewSize <= Z_FIXEDMAX);
+        FI := 0;
+        while NextLevel(Instance, ZLIB_CODEC, Fixed, FI, I) do
         begin
           L := I div 10;
           M := I mod 10;
@@ -803,7 +844,10 @@ begin
         Res2 := libdeflate_deflate_compress_bound(nil, StreamInfo^.NewSize);
         Buffer := Funcs^.Allocator(Instance, Res2);
         SOList[Instance][LIBDEFLATE_CODEC].Index := 0;
-        while SOList[Instance][LIBDEFLATE_CODEC].Get(I) >= 0 do
+        Fixed := (StreamInfo^.OldSize <= Z_FIXEDMAX) or
+          (StreamInfo^.NewSize <= Z_FIXEDMAX);
+        FI := 0;
+        while NextLevel(Instance, LIBDEFLATE_CODEC, Fixed, FI, I) do
         begin
           if (StreamInfo^.Status = TStreamStatus.Database) and
             (GetBits(StreamInfo^.Option, 3, 7) <> I) then

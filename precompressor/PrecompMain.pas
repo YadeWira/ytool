@@ -294,14 +294,52 @@ var
   Stopwatch: TStopwatch;
   ThrPty: TThreadPriority = TThreadPriority.tpNormal;
 
+// -e's program and its options: up to ".exe" (xtool's form, with spaces in
+// the name), else up to the first space. 0.9.9j: it took everything up to
+// ".exe" only, and a name without it ("xz", any program on Linux) became its
+// first three letters, not found, and -e was dropped without a word.
 function ExtractExec(S: String): String;
+var
+  I: Integer;
 begin
-  Result := S.Substring(0, Pos('.exe', S) + 3);
+  S := Trim(S);
+  I := Pos('.exe', LowerCase(S));
+  if I > 0 then
+    exit(Copy(S, 1, I + 3));
+  I := Pos(' ', S);
+  if I > 0 then
+    Result := Copy(S, 1, I - 1)
+  else
+    Result := S;
 end;
 
 function ExtractParams(S: String): String;
 begin
-  Result := S.Substring(Pos('.exe', S) + 4);
+  S := Trim(S);
+  Result := Trim(Copy(S, Length(ExtractExec(S)) + 1, MaxInt));
+end;
+
+// The program -e names, with its path: next to ytool (as before), as given,
+// or in PATH. '' when it is nowhere.
+function FindExec(S: String): String;
+var
+  Exe: String;
+begin
+  Result := '';
+  Exe := ExtractExec(S);
+  if Exe = '' then
+    exit;
+  if FileExists(ExpandPath(PluginsPath + Exe, True)) then
+    exit(ExpandPath(PluginsPath + Exe, True));
+  if (ExtractFilePath(Exe) <> '') and FileExists(Exe) then
+    exit(ExpandFileName(Exe));
+  Result := FileSearch(Exe, GetEnvironmentVariable('PATH'));
+{$IFDEF MSWINDOWS}
+  if Result = '' then
+    Result := FileSearch(Exe + '.exe', GetEnvironmentVariable('PATH'));
+{$ENDIF}
+  if Result <> '' then
+    Result := ExpandFileName(Result);
 end;
 
 procedure PrintHelp;
@@ -941,8 +979,13 @@ begin
       not ForceDirectories(Options.ExtractDir) then
       raise Exception.CreateFmt('cannot create the folder %s', [Options.ExtractDir]);
     EXTCOMP := ArgParse.AsString('-e');
-    if FileExists(ExpandPath(PluginsPath + ExtractExec(EXTCOMP), True)) then
+    if EXTCOMP <> '' then
+    begin
+      if FindExec(EXTCOMP) = '' then
+        raise Exception.CreateFmt('-e: the program %s is not next to ytool ' +
+          'nor in PATH', [ExtractExec(EXTCOMP)]);
       COMPRESS := 2;
+    end;
     // 0.9.9g: -zsp[level[block]], zpaq-std as the final compressor (COMPRESS
     // = 3): its level 0-5 (bare -zsp: 2), and a second number, the block,
     // 2^n MiB (0-11), as zpaq-std's -m. Threads: ytool's -t.
@@ -972,8 +1015,13 @@ begin
       if not ZpaqStdLib.Available then
         raise Exception.CreateFmt('-zsp needs zpaq-std''s library, %s, next to ytool',
           [ZPAQSTD_LIB]);
+      // 32 bits: zpaq-std runs in ytool's own address space (under 4 GB) and
+      // takes about 250 MB a thread on top of ytool's own. With 32 threads it
+      // ran out of memory now and then (texture.pak, 154 MB, all codecs: 2.9
+      // GB alone; 4 runs at once failed); with 8 too, at times. 4 passed
+      // every time (2.4 GB), at a cost: 62 s against 39 s with 32.
       ZSPARGS := Format('c -m%s%s -t%d', [S, IfThen(A <> '', ' -ma:' + A, ''),
-        Options.Threads]);
+        {$IFDEF CPU32}Min(Options.Threads, 4){$ELSE}Options.Threads{$ENDIF}]);
       COMPRESS := 3;
     end
     else if (COMPRESS = 1) and (EXTCOMP <> '') then
@@ -4870,7 +4918,14 @@ var
   LInput, LOutput: TStream;
   LCache: TStream;
   I64: Int64;
+  // what -e's program or zpaq-std writes on its stderr, for the error below
+  FinalErr: TStringStream;
+  FinalOk: Boolean;
+  FinalExit: Integer;
 begin
+  FinalErr := nil;
+  FinalOk := True;
+  FinalExit := 0;
   RegisterCodecs;
   if Output is TBufferedStream then
     NULLOUT := TBufferedStream(Output).Instance is TNullStream;
@@ -4921,18 +4976,19 @@ begin
           end;
         2:
           begin
+            FinalErr := TStringStream.Create('');
             LOutput := TBufferedStream.Create
-              (TProcessStream.Create(ExpandPath(PluginsPath +
-              ExtractExec(EXTCOMP), True), ExtractParams(EXTCOMP),
-              GetCurrentDir, nil, Output), False, YTOOL_BSIZE);
+              (TProcessStream.Create(FindExec(EXTCOMP), ExtractParams(EXTCOMP),
+              GetCurrentDir, nil, Output, FinalErr), False, YTOOL_BSIZE);
             TProcessStream(TBufferedStream(LOutput).Instance).Execute;
           end;
         3:
           begin
             // zpaq-std in this process (ZpaqStdLib), through the same pipes
+            FinalErr := TStringStream.Create('');
             LOutput := TBufferedStream.Create
               (TProcessStream.Create(ZPAQSTD_EXE, ZSPARGS, GetCurrentDir, nil,
-              Output), False, YTOOL_BSIZE);
+              Output, FinalErr), False, YTOOL_BSIZE);
             TProcessStream(TBufferedStream(LOutput).Instance).Execute;
           end;
       end;
@@ -4953,7 +5009,12 @@ begin
             TProcessStream(TBufferedStream(LOutput).Instance)
               .WriteBuffer(StoreDD, 0);
             TProcessStream(TBufferedStream(LOutput).Instance).Wait;
-            TProcessStream(TBufferedStream(LOutput).Instance).Done;
+            // 0.9.9j: the result was not looked at. zpaq-std failing (out of
+            // memory on 32 bits, several runs at once) left a .ytp cut short
+            // and exit 0; decode then failed with "Stream read error".
+            FinalOk := TProcessStream(TBufferedStream(LOutput).Instance).Done;
+            FinalExit := TProcessStream(TBufferedStream(LOutput).Instance)
+              .ExitCode;
           end;
       end;
       if COMPRESS = 1 then
@@ -4971,6 +5032,19 @@ begin
       ConTask.Wait;   // as in Decode: also on an error
     end;
   end;
+  // after the stats thread is stopped; ytool.dpr removes the output
+  if not FinalOk then
+  begin
+    I64 := FinalExit;
+    try
+      raise Exception.CreateFmt('the final compressor (%s) failed (exit %d)%s',
+        [FinalName(COMPRESS), I64, IfThen(Trim(FinalErr.DataString) <> '',
+        ': ' + Trim(FinalErr.DataString), '')]);
+    finally
+      FreeAndNil(FinalErr);
+    end;
+  end;
+  FreeAndNil(FinalErr);
   if SCANONLY then
     PrintScanReport
   else if VERBOSE then
@@ -5057,8 +5131,12 @@ begin
     end
     else if Compressed = 2 then
     begin
-      LInput := TProcessStream.Create
-        (ExpandPath(PluginsPath + ExtractExec(EXTCOMP), True),
+      if FindExec(EXTCOMP) = '' then
+        raise Exception.Create(IfThen(EXTCOMP = '', 'this file was ' +
+          'compressed with -e<program>: give decode the program that unpacks ' +
+          'it, with -e', Format('-e: the program %s is not next to ytool ' +
+          'nor in PATH', [ExtractExec(EXTCOMP)])));
+      LInput := TProcessStream.Create(FindExec(EXTCOMP),
         ExtractParams(EXTCOMP), GetCurrentDir, Input);
       TProcessStream(LInput).Execute;
     end

@@ -294,14 +294,11 @@ PPA (PNG) y PMPA (MP3/MP2) entran cuando sean estables; sus números de codec es
   Issues quedó vieja: se arregló en 0.9.9b (commit aa32bd3).~~ Hecho en la wiki con la 0.9.9e.
 - **CI:** el de Windows compila sin las DLL de plugins (los codecs pasan por 0 streams). Sumar las DLL
   y un fuzz corto, como en srep-builds.
-- **`.ytp` reproducible con varios hilos** (visto 2026-12-02; Wira eligió documentarlo para 0.9.9g):
-  con `-tN` el `.ytp` puede cambiar unos bytes entre corridas. zlib (PrecompZLib, `SOList` por hilo)
-  prueba primero el último nivel que le funcionó a ese hilo, y un stream chico que varios niveles
-  reconstruyen igual guarda el primero que se probó (medido: nivel 21 o 23 en streams de 37-43 bytes).
-  Se decodifica igual; solo cambia el hash. Con `-t1` es determinista. Opciones para 1.0.0: elegir
-  siempre el primer nivel que sirva en un orden fijo (más intentos por stream: medir el costo), o
-  hacerlo solo con los streams chicos. Revisar si libdeflate y los otros códecs con búsqueda de
-  nivel (zstd, lz4) tienen lo mismo.
+- ~~**`.ytp` reproducible con varios hilos**~~ Hecho en 0.9.9j: zlib y libdeflate prueban los niveles
+  en un orden fijo en los streams de hasta 4 KB (comprimidos o no), y el `.ytp` sale igual con `-t1` y
+  `-t32` (core.jar, wonky.zip y texture.pak, 6 corridas cada uno). Antes cada hilo probaba primero el
+  último nivel que le había servido, y un stream que varios niveles reconstruyen igual guardaba el
+  primero que probó.
 - **Rendimiento:** no hay benchmarks publicados (Known Issues). Publicar números de un corpus fijo
   antes de 1.0.0.
 

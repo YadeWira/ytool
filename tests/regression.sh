@@ -1138,6 +1138,38 @@ if [ -x "$XTOOL" ] && [ -d "$ROOT/tests/golden" ]; then
   fi
 fi
 
+# --- 0.9.9j: -e en Linux, compresion final que falla, .ytp igual con -t1 y -t32,
+# preflate con -zsp ------------------------------------------------------------
+# -e cortaba el nombre del programa a 3 letras si no terminaba en .exe y lo
+# ignoraba sin avisar; un compresor final (-e, -zsp) que fallaba dejaba un .ytp
+# truncado con exit 0; con -zsp, preflate cargaba la biblioteca de zpaq-std
+# (mismo /proc/self/fd/<n>) y no procesaba nada; con varios hilos el .ytp
+# cambiaba unos bytes entre corridas.
+if [ -x "$XTOOL" ]; then
+  JJ="$WORK/j099"; rm -rf "$JJ"; mkdir -p "$JJ"; jok=1; why=""
+  Z="$CORPUS/20_zlib_streams.bin"
+  "$XTOOL" precomp -mzlib "-ecat" "$Z" "$JJ/e.ytp" > "$JJ/l1" 2>&1 && grep -q ">>.*>>" "$JJ/l1" &&
+    "$XTOOL" decode "-ecat" "$JJ/e.ytp" "$JJ/e.out" > /dev/null 2>&1 && cmp -s "$Z" "$JJ/e.out" || { jok=0; why="$why -ecat"; }
+  "$XTOOL" decode "$JJ/e.ytp" "$JJ/e2.out" > "$JJ/l2" 2>&1; r=$?
+  { [ $r != 0 ] && grep -q "compressed with -e" "$JJ/l2"; } || { jok=0; why="$why decode-sin-e($r)"; }
+  "$XTOOL" precomp -mzlib -eno_such_prog_xyz "$Z" "$JJ/n.ytp" > "$JJ/l3" 2>&1; r=$?
+  { [ $r != 0 ] && [ ! -e "$JJ/n.ytp" ] && grep -q "not next to ytool nor in PATH" "$JJ/l3"; } || { jok=0; why="$why e-inexistente($r)"; }
+  printf '#!/bin/sh\ncat >/dev/null; echo boom >&2; exit 3\n' > "$JJ/failcomp"; chmod +x "$JJ/failcomp"
+  "$XTOOL" precomp -mzlib "-e$JJ/failcomp" "$Z" "$JJ/f.ytp" > "$JJ/l4" 2>&1; r=$?
+  { [ $r != 0 ] && [ ! -e "$JJ/f.ytp" ] && grep -q "failed (exit 3): boom" "$JJ/l4"; } || { jok=0; why="$why e-falla($r)"; }
+  "$XTOOL" precomp -mzlib+libdeflate -t1 "$CORPUS/21_zlib_many.bin" "$JJ/t1.ytp" > /dev/null 2>&1
+  "$XTOOL" precomp -mzlib+libdeflate -t16 "$CORPUS/21_zlib_many.bin" "$JJ/t16.ytp" > /dev/null 2>&1
+  cmp -s "$JJ/t1.ytp" "$JJ/t16.ytp" || { jok=0; why="$why t1!=t16"; }
+  if "$XTOOL" precomp -mzlib -zsp "$Z" "$JJ/z0.ytp" > /dev/null 2>&1; then
+    a=$("$XTOOL" precomp -mpreflate "$Z" "$JJ/p1.ytp" 2>&1 | grep -oE 'Streams: [0-9]+' | tail -1)
+    b=$("$XTOOL" precomp -mpreflate -zsp "$Z" "$JJ/p2.ytp" 2>&1 | grep -oE 'Streams: [0-9]+' | tail -1)
+    { [ -n "$a" ] && [ "$a" = "$b" ]; } || { jok=0; why="$why preflate-zsp($a/$b)"; }
+    "$XTOOL" decode "$JJ/p2.ytp" "$JJ/p2.out" > /dev/null 2>&1 && cmp -s "$Z" "$JJ/p2.out" || { jok=0; why="$why preflate-zsp-rt"; }
+  fi
+  if [ $jok = 1 ]; then echo "-- 0.9.9j: -e en Linux y sus errores, .ytp igual con -t1/-t16, preflate con -zsp: ok --"; pass=$((pass+1))
+  else echo "-- *** 0.9.9j:$why *** --"; fail=$((fail+1)); fi
+fi
+
 # --- carpetas y patrones como entrada, carpeta como salida (0.9.9i) ---------
 # Un patron sin comillas lo expande el shell: precomp tomaba el 1.o como
 # entrada y SOBRESCRIBIA el 2.o como salida. La salida dentro de lo que se lee

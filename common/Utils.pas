@@ -2701,6 +2701,12 @@ begin
   FProcess.WaitOnExit;
   // ExitStatus is the raw wait() status (4 << 8 for exit 4); ExitCode is it.
   FExitCode := FProcess.ExitCode;
+  // FPC's ExitCode read 0 for a program that exited 3 under /bin/sh -c
+  if (FExitCode = 0) and (FProcess.ExitStatus <> 0) then
+    if FProcess.ExitStatus > 255 then
+      FExitCode := (FProcess.ExitStatus shr 8) and $FF
+    else
+      FExitCode := FProcess.ExitStatus;
   if FTask.Status <> TThreadStatus.tsErrored then
     FTask.RaiseLastError;
   Result := FProcess.ExitStatus = 0;
