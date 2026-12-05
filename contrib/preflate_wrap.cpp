@@ -49,3 +49,11 @@ EXPORT bool reencode(const void* src1, int src1Size, const void* src2,
   *dstCapacity = (int)deflate_raw.size();
   return true;
 }
+
+// shutdown_pool: stops and joins preflate's worker threads (0.9.9j). ytool
+// calls it before unloading the library: on Windows, joining them later, in
+// DLL_PROCESS_DETACH, deadlocks on the loader lock (contrib/patch_preflate.py).
+#include "support/task_pool.h"
+EXPORT void shutdown_pool(void) {
+  globalTaskPool.shutdown();
+}

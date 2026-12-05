@@ -165,10 +165,8 @@ if [ -d "$CSRC/preflate" ]; then
   # the same way here as in build-plugins-linux.sh (see its comment for the
   # full rationale) -- std::call_once instead of a lockless `if (_state ==
   # INIT) _init();`.
-  grep -q "_onceInit" "$CSRC/preflate/support/task_pool.h" || perl -0777 -pi -e '
-    s/if \(_state == INIT\) \{\s*\n\s*_init\(\);\s*\n\s*\}/std::call_once(_onceInit, [this] { _init(); });/;
-    s/(std::queue<std::function<void\(\)>> _tasks;)/$1\n  std::once_flag _onceInit;/;
-  ' "$CSRC/preflate/support/task_pool.h"
+  # contrib/patch_preflate.py: that call_once fix, and shutdown() (0.9.9j)
+  python3 "$ROOT/contrib/patch_preflate.py" "$CSRC/preflate"
   ( cd "$CSRC/preflate"
     SRCS=$(ls preflate_*.cpp | grep -vE "preflate_dumper|preflate_unpack|preflate_checker|preflate_wrap")
     SRCS="$SRCS $(ls support/*.cpp | grep -vE "support_tests|filestream")"

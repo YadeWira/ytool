@@ -98,10 +98,29 @@ begin
 end;
 {$ENDIF}
 
+// 0.9.9j: preflate now runs its own worker threads (1 MB meta blocks). They
+// are stopped here, before the library is unloaded: on Windows, unloading
+// with them alive joined them under the loader lock, and ytool hung at exit
+// after writing the .ytp. A library without shutdown_pool (older builds of
+// preflate_dll) never starts them.
+procedure ShutdownPool(L: TLibImport);
+var
+  F: procedure; cdecl;
+begin
+  if (L = nil) or not L.Loaded then
+    exit;
+  @F := L.GetProcAddr('shutdown_pool');
+  if Assigned(F) then
+    F;
+end;
+
 procedure Deinit;
 begin
+  ShutdownPool(Lib);
   Lib.Free;
 {$IFNDEF YTOOL_PLUGINS}
+  if Bound then
+    ShutdownPool(E.Lib);
   E.Free;
 {$ENDIF}
 end;
