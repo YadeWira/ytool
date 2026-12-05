@@ -156,6 +156,9 @@ procedure DecFree; forward;
 procedure DecChunk(Input, Output: TStream; Index, Depth: Integer); forward;
 procedure SrepCheckVersion; forward;
 procedure OsrepCheckVersion; forward;
+
+var
+  SrepVer: Integer = -1;   // srep 4.01 = 401, once SrepCheckVersion read it
 const
   // header resources: a .ytp made from a folder, and the name of the file
   // a .ytp was made from
@@ -655,6 +658,49 @@ end;
 // option that chooses the deduplicator and carries its parameters (Wira's
 // syntax). The old -dd1..5 / -ddo / -sp / -osp stay, as legacy: given
 // together with the new one, they are ignored with a warning.
+// srep's block size (-b, in srep's units: none = mb, b, k, m, g) from the
+// options, or 0. The archive does not record it, and srep before 4.01 could
+// not decode a block above 8 MB through a pipe, which is how ytool runs it:
+// precomp made a .ytp that decode refused.
+procedure SrepBlockCheck;
+var
+  List: TStringDynArray;
+  I, J: Integer;
+  S, U: String;
+  N: Int64;
+begin
+  N := 0;
+  List := DecodeStr(SrepCfg, SPrecompSep2);
+  for I := Low(List) to High(List) do
+    if (List[I].Length > 1) and (List[I][1] = 'b') and
+      CharInSet(List[I][2], ['0' .. '9']) then
+    begin
+      S := List[I].Substring(1);
+      J := 1;
+      while (J <= S.Length) and CharInSet(S[J], ['0' .. '9']) do
+        Inc(J);
+      U := LowerCase(S.Substring(J - 1));
+      N := StrToInt64Def(Copy(S, 1, J - 1), 0);
+      if (U = '') or (U = 'm') or (U = 'mb') then
+        N := N shl 20
+      else if (U = 'k') or (U = 'kb') then
+        N := N shl 10
+      else if (U = 'g') or (U = 'gb') then
+        N := N shl 30;
+    end;
+  if N <= 8 shl 20 then
+    exit;
+  SrepCheckVersion;
+  if SrepVer < 0 then
+    WriteLine('warning: srep with a block above 8mb needs srep 4.01 or later ' +
+      'to decode, and its version could not be read')
+  else if SrepVer < 401 then
+    raise Exception.CreateFmt('srep %d.%.2d cannot decode a block above 8mb ' +
+      'the way ytool runs it (through a pipe): use srep 4.01 or later, or a ' +
+      'block of 8mb or less: https://github.com/YadeWira/srep-builds/releases',
+      [SrepVer div 100, SrepVer mod 100]);
+end;
+
 function DDNewGiven(const ParamArg: TArray<string>): Boolean;
 var
   A: String;
@@ -1113,6 +1159,8 @@ begin
     else
       SrepSeedEnv := nil;
     ParseDDNew(ParamArg, True);
+    if InRange(StoreDD, 1, SREP_METHOD_MAX) then
+      SrepBlockCheck;
 {$IFDEF CPU64}
     S := ArgParse.AsString('-p', 0, '0mb');
     // AsString hace prefix-match, asi que cualquier flag que empiece con -p cae
@@ -3071,19 +3119,25 @@ begin
   OutS := TNullStream.Create;
   Err := TStringStream.Create;
   try
-    try
-      P := TProcessStream.Create(ExpandPath(PluginsPath + SREPEXE, True), '- -',
-        SrepDir, InS, OutS, Err);
+    // libsrep is used first when it is there, so its version is the one that counts
+    if SrepLibDLL.DLLLoaded then
+      S := SrepLibVersion
+    else
+    begin
       try
-        P.Execute;
-        P.Done;
-      finally
-        P.Free;
+        P := TProcessStream.Create(ExpandPath(PluginsPath + SREPEXE, True), '- -',
+          SrepDir, InS, OutS, Err);
+        try
+          P.Execute;
+          P.Done;
+        finally
+          P.Free;
+        end;
+      except
+        exit;
       end;
-    except
-      exit;
+      S := Err.DataString;
     end;
-    S := Err.DataString;
     I := Pos('SREP ', S);
     if I = 0 then
       exit;
@@ -3096,6 +3150,7 @@ begin
     Minor := StrToIntDef(Copy(S, 1, I - 1), -1);
     if (Major < 0) or (Minor < 0) then
       exit;
+    SrepVer := Major * 100 + Minor;
     if (Major < 3) or ((Major = 3) and (Minor < 94)) then
       WriteLine(Format('warning: %s is SREP %d.%d, which can write archives ' +
         'that do not decompress (-dd3..-dd5); use 3.94 or later: ' +

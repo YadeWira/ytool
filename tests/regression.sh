@@ -1201,6 +1201,13 @@ if [ -x "$XTOOL" ]; then
     pc -srep:m5:l64 -dd1 -spl32 "$D" "$NS/s5.ytp"
     { cmp -s "$NS/s4.ytp" "$NS/s5.ytp" && grep -q "ignored" "$NS/log"; } || { nok=0; why="$why srep-legacy-ignorado"; }
     "$NS/ytool" decode -srep:mem500mb "$NS/s4.ytp" "$NS/rt.out" > /dev/null 2>&1 && cmp -s "$D" "$NS/rt.out" || { nok=0; why="$why decode-srep:mem"; }
+    # srep 4.01+: a block above 8mb decodes through the pipe; before, ytool refuses it
+    if "$NS/srep" --version 2>&1 | grep -qE 'SREP (4\.0[1-9]|4\.[1-9]|[5-9]\.)'; then
+      pc -srep:m3:b16mb "$D" "$NS/s6.ytp" && rtc "$NS/s6.ytp" || { nok=0; why="$why srep-b16mb"; }
+    else
+      rm -f "$NS/s6.ytp"; pc -srep:m3:b16mb "$D" "$NS/s6.ytp"; r=$?
+      { [ $r != 0 ] && [ ! -e "$NS/s6.ytp" ] && grep -q "4.01 or later" "$NS/log"; } || { nok=0; why="$why srep-b16mb-viejo($r)"; }
+    fi
   fi
   if [ $nok = 1 ]; then echo "-- 0.9.9j: -srep/-osrep = -dd#/-ddo con -sp/-osp (mismo .ytp), legacy ignorado con aviso, errores${SREPBIN:+ (con srep)}: ok --"; pass=$((pass+1))
   else echo "-- *** 0.9.9j -srep/-osrep:$why *** --"; fail=$((fail+1)); fi

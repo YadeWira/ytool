@@ -13,8 +13,8 @@
 # build. The result is committed; rerun this to move to another release.
 set -euo pipefail
 cd "$(dirname "$0")"                 # contrib/
-OSREP_UNIT_VER="0.0.19"
-OSREP_UNIT_SHA256="4a0e10982cdef6feed1edf3d0724a60758b9ae2dc6b6af5f7879c5612b437b12"
+OSREP_UNIT_VER="0.0.20"
+OSREP_UNIT_SHA256="979a65320d86225f2147c4c04347cb456885aa6d64deaaf39a076c3067db1da5"
 OUT="$(pwd)/osrep"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 TGZ="$TMP/osrep-unit.tar.gz"

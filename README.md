@@ -90,8 +90,8 @@ precomp and decode fail with srep's own message.
 method and parameters after `:` (`-osrep:m3:l64`, `-osrep:align=1`). Likewise `-srep:m5:l64` for srep
 (method 3 when none is given). Since 0.9.9j; the older spelling still works: `-dd1`…`-dd5` = `-srep:m1`…`m5`,
 `-ddo` = `-osrep`, with the parameters in `-sp<params>` / `-osp<params>`. Given next to `-srep`/`-osrep`,
-the older options are ignored with a warning. The packages
-include OSREP 0.0.18 (`osrep` / `osrep.exe` next to ytool). Its format v7 (`-m6`, the default) is
+the older options are ignored with a warning. OSREP 0.0.20
+is built into ytool (nothing to put next to it). Its format v7 (`-m6`, the default) is
 frozen, so `.ytp` files made with it keep decoding. Measured on 870 MB: the size of srep's `-dd5`,
 with a slower encode.
 
