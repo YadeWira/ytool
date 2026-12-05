@@ -1,6 +1,6 @@
 # ytool-gui
 
-A window over `ytool` (0.9.9i). It runs the `ytool` next to it as a separate
+A window over `ytool` (0.9.9j). It runs the `ytool` next to it as a separate
 process, so it does exactly what the command line does, a job can be
 cancelled, and the window never freezes.
 
