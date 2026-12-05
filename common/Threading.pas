@@ -85,6 +85,15 @@ function IsErrored(const Tasks: array of TTask): Boolean;
 
 implementation
 
+function TraceOf(Addr: CodePointer; Count: Longint; Frames: PCodePointer): string;
+var
+  I: Integer;
+begin
+  Result := BackTraceStrFunc(Addr);
+  for I := 0 to Count - 1 do
+    Result := Result + LineEnding + BackTraceStrFunc(Frames[I]);
+end;
+
 constructor TTask.Create(Arg1, Arg2, Arg3, Arg4: IntPtr);
 begin
   inherited Create(True);
@@ -281,6 +290,11 @@ Restart:
         FErrorMsg := E.Message
       else
         FErrorMsg := 'Unknown error';
+      // YTOOL_TRACE=1: where it happened (a build with -gl names the lines);
+      // an error in a worker thread otherwise reaches the user as its text only
+      if GetEnvironmentVariable('YTOOL_TRACE') <> '' then
+        FErrorMsg := FErrorMsg + LineEnding + TraceOf(ExceptAddr, ExceptFrameCount,
+          ExceptFrames);
       SetStatus(tsErrored);
     end;
   end;

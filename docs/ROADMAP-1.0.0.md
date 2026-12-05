@@ -321,7 +321,11 @@ contiguo: el bloque libre más grande es mucho menor. Lo que se lo come:
   Medir el peor caso y, si no cabe, que lo diga antes de empezar y no a mitad.
 - **Pruebas:** sumar a la suite x86 casos con `-c` grande, muchos hilos, `-l9`/`-zsp5` y `-dd`, en
   Linux x86, Windows 7 x86 sobre 64 bits y winxp (32 bits de verdad).
-- **Access violation intermitente en `decode` x86** (visto 2026-12-04): `-mzlib -rxor` sobre
+- ~~**Access violation intermitente en `decode`**~~ **Resuelto en 0.9.9j**: al empezar cada bloque, el
+  hilo principal hacía `Perform` sobre tareas que `DecCallThreads` (desde la primera tarea) ya había
+  puesto a correr; `Perform` borra el procedimiento y la tarea llamaba a nil. Reproducido 2 en 640 (x86,
+  40 `decode` a la vez con carga); con el arreglo, 0 en 3.000. Historia:
+- Visto 2026-12-04: `-mzlib -rxor` sobre
   `30_over_chunk_20m.bin` (20 MB, `.ytp` de 35 MB), `decode` sale con `EThreadException: Access
   violation` 2 veces en unas 100 corridas, solo con otros ytool comprimiendo a la vez. El mismo `.ytp`
   decodificado 360 veces (x86 de 0.9.9g, x86 nuevo y x64) nunca falló, así que el archivo está bien

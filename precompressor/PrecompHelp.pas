@@ -162,7 +162,8 @@ begin
   // "zsp*" is also what ytool-gui reads to leave zpaq-std's levels out
   if not ZpaqStdLib.Available then
     HelpOption('', Codec('zsp', False) + ': ' + ZPAQSTD_LIB + ' is not next to ytool');
-  HelpOption('-e<program>', 'compress the result with an external program instead');
+  HelpOption('-e<program>', 'compress the result with a program instead, reading');
+  HelpOption('', 'stdin, writing stdout: "-exz -9" (next to ytool or in PATH)');
   HelpOption('', '-l, -zsp and -e: one of them at most');
   HelpOption('-chunk<size>', 'write the result in parts of that size: output.001,');
   HelpOption('', 'output.002... (-chunk700mb, -chunk4gb)');
@@ -291,7 +292,7 @@ begin
   HelpOption('-dm#', 'deduplication memory limit', '75p');
   HelpOption('-p#', 'prefetch cache', '0mb');
   HelpOption('-sp<params>', 'srep parameters, joined with :');
-  HelpOption('-e<program>', 'the external program the file was compressed with');
+  HelpOption('-e<program>', 'the program that unpacks what precomp -e packed: "-exz -d"');
   HelpOption('-v', 'verbose: log each stream');
   HelpOption('-bar', 'print "PROGRESS done total" lines on stderr, for programs');
   WriteLine('');

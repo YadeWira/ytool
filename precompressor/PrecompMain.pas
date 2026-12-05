@@ -4458,12 +4458,27 @@ begin
         if ((Depth > 0) and (Length(Tasks) > 1)) or
           ((Length(Tasks) > 1) and (StreamCount[Index]^ > 1)) then
         begin
+          // 0.9.9j: the access violation now and then under heavy load. A
+          // task started here runs DecCallThreads at once, which starts the
+          // tasks that are ready (under ThreadSync); this loop then got to
+          // one of them late and called Perform on a task already running:
+          // Perform clears the procedure first, and the task called nil.
+          // Same lock and same check as DecCallThreads now, and the block's
+          // own Index (it passed I, a slot with nothing to restore).
           if Depth = 0 then
             for I := Low(Tasks) to High(Tasks) do
             begin
-              Tasks[I].Update(I, I, Depth);
-              Tasks[I].Perform(DecThread);
-              Tasks[I].Start;
+              ThreadSync[I].Acquire;
+              try
+                if Tasks[I].Status = TThreadStatus.tsReady then
+                begin
+                  Tasks[I].Update(Index, I, Depth);
+                  Tasks[I].Perform(DecThread);
+                  Tasks[I].Start;
+                end;
+              finally
+                ThreadSync[I].Release;
+              end;
             end;
           for J := 0 to StreamCount[Index]^ - 1 do
           begin
