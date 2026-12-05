@@ -3915,8 +3915,8 @@ end;
   through a short option on purpose: -d reads -dd, -ddo, -db, -dm; -s, -sp;
   -l, -lm.) }
 const
-  ReservedOptions: array [0 .. 7] of String = ('-chunk', '-cfg', '-zsp',
-    '-zlib', '-zstd', '-lz4', '-lzo', '-oodle');
+  ReservedOptions: array [0 .. 9] of String = ('-chunk', '-cfg', '-zsp',
+    '-zlib', '-zstd', '-lz4', '-lzo', '-oodle', '-srep', '-osrep');
 
 function TArgParser.Owns(const Arg, Parameter: String): Boolean;
 var

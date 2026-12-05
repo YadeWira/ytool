@@ -1170,6 +1170,42 @@ if [ -x "$XTOOL" ]; then
   else echo "-- *** 0.9.9j:$why *** --"; fail=$((fail+1)); fi
 fi
 
+# --- 0.9.9j: -srep[:m#:..] y -osrep[:m#:..] --------------------------------
+# Una sola opcion elige el deduplicador y lleva sus parametros (sintaxis de
+# Wira). -dd1..5/-ddo/-sp/-osp siguen (legacy) y dan el mismo .ytp; junto a la
+# nueva se ignoran con un aviso. SREPBIN=<srep 4.00> prueba tambien srep.
+if [ -x "$XTOOL" ]; then
+  NS="$WORK/newdd"; rm -rf "$NS"; mkdir -p "$NS"; nok=1; why=""
+  cp "$XABS" "$NS/ytool"; cp "$XDIR"/*.so "$NS/" 2>/dev/null; rm -f "$NS/libsrep.so" "$NS/srep"
+  D="$CORPUS/23_dup_streams.bin"; K=$(printf '%064d' 7)
+  pc() { "$NS/ytool" precomp -mzlib -seed$K "$@" > "$NS/log" 2>&1; }
+  rtc() { "$NS/ytool" decode "$1" "$NS/rt.out" > /dev/null 2>&1 && cmp -s "$D" "$NS/rt.out"; }
+  pc -ddo "$D" "$NS/o1.ytp"; pc -osrep "$D" "$NS/o2.ytp"
+  cmp -s "$NS/o1.ytp" "$NS/o2.ytp" && rtc "$NS/o2.ytp" || { nok=0; why="$why osrep=ddo"; }
+  pc -ddo -ospm3:l64 "$D" "$NS/o3.ytp"; pc -osrep:m3:l64 "$D" "$NS/o4.ytp"
+  cmp -s "$NS/o3.ytp" "$NS/o4.ytp" && rtc "$NS/o4.ytp" || { nok=0; why="$why osrep:m3:l64"; }
+  pc -osrep:m3:l64 -ddo -ospm5 "$D" "$NS/o5.ytp"
+  { cmp -s "$NS/o4.ytp" "$NS/o5.ytp" && grep -q "ignored" "$NS/log"; } || { nok=0; why="$why legacy-ignorado"; }
+  pc -osrep:t4:m3:l64 "$D" "$NS/o6.ytp"
+  { cmp -s "$NS/o4.ytp" "$NS/o6.ytp" && grep -q "'t4' is not allowed" "$NS/log"; } || { nok=0; why="$why osrep-t4"; }
+  for bad in -srep:m9 -osrep:m7 -srepx "-srep -osrep"; do
+    rm -f "$NS/e.ytp"; pc $bad "$D" "$NS/e.ytp"; r=$?
+    { [ $r != 0 ] && [ ! -e "$NS/e.ytp" ]; } || { nok=0; why="$why error[$bad]($r)"; }
+  done
+  if [ -n "${SREPBIN:-}" ] && [ -x "$SREPBIN" ]; then
+    cp "$SREPBIN" "$NS/srep"
+    pc -dd3 "$D" "$NS/s1.ytp"; pc -srep "$D" "$NS/s2.ytp"
+    cmp -s "$NS/s1.ytp" "$NS/s2.ytp" && rtc "$NS/s2.ytp" || { nok=0; why="$why srep=dd3"; }
+    pc -dd5 -spl64 "$D" "$NS/s3.ytp"; pc -srep:m5:l64 "$D" "$NS/s4.ytp"
+    cmp -s "$NS/s3.ytp" "$NS/s4.ytp" && rtc "$NS/s4.ytp" || { nok=0; why="$why srep:m5:l64"; }
+    pc -srep:m5:l64 -dd1 -spl32 "$D" "$NS/s5.ytp"
+    { cmp -s "$NS/s4.ytp" "$NS/s5.ytp" && grep -q "ignored" "$NS/log"; } || { nok=0; why="$why srep-legacy-ignorado"; }
+    "$NS/ytool" decode -srep:mem500mb "$NS/s4.ytp" "$NS/rt.out" > /dev/null 2>&1 && cmp -s "$D" "$NS/rt.out" || { nok=0; why="$why decode-srep:mem"; }
+  fi
+  if [ $nok = 1 ]; then echo "-- 0.9.9j: -srep/-osrep = -dd#/-ddo con -sp/-osp (mismo .ytp), legacy ignorado con aviso, errores${SREPBIN:+ (con srep)}: ok --"; pass=$((pass+1))
+  else echo "-- *** 0.9.9j -srep/-osrep:$why *** --"; fail=$((fail+1)); fi
+fi
+
 # --- carpetas y patrones como entrada, carpeta como salida (0.9.9i) ---------
 # Un patron sin comillas lo expande el shell: precomp tomaba el 1.o como
 # entrada y SOBRESCRIBIA el 2.o como salida. La salida dentro de lo que se lee

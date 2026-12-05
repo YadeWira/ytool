@@ -882,7 +882,7 @@ begin
   Row(S, '', DedupSeg, True, -1).BorderSpacing.Bottom := 2 * RowGap;
   Box := Holder(S);
   SrepBox := Holder(Box);
-  SrepMethod := NumRow(SrepBox, L(sMethod) + ' (-dd#)', 'srep.method', 1, 5, 3);
+  SrepMethod := NumRow(SrepBox, L(sMethod) + ' (-srep:m#)', 'srep.method', 1, 5, 3);
   SrepParams := EditRow(SrepBox, L(sSrepParams), 'srep.sp', L(sSrepHint));
   SrepSeed := EditRow(SrepBox, L(sSeed), 'srep.seed', L(sSeedHint));
   OsrepBox := Holder(Box);
@@ -1662,14 +1662,19 @@ begin
           1: Result.Add('-dd');
           2:
             begin
-              Result.Add('-dd' + IntToStr(SrepMethod.Value));
-              if Opt(SrepParams) <> '' then Result.Add('-sp' + Opt(SrepParams));
+              // 0.9.9j: one option, -srep:m<method>[:<params>]
+              if Opt(SrepParams) <> '' then
+                Result.Add('-srep:m' + IntToStr(SrepMethod.Value) + ':' + Opt(SrepParams))
+              else
+                Result.Add('-srep:m' + IntToStr(SrepMethod.Value));
               if Opt(SrepSeed) <> '' then Result.Add('-seed' + Opt(SrepSeed));
             end;
           3:
             begin
-              Result.Add('-ddo');
-              if Opt(OsrepParams) <> '' then Result.Add('-osp' + Opt(OsrepParams));
+              if Opt(OsrepParams) <> '' then
+                Result.Add('-osrep:' + Opt(OsrepParams))
+              else
+                Result.Add('-osrep');
             end;
         end;
         if DedupSeg.ItemIndex > 0 then
@@ -1758,7 +1763,7 @@ begin
           Result.Add('-T' + IntToStr(UnPriority.Value));
         if Opt(UnDedupMem) <> '' then Result.Add('-dm' + Opt(UnDedupMem));
         if Opt(UnPrefetch) <> '' then Result.Add('-p' + Opt(UnPrefetch));
-        if Opt(UnSrep) <> '' then Result.Add('-sp' + Opt(UnSrep));
+        if Opt(UnSrep) <> '' then Result.Add('-srep:' + Opt(UnSrep));
         if Opt(UnProg) <> '' then Result.Add('-e' + Opt(UnProg));
         if UnVerbose.Checked then Result.Add('-v');
         if Opt(UnExtra) <> '' then
@@ -2364,6 +2369,25 @@ begin
         DedupSeg.ItemIndex := 1
       else if W[I] = '-ddo' then
         DedupSeg.ItemIndex := 3
+      else if (W[I] = '-osrep') or (Copy(W[I], 1, 7) = '-osrep:') then
+      begin
+        DedupSeg.ItemIndex := 3;
+        OsrepParams.Text := Copy(W[I], 8, MaxInt);
+      end
+      else if (W[I] = '-srep') or (Copy(W[I], 1, 6) = '-srep:') then
+      begin
+        // -srep[:m#][:params]: the method to its box, the rest to the params
+        DedupSeg.ItemIndex := 2;
+        SrepMethod.Value := 3;
+        M := Copy(W[I], 7, MaxInt);
+        if (Length(M) >= 2) and (M[1] = 'm') and (M[2] in ['1' .. '5']) and
+          ((Length(M) = 2) or (M[3] = ':')) then
+        begin
+          SrepMethod.Value := Ord(M[2]) - Ord('0');
+          M := Copy(M, 4, MaxInt);
+        end;
+        SrepParams.Text := M;
+      end
       else if (Length(W[I]) = 4) and (Copy(W[I], 1, 3) = '-dd') and (W[I][4] in ['1' .. '5']) then
       begin
         DedupSeg.ItemIndex := 2;

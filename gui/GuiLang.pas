@@ -373,7 +373,7 @@ const
     // sMethod
     ('Method', 'Método', 'Método', 'Метод'),
     // sSrepParams
-    ('Options for srep (-sp)', 'Opciones de srep (-sp)', 'Opções do srep (-sp)', 'Параметры srep (-sp)'),
+    ('Options for srep (-srep:…)', 'Opciones de srep (-srep:…)', 'Opções do srep (-srep:…)', 'Параметры srep (-srep:…)'),
     // sSrepHint
     ('joined with : (l512:a1)', 'unidas con : (l512:a1)', 'unidas com : (l512:a1)', 'через : (l512:a1)'),
     // sSeed
@@ -381,7 +381,7 @@ const
     // sSeedHint
     ('64 hex digits: the same .ytp every time', '64 dígitos hex: el mismo .ytp siempre', '64 dígitos hex: o mesmo .ytp sempre', '64 hex-цифры: одинаковый .ytp'),
     // sOsrepParams
-    ('OSREP options (-osp)', 'Opciones de OSREP (-osp)', 'Opções do OSREP (-osp)', 'Параметры OSREP (-osp)'),
+    ('OSREP options (-osrep:…)', 'Opciones de OSREP (-osrep:…)', 'Opções do OSREP (-osrep:…)', 'Параметры OSREP (-osrep:…)'),
     // sDedupMem
     ('Memory limit (-dm)', 'Límite de memoria (-dm)', 'Limite de memória (-dm)', 'Лимит памяти (-dm)'),
     // sFullScan

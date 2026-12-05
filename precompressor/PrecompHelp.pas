@@ -140,12 +140,14 @@ begin
 
   HelpSection('Deduplication');
   HelpOption('-dd', 'store repeated streams once (in memory)');
-  HelpOption('-dd1 .. -dd5', 'the same with srep, method 1-5 (srep64 next to ytool)');
-  HelpOption('-ddo', 'the same with OSREP, built into ytool (MIT)');
+  HelpOption('-srep[:m#:..]', 'the same with srep (next to ytool), method m0-m5 and');
+  HelpOption('', 'its options: -srep, -srep:m5:l64 (method 3 if not given)');
+  HelpOption('-osrep[:m#:..]', 'the same with OSREP, built into ytool (MIT), method m0-m6');
+  HelpOption('', 'and its options: -osrep, -osrep:m3:l64, -osrep:align=1');
   HelpOption('-dm#', 'deduplication memory limit', '75p');
-  HelpOption('-sp<params>', 'srep parameters, joined with :');
-  HelpOption('-osp<params>', 'osrep parameters, joined with : (-ospm3:l64)');
   HelpOption('-f', 'full scan: no early exit in the dedup hash search');
+  HelpOption('', 'legacy, still read: -dd1..5 = -srep:m1..5, -ddo = -osrep,');
+  HelpOption('', '-sp<a:b> and -osp<a:b> their options; ignored next to -srep/-osrep');
 
   HelpSection('Output');
   HelpOption('-l#[x][:d#][:o#]', 'compress the result with fast-lzma2, level 1-10', '0');
@@ -183,7 +185,7 @@ begin
   HelpOption('-b[#][:n#][:s#]', 'brute: find the lz4/lz4f/zstd settings of the streams,');
   HelpOption('', 'process nothing [5p of the candidates, n5 matches]');
   HelpOption('-lz4<lib>', 'use that library (also -zstd<lib>, -oodle<lib>)');
-  HelpOption('-seed<hex>', 'srep seed, 64 hex digits, for reproducible -dd1..5');
+  HelpOption('-seed<hex>', 'srep/OSREP seed, 64 hex digits, for reproducible -srep/-osrep');
 
   HelpSection('Display');
   HelpOption('-v', 'verbose: log each stream');
@@ -291,7 +293,7 @@ begin
   HelpOption('-T#', 'priority, 0 idle .. 6 time critical', '3');
   HelpOption('-dm#', 'deduplication memory limit', '75p');
   HelpOption('-p#', 'prefetch cache', '0mb');
-  HelpOption('-sp<params>', 'srep parameters, joined with :');
+  HelpOption('-srep:<params>', 'srep decode parameters: -srep:mem600mb (legacy: -sp)');
   HelpOption('-e<program>', 'the program that unpacks what precomp -e packed: "-exz -d"');
   HelpOption('-v', 'verbose: log each stream');
   HelpOption('-bar', 'print "PROGRESS done total" lines on stderr, for programs');

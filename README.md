@@ -58,7 +58,7 @@ summary. Redirected to a file or a pipe they print only the summary, as plain te
 | lzip (`.lz`, plzip, tarlz) | `lzip` | [lzlib](https://www.nongnu.org/lzip/lzlib.html) 1.16 (rebuilds lzip 1.22-1.26) |
 | WAV | `flac`, `wavpack` | libFLAC, WavPack |
 | Oodle | `kraken`, `mermaid`, … | proprietary: bring your own `oo2core` |
-| duplicates | `-dd` | in memory; `-dd1`…`-dd5` use srep, not included ¹; `-ddo` uses OSREP, included ² |
+| duplicates | `-dd` | in memory; `-srep[:m#:…]` uses srep, not included ¹; `-osrep[:m#:…]` uses OSREP, included ² |
 | final stage | `-l#` | fast-lzma2 1.2.0 ([ultra-fast-lzma2](https://github.com/YadeWira/ultra-fast-lzma2)) |
 | final stage | `-zsp#` | [zpaq-std](https://github.com/YadeWira/zpaq-std) 2.21.0 (`libzpaqstd`; inside the full build without bzip3, next to ytool-plugins the normal one), levels 0-5 |
 
@@ -80,14 +80,17 @@ each one reaches a stable release:
 packJPG, packPNG and packMP3 were retired in 0.9.9a in favour of this family.
 
 ¹ SREP's sources are "All rights reserved", so ytool does not ship it. Put `srep64`/`srep.exe` next to
-ytool to use `-dd1`…`-dd5` ([personal builds](https://github.com/YadeWira/srep-builds), 3.94 or later:
+ytool to use `-srep` ([personal builds](https://github.com/YadeWira/srep-builds), 3.94 or later:
 3.93a can write archives that do not decompress, and ytool warns about it), or its library,
 `libsrep.so`/`srep.dll` (3.97 or later), which runs srep inside ytool and is used first when both are
 there; the archives are the same either way. Without either, ytool says so and uses `-dd`. If srep fails,
 precomp and decode fail with srep's own message.
 
-² **`-ddo`**: [OSREP](https://github.com/YadeWira/omega-srep) (MIT) as the external deduplicator, its
-parameters in `-osp<params>` (joined with `:`, each passed with a `-`: `-ospm3:l64`). The packages
+² **`-osrep`**: [OSREP](https://github.com/YadeWira/omega-srep) (MIT) as the deduplicator, its
+method and parameters after `:` (`-osrep:m3:l64`, `-osrep:align=1`). Likewise `-srep:m5:l64` for srep
+(method 3 when none is given). Since 0.9.9j; the older spelling still works: `-dd1`…`-dd5` = `-srep:m1`…`m5`,
+`-ddo` = `-osrep`, with the parameters in `-sp<params>` / `-osp<params>`. Given next to `-srep`/`-osrep`,
+the older options are ignored with a warning. The packages
 include OSREP 0.0.18 (`osrep` / `osrep.exe` next to ytool). Its format v7 (`-m6`, the default) is
 frozen, so `.ytp` files made with it keep decoding. Measured on 870 MB: the size of srep's `-dd5`,
 with a slower encode.

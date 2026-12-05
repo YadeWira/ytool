@@ -593,6 +593,199 @@ begin
     'it has %s', [P[1], Names]);
 end;
 
+// -osp / -osrep:...: the OSREP options a user may give, in the form DDParams
+// turns into its command line (short ones bare, long ones with one dash:
+// "align=16" -> "-align=16" -> " --align=16"). OSREP took anything before
+// 0.9.9j: -ospd made it decode, -ospt4 fought ytool's own -t.
+function OsrepOptions(const Cfg: String): String;
+const
+  Short: array [0 .. 5] of String = ('mem', 'b', 'l', 'c', 'a', 'hash');
+  Long: array [0 .. 0] of String = ('align=');
+var
+  List: TStringDynArray;
+  I, J: Integer;
+  S, Item: String;
+begin
+  Result := '';
+  if Cfg = '' then
+    exit;
+  List := DecodeStr(ReplaceText(Cfg, SPrecompSep3, SPrecompSep2), SPrecompSep2);
+  for I := Low(List) to High(List) do
+  begin
+    S := List[I];
+    while S.StartsWith('-') do
+      S := S.Substring(1);
+    if S = '' then
+      continue;
+    Item := '';
+    if (S.Length = 2) and (S[1] = 'm') and CharInSet(S[2], ['0' .. '6']) then
+      Item := S
+    else if (S = 'dup') or (S = 'hash-') or S.StartsWith('hash=') then
+      Item := S
+    else
+    begin
+      for J := Low(Long) to High(Long) do
+        if S.StartsWith(Long[J]) then
+          Item := '-' + S;
+      if Item = '' then
+        for J := Low(Short) to High(Short) do
+          if S.StartsWith(Short[J]) and (S.Length > Short[J].Length) and
+            CharInSet(S[Short[J].Length + 1], ['0' .. '9']) then
+          begin
+            Item := S;
+            break;
+          end;
+    end;
+    if (Item = '') and (S.Length >= 2) and (S[1] = 'm') and
+      CharInSet(S[2], ['0' .. '9']) then
+      raise Exception.CreateFmt('OSREP has the methods m0 .. m6, not %s', [S]);
+    if Item = '' then
+      WriteLine(Format('warning: OSREP option ''%s'' is not allowed here ' +
+        '(ytool sets -t, --temp and --seed itself: -t, -seed), skipped', [S]))
+    else
+    begin
+      if Result <> '' then
+        Result := Result + SPrecompSep2;
+      Result := Result + Item;
+    end;
+  end;
+end;
+
+// 0.9.9j: -srep[:m#:<srep options>] and -osrep[:m#:<osrep options>], one
+// option that chooses the deduplicator and carries its parameters (Wira's
+// syntax). The old -dd1..5 / -ddo / -sp / -osp stay, as legacy: given
+// together with the new one, they are ignored with a warning.
+function DDNewGiven(const ParamArg: TArray<string>): Boolean;
+var
+  A: String;
+begin
+  for A in ParamArg do
+    if A.StartsWith('-srep', True) or A.StartsWith('-osrep', True) then
+      exit(True);
+  Result := False;
+end;
+
+procedure ParseDDNew(const ParamArg: TArray<string>; Encode: Boolean);
+var
+  I, J, Method: Integer;
+  A, Name, Rest, Legacy: String;
+  Found: Boolean;
+  List: TStringDynArray;
+  Opts: String;
+begin
+  Name := '';
+  Rest := '';
+  Found := False;
+  for I := Low(ParamArg) to High(ParamArg) do
+  begin
+    A := ParamArg[I];
+    if A.StartsWith('-srep', True) or A.StartsWith('-osrep', True) then
+    begin
+      if A.StartsWith('-srep', True) then
+        J := 5
+      else
+        J := 6;
+      if Found and not SameText(Name, A.Substring(0, J)) then
+        raise Exception.Create('-srep and -osrep: give one of them');
+      Found := True;
+      Name := LowerCase(A.Substring(0, J));
+      Rest := A.Substring(J);
+      if (Rest <> '') and (Rest[1] <> ':') then
+        raise Exception.CreateFmt('%s: write %s, or %s:<options> ' +
+          '(%s:m3:l64)', [A, Name, Name, Name]);
+      Rest := Rest.Substring(1).ToLower;
+    end;
+  end;
+  if not Found then
+    exit;
+  Legacy := '';
+  for I := Low(ParamArg) to High(ParamArg) do
+  begin
+    A := LowerCase(ParamArg[I]);
+    if A.StartsWith('-dd') or A.StartsWith('-sp') or A.StartsWith('-osp') then
+      Legacy := Legacy + ' ' + ParamArg[I];
+  end;
+  if Legacy <> '' then
+    WriteLine(Format('warning: %s is given, so%s %s ignored', [Name, Legacy,
+      IfThen(Pos(' ', Legacy.Substring(1)) > 0, 'are', 'is')]));
+  // method out of the list, the rest is the program's options
+  Method := -1;
+  Opts := '';
+  List := DecodeStr(ReplaceText(Rest, SPrecompSep3, SPrecompSep2), SPrecompSep2);
+  for I := Low(List) to High(List) do
+  begin
+    A := List[I];
+    while A.StartsWith('-') do
+      A := A.Substring(1);
+    if (Name = '-srep') and (A.Length >= 2) and (A[1] = 'm') and
+      (CharInSet(A[2], ['0' .. '9', 'x'])) and ((A.Length = 2) or (A.Substring(2) = 'f')) then
+    begin
+      if A[2] = 'x' then
+        Method := SREP_METHOD_MAX
+      else
+        Method := Ord(A[2]) - Ord('0');
+      if Method > SREP_METHOD_MAX then
+        raise Exception.CreateFmt('-srep:%s: srep has the methods m0 .. m%d ' +
+          '(m6 is OSREP''s: -osrep:m6)', [A, SREP_METHOD_MAX]);
+    end
+    else if A <> '' then
+    begin
+      if Opts <> '' then
+        Opts := Opts + SPrecompSep2;
+      Opts := Opts + A;
+    end;
+  end;
+  if Name = '-srep' then
+  begin
+    SrepCfg := SrepOptions(Opts);
+    OsrepCfg := '';
+    if not Encode then
+      exit;
+    if Method < 0 then
+      Method := 3;
+    if SrepLibDLL.DLLLoaded or
+      FileExists(ExpandPath(PluginsPath + SREPEXE, True)) then
+    begin
+      StoreDD := Method;
+      if StoreDD > 0 then
+        SrepCheckVersion;
+    end
+    else
+    begin
+      StoreDD := -1;
+      WriteLine(Format('warning: -srep needs "%s" next to ytool; using ' +
+        'in-memory dedup (-dd).', [SREPEXE{$IFDEF CPU32} + '" or "' +
+        SREPEXE32{$ENDIF}]));
+    end;
+  end
+  else
+  begin
+    // OSREP's method stays among its options (-m6 is its default)
+    SrepCfg := '';
+    if not Encode then
+    begin
+      if Rest <> '' then
+        WriteLine('warning: decode: -osrep takes no options (what OSREP ' +
+          'needs is in the file), ignored');
+      OsrepCfg := '';
+      exit;
+    end;
+    OsrepCfg := OsrepOptions(Rest);
+    if OsrepLib.Available or
+      FileExists(ExpandPath(PluginsPath + OSREPEXE, True)) then
+    begin
+      StoreDD := DD_OSREP;
+      OsrepCheckVersion;
+    end
+    else
+    begin
+      StoreDD := -1;
+      WriteLine(Format('warning: -osrep needs "%s" next to ytool; using ' +
+        'in-memory dedup (-dd).', [OSREPEXE]));
+    end;
+  end;
+end;
+
 procedure Parse(ParamArg: TArray<string>; out Options: TEncodeOptions);
 var
   ArgParse: TArgParser;
@@ -690,6 +883,9 @@ begin
               $7FFFFFFF);
           end;
         'd':
+          if DDNewGiven(ParamArg) then
+            // -srep/-osrep decide (ParseDDNew, below): -dd* is ignored
+          else
           begin
             StoreDD := -1;
             if S.StartsWith('do') then
@@ -852,7 +1048,8 @@ begin
       else
         case S[1] of
           'p':
-            SrepCfg := SrepOptions(S.Substring(1).ToLower);
+            if not DDNewGiven(ParamArg) then
+              SrepCfg := SrepOptions(S.Substring(1).ToLower);
         end;
       Inc(I);
     end;
@@ -890,7 +1087,8 @@ begin
       end;
     end;
     SCANONLY := ArgParse.AsBoolean('-scan');
-    OsrepCfg := ArgParse.AsString('-osp', 0, '');
+    if not DDNewGiven(ParamArg) then
+      OsrepCfg := OsrepOptions(ArgParse.AsString('-osp', 0, ''));
     SrepSeed := ArgParse.AsString('-seed', 0, '').ToLower;
     if SrepSeed <> '' then
     begin
@@ -914,6 +1112,7 @@ begin
     end
     else
       SrepSeedEnv := nil;
+    ParseDDNew(ParamArg, True);
 {$IFDEF CPU64}
     S := ArgParse.AsString('-p', 0, '0mb');
     // AsString hace prefix-match, asi que cualquier flag que empiece con -p cae
@@ -1081,8 +1280,10 @@ begin
     Options.DedupSysMem := Max(0, Round(ExpParse.Evaluate(S)));
     if B then
       Options.DedupSysMem := -Options.DedupSysMem;
-    SrepCfg := SrepOptions(ArgParse.AsString('-sp', 0, '').ToLower);
-    OsrepCfg := ArgParse.AsString('-osp', 0, '');
+    if not DDNewGiven(ParamArg) then
+      SrepCfg := SrepOptions(ArgParse.AsString('-sp', 0, '').ToLower);
+    OsrepCfg := '';
+    ParseDDNew(ParamArg, False);
     // -seed<hex>: semilla fija para srep. Se valida aca y no alla porque srep
     // ignora en silencio una semilla malformada (vuelve a la aleatoria), y
     // entonces el usuario creeria que su build es reproducible cuando no lo es.
