@@ -17,7 +17,13 @@ EXPORT bool decode(const void* src, int srcSize, void* dst1, int* dst1Capacity,
   std::vector<unsigned char> deflate_raw(
       (const unsigned char*)src, (const unsigned char*)src + srcSize);
   std::vector<unsigned char> unpacked, diff;
-  if (!preflate_decode(unpacked, diff, deflate_raw)) return false;
+  // 0.9.9j: 1 MB meta blocks (what xtool passed, P_HIFSIZE). With the default
+  // (INT32_MAX) a stream was one meta block and preflate ran it on one thread,
+  // ~2 MB/s: a 22 MB zip entry took 12 s both ways. Meta blocks are what
+  // preflate's task pool spreads over threads, here and in reencode (which
+  // follows whatever the diff says, so older .ytp files decode as before).
+  // wonky.zip: precomp 13.3 -> 3.0 s, decode 12.2 -> 1.8 s, +119 bytes.
+  if (!preflate_decode(unpacked, diff, deflate_raw, (size_t)1 << 20)) return false;
   if ((int)unpacked.size() > *dst1Capacity) return false;
   if ((int)diff.size() > *dst2Capacity) return false;
   if (!unpacked.empty()) memcpy(dst1, unpacked.data(), unpacked.size());
