@@ -31,7 +31,7 @@ identico byte a byte en cada corrida, usa -t1.
 srep NO viene incluido (SREP 3.93a es "All rights reserved"). -dd1..-dd5 lo usan si
 pones srep64 junto a ytool (builds: https://github.com/YadeWira/srep-builds), o su
 libreria libsrep.so (3.97+), que se usa antes que el programa; sin ninguno,
-ytool avisa y usa la dedup en memoria (-dd). -ddo usa OSREP 0.0.19 (MIT), que va dentro de ytool: no hace falta el programa osrep.
+ytool avisa y usa la dedup en memoria (-dd). -ddo usa OSREP 0.0.22 (MIT), que va dentro de ytool: no hace falta el programa osrep.
 
 Uso (todas las opciones: ./ytool help precomp):
   ./ytool precomp -mzlib+zstd+pja entrada salida.ytp

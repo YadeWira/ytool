@@ -28,7 +28,7 @@ found, and no grant of rights should be read into the silence.
 | WavPack | idem (build_wavpack), github.com/dbry/WavPack (pinned commit), prefixed `ywv_`; built in since 0.9.9g, a library in the `-plugins` packages | David Bryant | BSD 3-Clause |
 | mingw-w64 runtime (Windows only) | `contrib/WinLibcShim/crt_*` and `crt.*.inc`, taken from mingw-w64's own `libmsvcrt.a`, `libmingwex.a`, `libmingw32.a` and libgcc by `contrib/mingw-closure.py`: the math (exp, log, pow, lround...) and helpers the C code above is linked with, as in the DLLs it replaces | mingw-w64 project; GCC (libgcc) | mingw-w64 runtime: ZPL 2.1 / public domain parts (its COPYING.MinGW-w64-runtime); libgcc: GPL 3 with the GCC Runtime Library Exception, which allows linking it into any program |
 | PJA 0.9.15 | Built in since 0.9.9g: its units and C objects from github.com/YadeWira/PJA at the release's commit (354981d), compiled with its own flags by `contrib/build-pja.sh`, through its `pas/pjaembed.pas` (`contrib/pja/PjaBuiltin.pas` only renames). The `-plugins` packages load its released library (`libpja` / `pja.dll`) instead | Yade E. Bravo (YadeWira) | MIT. Its `NOTICE`: the arithmetic-coded JPEG coder follows libjpeg (IJG); JPEG-LS follows CharLS 2.4.2 (BSD 3-Clause) |
-| OSREP | `contrib/osrep/`: its embeddable unit 0.0.19 (`contrib/fetch-osrep-unit.sh`); `-ddo` runs it in process since 0.9.9f | YadeWira | MIT (`contrib/osrep/LICENSE`) |
+| OSREP | `contrib/osrep/`: its embeddable unit 0.0.22 (`contrib/fetch-osrep-unit.sh`); `-ddo` runs it in process since 0.9.9f | YadeWira | MIT (`contrib/osrep/LICENSE`) |
 
 ## Plugins (separate libraries, loaded at run time, not linked)
 
