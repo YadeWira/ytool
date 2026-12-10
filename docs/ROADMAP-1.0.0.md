@@ -283,12 +283,26 @@ especificaciones públicas y caja negra; nunca descompilando los DLL de XTool_20
 prueba son los repacks de Wira en `/mnt/OSR_D1`: solo lectura, se copian antes de usarse y no se
 comparten. Puede quedar para una 1.1 si 1.0.0 se centra en estabilidad.
 
+**Estado, según los juegos que Wira sube a `corpus/games`** (se actualiza con cada juego):
+
+| Formato | Juegos que lo traen | Estado | Dónde |
+|---|---|---|---|
+| Zip con deflate (pegado al `.exe` o `.pk3`) | Balatro, Call of Duty (2003) | Hecho: `-mpreflate` ya lo rehace | ytool |
+| UnityFS (bloques LZ4/LZ4HC) | TUNIC | Hecho en 0.9.9m: `-munity` (bloques LZMA sin cubrir) | ytool |
+| Vorbis (FMOD `.bank`/FSB5, Ogg) | TUNIC (723 MB) | **Pendiente, a futuro.** Proyecto aparte, al estilo de packMP3: leer los símbolos de Vorbis y recomprimirlos. FSB5 quita la cabecera de tablas y hay que recuperarla de una lista conocida. Antes de empezar: medir cuánto gana y ver si se repite en otros juegos | Proyecto aparte |
+| Texturas DXT (`.dds`) y TGA | Call of Duty (2003) | Pendiente, baja prioridad (separar bloques DXT: ~6 % sobre xz; TGA con JPEG XL sin pérdida: ~14 %) | Por decidir |
+| MP3 | Call of Duty (2003) | Pendiente: el sucesor de packMP3 (punto 8) | Proyecto aparte (PMPA) |
+
 ### 7. Selección de variante de biblioteca
 
 `-mzstd=zstd147` al estilo de xtool: varias versiones de lz4/zstd para reproducir streams de distintos
 productores (lz4 1.9.4 y 1.10 escriben bytes distintos al mismo nivel). Hoy `-lz4`/`-zstd` repetibles
 solo ordenan intentos. Exige un byte de variante por stream: hay que definirlo **antes** de congelar el
 formato.
+
+Primer paso en 0.9.9m: lz4 1.11 ya no reproduce el modo rápido de 1.7.5-1.10.0, así que ytool lleva también
+el modo rápido de 1.10.0 y el lz4hc de 1.7.5 y los prueba después de 1.11.1; el bit 28 de la opción dice
+cuál rehízo el stream (`lz4legacy`, `build_lz4_legacy` en `contrib/pin-repo.sh`).
 
 ### 8. Sucesores de packPNG y packMP3
 
