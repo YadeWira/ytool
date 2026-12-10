@@ -68,8 +68,22 @@ Hecho desde entonces: 0.9.9f acepta `\` y `/` en los nombres y rechaza rutas abs
 Lo que falta, y como viaja dentro del `.ytp` **hay que hacerlo antes de congelar**:
 
 - nombres en UTF-8 definidos (hoy, lo que dé el sistema; los no ASCII no son portables);
-- entradas para carpetas vacías;
+- entradas para carpetas vacías (hecho en 0.9.9k);
 - fecha de modificación y atributos básicos.
+
+**Fechas y atributos (Wira, 2026-12-10: va en 1.0.0, no en una 0.9.9x).** Plan acordado:
+- Por defecto se guarda la fecha de modificación de cada archivo y carpeta (también las vacías), en UTC
+  con 100 ns de precisión, igual entre Linux y Windows. Decode la restaura; la de cada carpeta al
+  final, porque escribir sus archivos la cambia. Un `.ytp` de un archivo suelto la guarda en la
+  cabecera junto a `ytool:name`.
+- **También los atributos** (Wira, 2026-12-10): permisos de Linux (el `+x`, la escritura) y solo
+  lectura/oculto de Windows, en el mismo cambio de formato. Entre sistemas se aplica solo lo que
+  tiene sentido (solo lectura de Windows = sin permiso de escritura en Linux, y al revés).
+- Una opción para no guardar ni fechas ni atributos: `-nometa` (ninguna opción empieza hoy por `-n`).
+  Con ella el `.ytp` queda como el de 0.9.9i-l.
+- Compatibilidad: los `.ytp` viejos se leen igual. Un 0.9.9x no puede leer una carpeta con fechas:
+  el flujo nuevo empieza con un valor que 0.9.9f-l rechazan al primer dato ("damaged?"), nunca
+  archivos con bytes equivocados.
 
 **Multi-archivo (pedido de Wira, 2026-11-27):** `precomp` acepta varias entradas, archivos y carpetas
 mezclados (`ytool precomp a.bin b.iso carpeta/ salida.ytp`, y comodines `*.pak`), en un solo `.ytp`.
