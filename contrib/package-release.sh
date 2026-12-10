@@ -348,6 +348,16 @@ for spec in "x64:" "x86:-x86"; do
     elif [ -z "$sfx" ] && [ -f "$ROOT/${d}.dll" ]; then cp "$ROOT/${d}.dll" "$D/${d}.dll"
     else die "falta la DLL ${d} para $arch (buscada como ${d}${sfx}.dll)"
     fi
+    # 0.9.9l: the zpaqstd.dll at the root is fetched by build-plugins-windows*.sh
+    # and stayed at the old version when only pin-repo.sh changed (0.9.9l
+    # first packaged 2.21.0's). It must be the release pinned in pin-repo.sh.
+    if [ "$d" = zpaqstd ]; then
+      local_zv="$(sed -n 's/^ZPAQSTD_VER="\(.*\)"/\1/p' "$ROOT/contrib/pin-repo.sh")"
+      zw="${arch%-plugins}"
+      zref="$ROOT/contrib/.csrc/zpaqstd-lib-windows-$zw/zpaq-std-v${local_zv}-windows-$zw-lib/zpaqstd.dll"
+      cmp -s "$D/zpaqstd.dll" "$zref" \
+        || die "zpaqstd${sfx}.dll no es la de zpaq-std $local_zv (pin-repo.sh): correr fetch_zpaqstd windows-$zw"
+    fi
   done
   for e in $WIN_EXES; do
     [ -f "$ROOT/${e}${sfx}.exe" ] || die "falta ${e}${sfx}.exe para $arch"
