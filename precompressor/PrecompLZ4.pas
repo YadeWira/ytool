@@ -5,6 +5,7 @@ interface
 uses
   LZ4DLL,
   lz4,
+  lz4legacy,
   Utils,
   PrecompUtils,
 {$IFDEF MSWINDOWS}
@@ -18,11 +19,15 @@ var
 implementation
 
 const
-  LZ4Codecs: array of PChar = ['lz4', 'lz4hc', 'lz4f'];
+  // 'unity' is not a codec of its own: it finds the lz4/lz4hc blocks of a
+  // Unity bundle and adds them as lz4/lz4hc streams (see UnityScan). It has
+  // a flag in CodecEnabled but no SOList; CODEC_COUNT stays 3.
+  LZ4Codecs: array of PChar = ['lz4', 'lz4hc', 'lz4f', 'unity'];
   CODEC_COUNT = 3;
   LZ4_CODEC = 0;
   LZ4HC_CODEC = 1;
   LZ4F_CODEC = 2;
+  UNITY_CODEC = 3;
 
 const
   L_MAXSIZE = 16 * 1024 * 1024;
@@ -117,7 +122,10 @@ begin
         LBlockDependency := StrToInt(Funcs^.GetParam(Command, X, 'd'));
       if Funcs^.GetParam(Command, X, 'b') <> '' then
         LBlockSize2 := StrToInt(Funcs^.GetParam(Command, X, 'b')) - 4;
-    end;
+    end
+    else if (CompareText(S, LZ4Codecs[UNITY_CODEC]) = 0) and LZ4DLL.DLLLoaded
+    then
+      CodecEnabled[UNITY_CODEC] := True;
     Inc(X);
   end;
   // -cfglz4, read as xtool 0.9.9 does: the rest of the argument, fields split
@@ -253,6 +261,170 @@ begin
   end;
 end;
 
+// -munity: Unity's asset bundles ("UnityFS", 5.3 and later). A bundle is
+// a header, a table of blocks (itself compressed) and the blocks one after
+// another; each block is compressed alone, with no header of its own, so the
+// blind lz4 scan cannot find them: their sizes are only in the table. This
+// reads the table and adds each lz4 (type 2) or lz4hc (type 3) block as an
+// lz4/lz4hc stream. Blocks past this chunk become future streams, which
+// Scan2 decodes when their chunk comes. lzma blocks (type 1) are left alone.
+//
+// Measured: TUNIC (Unity 2020.3, 15,905 lz4 blocks) rebuilds every block
+// with LZ4_compress_fast at acceleration 1; a Unity 2019.1 lz4hc bundle
+// from the corpus rebuilds about half of its blocks at levels 6-9.
+const
+  UNITY_SIG: array [0 .. 7] of AnsiChar = 'UnityFS'#0;
+  UNITY_MAX_INFO = 64 * 1024 * 1024;
+
+function BE32(P: PByte): Cardinal;
+begin
+  Result := (Cardinal(P[0]) shl 24) or (Cardinal(P[1]) shl 16) or
+    (Cardinal(P[2]) shl 8) or P[3];
+end;
+
+function UnityScan(Instance: Integer; Input: PByte; Pos, SizeEx: NativeInt;
+  Add: _PrecompAdd; Funcs: PPrecompFuncs): Boolean;
+var
+  P, InfoPos, DataPos, BundleEnd, Off: Int64;
+  Ver, CSz, USz, Flags, N, I, U, C, T: Cardinal;
+  BSize: Int64;
+  K: Integer;
+  Info: PByte;
+  Owned: Boolean;
+  SI: _StrInfo1;
+
+  // a C string of at most 64 bytes, inside the data that is here
+  function SkipStr(var Q: Int64): Boolean;
+  var
+    L: Integer;
+  begin
+    Result := False;
+    L := 0;
+    while (Q + L < SizeEx) and (L <= 64) do
+    begin
+      if Input[Q + L] = 0 then
+      begin
+        Q := Q + L + 1;
+        Result := True;
+        exit;
+      end;
+      Inc(L);
+    end;
+  end;
+
+  procedure AddBlock(At: Int64; OldSize, NewSize: Cardinal; Kind: Cardinal);
+  begin
+    if (OldSize = 0) or (NewSize <= OldSize) or
+      (NewSize > Cardinal(Integer.MaxValue)) then
+      exit;
+    FillChar(SI, SizeOf(SI), 0);
+    SI.Position := At;
+    SI.OldSize := OldSize;
+    SI.NewSize := NewSize;
+    SI.Resource := 0;
+    SI.Option := 0;
+    if Kind = 2 then
+    begin
+      SetBits(SI.Option, LZ4_CODEC, 0, 3);
+      SetBits(SI.Option, 1, 7, 7);
+    end
+    else
+      SetBits(SI.Option, LZ4HC_CODEC, 0, 3);
+    SI.Status := TStreamStatus.None;
+    Funcs^.LogScan1(LZ4Codecs[GetBits(SI.Option, 0, 3)], SI.Position,
+      SI.OldSize, SI.NewSize);
+    Add(Instance, @SI, nil, nil);
+  end;
+
+begin
+  Result := False;
+  P := Pos + 8;
+  if P + 4 > SizeEx then
+    exit;
+  Ver := BE32(Input + P);
+  Inc(P, 4);
+  if not InRange(Ver, 6, 8) then
+    exit;
+  if not SkipStr(P) or not SkipStr(P) then
+    exit;
+  if P + 20 > SizeEx then
+    exit;
+  BSize := (Int64(BE32(Input + P)) shl 32) or BE32(Input + P + 4);
+  CSz := BE32(Input + P + 8);
+  USz := BE32(Input + P + 12);
+  Flags := BE32(Input + P + 16);
+  Inc(P, 20);
+  if (CSz = 0) or (USz < 20) or (USz > UNITY_MAX_INFO) or
+    (CSz > UNITY_MAX_INFO) or (BSize < P - Pos + CSz) then
+    exit;
+  T := Flags and $3F;
+  if not(T in [0, 2, 3]) then
+    exit;
+  if Ver >= 7 then
+    P := Pos + ((P - Pos + 15) and not Int64(15));
+  BundleEnd := Pos + BSize;
+  if Flags and $80 <> 0 then
+  begin
+    // the table is at the end of the bundle
+    InfoPos := BundleEnd - CSz;
+    DataPos := P;
+  end
+  else
+  begin
+    InfoPos := P;
+    DataPos := P + CSz;
+  end;
+  if Flags and $200 <> 0 then
+    DataPos := Pos + ((DataPos - Pos + 15) and not Int64(15));
+  if InfoPos + CSz > SizeEx then
+    exit;
+  Owned := T <> 0;
+  if Owned then
+  begin
+    GetMem(Info, USz);
+    if LZ4_decompress_safe(Input + InfoPos, Info, CSz, USz) <> Integer(USz)
+    then
+    begin
+      FreeMem(Info);
+      exit;
+    end;
+  end
+  else
+  begin
+    if CSz <> USz then
+      exit;
+    Info := Input + InfoPos;
+  end;
+  try
+    N := BE32(Info + 16);
+    if (N = 0) or (Int64(N) * 10 + 20 > USz) then
+      exit;
+    // the blocks must fit in the bundle before any is added
+    Off := DataPos;
+    for I := 0 to N - 1 do
+      Inc(Off, BE32(Info + 20 + I * 10 + 4));
+    if (Off > BundleEnd) or ((Flags and $80 <> 0) and (Off > InfoPos)) then
+      exit;
+    Result := True;
+    if Owned then
+      AddBlock(InfoPos, CSz, USz, T);
+    Off := DataPos;
+    for I := 0 to N - 1 do
+    begin
+      K := 20 + I * 10;
+      U := BE32(Info + K);
+      C := BE32(Info + K + 4);
+      T := ((Cardinal(Info[K + 8]) shl 8) or Info[K + 9]) and $3F;
+      if T in [2, 3] then
+        AddBlock(Off, C, U, T);
+      Inc(Off, C);
+    end;
+  finally
+    if Owned then
+      FreeMem(Info);
+  end;
+end;
+
 procedure LZ4Scan1(Instance, Depth: Integer; Input: PByte;
   Size, SizeEx: NativeInt; Output: _PrecompOutput; Add: _PrecompAdd;
   Funcs: PPrecompFuncs);
@@ -269,6 +441,13 @@ begin
   Pos := 0;
   while Pos < Size do
   begin
+    if CodecEnabled[UNITY_CODEC] and ((Input + Pos)^ = Ord('U')) and
+      (SizeEx - Pos >= 8) and CompareMem(Input + Pos, @UNITY_SIG[0], 8) then
+      if UnityScan(Instance, Input, Pos, SizeEx, Add, Funcs) then
+      begin
+        Inc(Pos, 8);
+        continue;
+      end;
     if CodecEnabled[LZ4_CODEC] or (CodecEnabled[LZ4HC_CODEC]) then
     begin
       if (Input + Pos)^ in [$F0 .. $F4] then
@@ -638,8 +817,34 @@ begin
         end;
     end;
     if not Result then
+    begin
+      // lz4f keeps its content-checksum flag in bit 28
+      if X in [LZ4_CODEC, LZ4HC_CODEC] then
+        SetBits(StreamInfo^.Option, 0, 28, 1);
       Result := (Res1 = StreamInfo^.OldSize) and CompareMem(OldInput, Buffer,
         StreamInfo^.OldSize);
+      // Then the older lz4 (lz4legacy): bit 28, unused by lz4/lz4hc (lz4f's
+      // content checksum), says which one rebuilt the stream. Single-call
+      // streams only; the linked-block mode has no older copy.
+      if not Result and (X in [LZ4_CODEC, LZ4HC_CODEC]) and
+        (GetBits(StreamInfo^.Option, 15, 13) = 0) then
+      begin
+        if X = LZ4_CODEC then
+          Res1 := ytool_lz4v110_compress_fast(NewInput, Buffer,
+            StreamInfo^.NewSize, Y, LZ4Accel(StreamInfo^.Option,
+            StreamInfo^.Resource))
+        else
+          Res1 := ytool_lz4v175_compress_HC(NewInput, Buffer,
+            StreamInfo^.NewSize, Y, I);
+        Result := (Res1 = StreamInfo^.OldSize) and CompareMem(OldInput, Buffer,
+          StreamInfo^.OldSize);
+        if Result then
+        begin
+          SetBits(StreamInfo^.Option, 1, 28, 1);
+          Params := Params + ':v' + IfThen(X = LZ4_CODEC, '110', '175');
+        end;
+      end;
+    end;
     Funcs^.LogProcess(LZ4Codecs[GetBits(StreamInfo^.Option, 0, 3)],
       PChar(Params), StreamInfo^.OldSize, StreamInfo^.NewSize, Res1, Result);
     if Result or (StreamInfo^.Status >= TStreamStatus.Predicted) then
@@ -700,8 +905,15 @@ begin
         Params := 'a' + LZ4Accel(StreamInfo.Option, StreamInfo.Resource).ToString + ':' + 'b' +
           GetBits(StreamInfo.Option, 15, 13).ToString;
         if GetBits(StreamInfo.Option, 15, 13) = 0 then
-          Res1 := LZ4_compress_fast(Input, Buffer, StreamInfo.NewSize, Cap,
-            LZ4Accel(StreamInfo.Option, StreamInfo.Resource))
+        begin
+          if GetBits(StreamInfo.Option, 28, 1) = 1 then
+            Res1 := ytool_lz4v110_compress_fast(Input, Buffer,
+              StreamInfo.NewSize, Cap, LZ4Accel(StreamInfo.Option,
+              StreamInfo.Resource))
+          else
+            Res1 := LZ4_compress_fast(Input, Buffer, StreamInfo.NewSize, Cap,
+              LZ4Accel(StreamInfo.Option, StreamInfo.Resource));
+        end
         else
         begin
           if cctx1[Instance] = nil then
@@ -730,8 +942,14 @@ begin
         Params := 'l' + GetBits(StreamInfo.Option, 3, 4).ToString + ':' + 'b' +
           GetBits(StreamInfo.Option, 15, 13).ToString;
         if GetBits(StreamInfo.Option, 15, 13) = 0 then
-          Res1 := LZ4_compress_HC(Input, Buffer, StreamInfo.NewSize, Cap,
-            GetBits(StreamInfo.Option, 3, 4))
+        begin
+          if GetBits(StreamInfo.Option, 28, 1) = 1 then
+            Res1 := ytool_lz4v175_compress_HC(Input, Buffer,
+              StreamInfo.NewSize, Cap, GetBits(StreamInfo.Option, 3, 4))
+          else
+            Res1 := LZ4_compress_HC(Input, Buffer, StreamInfo.NewSize, Cap,
+              GetBits(StreamInfo.Option, 3, 4));
+        end
         else
         begin
           if cctx2[Instance] = nil then

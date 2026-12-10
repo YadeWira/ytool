@@ -109,6 +109,7 @@ begin
     BrunsliDLL.DLLLoaded]);
   CodecRow('lz4', ['lz4', 'lz4hc', 'lz4f'], [LZ4DLL.DLLLoaded,
     LZ4DLL.DLLLoaded, LZ4DLL.DLLLoaded]);
+  CodecRow('Unity', ['unity'], [LZ4DLL.DLLLoaded]);
   CodecRow('zstd', ['zstd'], [ZSTDDLL.DLLLoaded]);
   CodecRow('lzo', ['lzo1x', 'lzo1c', 'lzo2a'], [LZODLL.DLLLoaded,
     LZODLL.DLLLoaded, LZODLL.DLLLoaded]);
@@ -228,6 +229,8 @@ begin
     {$IFDEF MSWINDOWS}'liblz4.dll'{$ELSE}'liblz4.so'{$ENDIF});
   Add('lz4hc', 'lz4', LZ4DLL.DLLLoaded,
     {$IFDEF MSWINDOWS}'liblz4.dll'{$ELSE}'liblz4.so'{$ENDIF});
+  // the lz4/lz4hc blocks of Unity bundles (UnityFS), by their table
+  Add('unity', 'unity', LZ4DLL.DLLLoaded);
   Add('zstd', 'zstd', ZSTDDLL.DLLLoaded,
     {$IFDEF MSWINDOWS}'libzstd.dll'{$ELSE}'libzstd.so'{$ENDIF});
   Add('lzo1x', 'lzo', LZODLL.DLLLoaded,

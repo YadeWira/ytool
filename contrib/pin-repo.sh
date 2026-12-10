@@ -93,6 +93,54 @@ lz4_lib32() {
 }
 
 
+# build_lz4_legacy <cc> <objcopy> <outdir> <suffix> <lib32:0|1> [flags...]:
+# two older lz4 compressors that -mlz4/-mlz4hc/-munity try after the current
+# one (0.9.9m). lz4 1.11 changed the fast compressor: what 1.7.5 to 1.10.0
+# wrote at acceleration 1 (the same bytes in all of them, measured) does not
+# come out of 1.11.1, and that is what most lz4 data was made with (TUNIC's
+# Unity bundle: 0 of its blocks with 1.11.1, all with 1.10.0). And lz4hc's
+# levels 9-10 changed in 1.8.0 and 1.8.3: a Unity 2019 bundle rebuilds 66 of
+# 67 blocks with 1.7.5's level 10, 30 with 1.8.3 and later.
+# Each is one translation unit, the lz4 source plus a wrapper, and objcopy
+# keeps only the wrapper global, so the two lz4 copies do not clash with
+# lz4delphi's. lib32=1: the 64-bit reg_t patch (lz4_lib32), as for the main
+# 32-bit lz4. $CSRC must be set.
+LZ4_110_REF="ebb370ca83af193212df4dcbadcc5d87bc0de2f0"   # v1.10.0
+LZ4_175_REF="7bb64ff2b69a9f8367de9ab483cdadf42b4c1b65"   # v1.7.5
+build_lz4_legacy() {
+  local cc="$1" objcopy="$2" out="$3" sfx="$4" lib32="$5"; shift 5
+  local v ref src inc sym
+  for v in 110 175; do
+    if [ $v = 110 ]; then ref="$LZ4_110_REF"; else ref="$LZ4_175_REF"; fi
+    src="$CSRC/lz4-$v"
+    pin_repo https://github.com/lz4/lz4 "$src" "$ref" || return 1
+    inc="$src/lib"
+    if [ "$lib32" = 1 ]; then
+      lz4_lib32 "$src" "$src-lib32" || return 1; inc="$src-lib32"
+      # 1.10.0 also indexes its hash table by pointer (byPtr) on 32-bit,
+      # which finds other matches in a block's first 64 KB than 64-bit's
+      # byU32 (603 of 2072 TUNIC blocks differed): byU32 there too.
+      if [ $v = 110 ]; then
+        sed -i 's|((sizeof(void\*)==4) \&\& ((uptrval)|(0 \&\& ((uptrval)|' "$inc/lz4.c"
+        [ "$(grep -c '(0 && ((uptrval)' "$inc/lz4.c")" = 5 ] || { echo "   build_lz4_legacy: the byPtr lines moved; check lz4.c" >&2; return 1; }
+      fi
+    fi
+    if [ $v = 110 ]; then
+      sym=ytool_lz4v110_compress_fast
+      printf '#include "lz4.c"\nint %s(const char *s, char *d, int n, int cap, int acc)\n{ return LZ4_compress_fast(s, d, n, cap, acc); }\n' "$sym" > "$CSRC/lz4v$v.c"
+    else
+      sym=ytool_lz4v175_compress_HC
+      printf '#include "lz4hc.c"\nint %s(const char *s, char *d, int n, int cap, int lvl)\n{ return LZ4_compress_HC(s, d, n, cap, lvl); }\n' "$sym" > "$CSRC/lz4v$v.c"
+    fi
+    echo "==> lz4v$v.$sfx.o"
+    "$cc" "$@" -c -O2 -I "$inc" -o "$out/lz4v$v.$sfx.o" "$CSRC/lz4v$v.c" || return 1
+    # -w and the thunk pattern: gcc -m32 -fPIC's __x86.get_pc_thunk.* are
+    # COMDAT globals that the linker drops if they turn local.
+    "$objcopy" -w --keep-global-symbol="$sym" --keep-global-symbol="_$sym" \
+      --keep-global-symbol='__x86.get_pc_thunk.*' "$out/lz4v$v.$sfx.o" || return 1
+  done
+}
+
 # build_libdeflate <out> <cc> [flags...]: libdeflate (github.com/ebiggers/
 # libdeflate, MIT) as a shared library, for -mlibdeflate. Pinned: its own
 # documentation says each version writes other bytes at the same level, so a

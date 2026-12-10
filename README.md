@@ -61,7 +61,8 @@ summary. Redirected to a file or a pipe they print only the summary, as plain te
 | PNG | `png` | zlib + preflate |
 | JPEG, JPEG-LS, JPEG 2000 | `pja` | [PJA](https://github.com/YadeWira/PJA) 0.9.15 |
 | JPEG | `brunsli` | brunsli |
-| LZ4 frames / raw blocks | `lz4f` / `lz4`, `lz4hc` | lz4 1.11.1 (raw blocks need their size: `-mlz4:s64kb`) |
+| LZ4 frames / raw blocks | `lz4f` / `lz4`, `lz4hc` | lz4 1.11.1, then 1.10.0's fast mode and 1.7.5's lz4hc for data older lz4 wrote (raw blocks need their size: `-mlz4:s64kb`) |
+| Unity asset bundles (UnityFS) | `unity` | the lz4/lz4hc blocks, found by the bundle's table (lzma blocks are left as they are) |
 | Zstandard | `zstd` | zstd 1.6.0 |
 | LZO | `lzo1x`, `lzo1c`, `lzo2a` | [plzo](https://github.com/YadeWira/plzo) (MIT, built in; byte-exact with LZO 2.10) |
 | raw LZMA | `lzma` | LZMA SDK 26.06 |

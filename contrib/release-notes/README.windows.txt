@@ -4,8 +4,9 @@ Recreacion open-source de xtool (Razor12911). https://github.com/YadeWira/ytool
 
 ytool.exe            el programa (precomp, decode, extract, erase, execute, find, replace, generate)
                      van dentro: plzo (LZO 2.10 reescrito, MIT: -mlzo1x, -mlzo1c,
-                     -mlzo2a), zlib 1.4 (-mzlib, -mpng), lz4 1.11.1 (-mlz4*),
-                     libdeflate 1.27 (-mlibdeflate), lzlib 1.16 (-mlzip), zstd 1.6.0
+                     -mlzo2a), zlib 1.4 (-mzlib, -mpng), lz4 1.11.1, 1.10.0 y
+                     1.7.5 (-mlz4*, -munity), libdeflate 1.27 (-mlibdeflate),
+                     lzlib 1.16 (-mlzip), zstd 1.6.0
                      (-mzstd), fast-lzma2 1.2.0 (compresion final, -l#), FLAC (-mflac),
                      WavPack (-mwavpack), PJA 0.9.15 (JPEG, JPEG-LS, JPEG 2000: -mpja),
                      y las DLL de preflate (-mpreflate, -mpng), brunsli (-mbrunsli) y

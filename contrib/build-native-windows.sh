@@ -79,6 +79,8 @@ printf '#include "lz4.c"\n#include "lz4hc.c"\n#include "lz4frame.c"\n' > "$CSRC/
 "$CC" -c -O2 -I "$CSRC/lz4/lib" \
   -o LZ4Delphi/lz4delphi.sse2.x64.obj "$CSRC/lz4delphi_x64.c"
 cp LZ4Delphi/lz4delphi.sse2.x64.obj LZ4Delphi/lz4delphi.avx2.x64.obj
+# lz4 1.10.0's fast mode and 1.7.5's lz4hc, tried after 1.11.1 (pin-repo.sh)
+build_lz4_legacy "$CC" x86_64-w64-mingw32-objcopy LZ4Delphi win64.x64 0 || exit 1
 
 
 # zlib built in (0.9.9f, as on Linux: contrib/build-native-linux.sh). Same

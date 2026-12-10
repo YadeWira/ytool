@@ -13,7 +13,7 @@ found, and no grant of rights should be read into the silence.
 
 | Component | Where | Author | Terms |
 |---|---|---|---|
-| lz4 (`lib/`) | built by `contrib/build-native-*.sh` and `build-plugins-*.sh` from github.com/lz4/lz4 (1.11.1) | Yann Collet | BSD 2-Clause |
+| lz4 (`lib/`) | built by `contrib/build-native-*.sh` and `build-plugins-*.sh` from github.com/lz4/lz4 (1.11.1; also 1.10.0 and 1.7.5, `build_lz4_legacy` in `contrib/pin-repo.sh`) | Yann Collet | BSD 2-Clause |
 | Zstandard | idem, github.com/facebook/zstd: v1.5.2 objects for ytool's own use; v1.6.0 for `-mzstd`, built in since 0.9.9g with every symbol prefixed `z16_` (`contrib/pin-repo.sh` build_zstd16; until 0.9.9f the shipped `libzstd`) | Facebook, Inc. (now Meta) | BSD 3-Clause (dual GPL-2.0; used under BSD) |
 | xxHash | idem, github.com/Cyan4973/xxHash | Yann Collet | BSD 2-Clause |
 | LZMA SDK | `contrib/LZMADelphi/` | Igor Pavlov | Public domain |

@@ -86,6 +86,9 @@ LZ4INC="$CSRC/lz4/lib"
 if [ "$ARCH" = x86 ]; then lz4_lib32 "$CSRC/lz4" "$CSRC/lz4-lib32" || exit 1; LZ4INC="$CSRC/lz4-lib32"; fi
 gcc $M -c -O2 -fPIC -I "$LZ4INC" \
   -o LZ4Delphi/lz4delphi.linux.$ARCH.o "$CSRC/lz4delphi_lin.c"
+# lz4 1.10.0's fast mode and 1.7.5's lz4hc, tried after 1.11.1 (pin-repo.sh)
+# shellcheck disable=SC2086
+build_lz4_legacy gcc objcopy LZ4Delphi linux.$ARCH "$([ "$ARCH" = x86 ] && echo 1 || echo 0)" $M -fPIC || exit 1
 
 echo "==> lzmadelphi.linux.$ARCH.o"
 gcc $M -c -O2 -fPIC -I "$LZMA_SDK_C" \

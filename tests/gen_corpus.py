@@ -219,6 +219,62 @@ def _lz4f_compress_with(path, data, level, block_size_id, content_checksum):
     return out.raw[:n]
 
 
+def make_unity(seed, at_end):
+    """A Unity asset bundle (UnityFS) for -munity: 8 blocks of 128 KB, lz4
+    (type 2) and lz4hc level 9 (type 3) in turn, one stored block (type 0),
+    and the block table compressed with lz4hc. at_end=False: format 7 with
+    the table after the header (what Unity 2019.4+ writes); True: format 6
+    with the table at the end of the bundle (flag 0x80). Written with the
+    system liblz4 through ctypes, so the lz4 blocks are what most lz4 data
+    is: 1.10.0 or older (ytool's 1.11.1 does not rebuild them; its 1.10.0
+    copy does). None if there is no liblz4."""
+    import ctypes, ctypes.util, struct
+    name = ctypes.util.find_library('lz4')
+    if not name:
+        return None
+    try:
+        L = ctypes.CDLL(name)
+    except OSError:
+        return None
+    def comp(raw, hc):
+        cap = len(raw) + len(raw) // 255 + 64
+        out = ctypes.create_string_buffer(cap)
+        n = (L.LZ4_compress_HC(raw, out, len(raw), cap, 9) if hc else
+             L.LZ4_compress_default(raw, out, len(raw), cap))
+        return out.raw[:n]
+    data = b''.join(_discriminating_payload(seed + i) for i in range(8))
+    blocks, table = [], []
+    for i in range(9):
+        raw = data[i * 131072:(i + 1) * 131072]
+        if i == 8:
+            c, t = raw[:4096], 0
+            raw = c
+        else:
+            t = 2 if i % 2 == 0 else 3
+            c = comp(raw, t == 3)
+        blocks.append(c)
+        table.append(struct.pack('>IIH', len(raw), len(c), t | 0x40))
+    total = sum(len(b) for b in blocks)
+    info = (bytes(16) + struct.pack('>i', len(table)) + b''.join(table) +
+            struct.pack('>i', 1) + struct.pack('>qqI', 0, total, 4) +
+            b'CAB-test\0')
+    cinfo = comp(info, True)
+    ver = 6 if at_end else 7
+    head = (b'UnityFS\0' + struct.pack('>I', ver) + b'5.x.x\0' +
+            (b'2018.4.0f1\0' if at_end else b'2020.3.17f1\0'))
+    fixed = 8 + 4 + 4 + 4
+    flags = 3 | 0x40 | (0x80 if at_end else 0)
+    pre = len(head) + fixed
+    if not at_end:
+        pre = (pre + 15) // 16 * 16
+    size = pre + len(cinfo) + total
+    hdr = head + struct.pack('>qIII', size, len(cinfo), len(info), flags)
+    hdr += bytes(pre - len(hdr))
+    body = cinfo + b''.join(blocks) if not at_end else b''.join(blocks) + cinfo
+    # some bytes before and after, as when the bundle sits inside another file
+    return rng_bytes(1000, seed) + hdr + body + rng_bytes(1000, seed + 1)
+
+
 def make_libdeflate(seed):
     """zlib streams written by libdeflate at levels 1, 6, 9 and 12.
 
@@ -573,6 +629,14 @@ def main():
     lz4ffast = make_lz4f_fast(SEED)
     if lz4ffast is not None:
         write(d, '75_lz4f_fast.bin', lz4ffast)
+
+    for nm, end in (('78_unity_v7.bin', False), ('79_unity_end.bin', True)):
+        u = make_unity(SEED, end)
+        if u is not None:
+            write(d, nm, u)
+        else:
+            print('aviso: no hay liblz4 del sistema, se omite ' + nm +
+                  ' (sin cobertura de -munity)', file=sys.stderr)
 
     zf = make_zstd_frames(SEED)
     if zf is not None:

@@ -104,6 +104,8 @@ lz4_lib32 "$CSRC/lz4" "$CSRC/lz4-lib32" || exit 1
 "$CC" -c -O2 -I "$CSRC/lz4-lib32" \
   -o LZ4Delphi/lz4delphi.sse2.x86.obj "$CSRC/lz4delphi_x86.c"
 cp LZ4Delphi/lz4delphi.sse2.x86.obj LZ4Delphi/lz4delphi.avx2.x86.obj
+# lz4 1.10.0's fast mode and 1.7.5's lz4hc, tried after 1.11.1 (pin-repo.sh)
+build_lz4_legacy "$CC" i686-w64-mingw32-objcopy LZ4Delphi win32.x86 1 || exit 1
 
 echo "==> WinLibcShim/*.x86.o (extraidos de libgcc.a del toolchain i686-w64-mingw32)"
 LIBGCC="$("$CC" -print-libgcc-file-name)"

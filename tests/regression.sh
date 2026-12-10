@@ -53,13 +53,16 @@ trap 'rm -rf "$WORK"' EXIT
 # PENDING (not covered here): "-mlz4"/"-mlz4hc" (raw LZ4 block, token byte heuristic
 # $F0-$F4 in PrecompLZ4.pas) would need a dedicated generator like
 # tests/lzo_gen.c, not a simple frame -> left out of this coverage pass.
+# "-munity" (0.9.9m) runs on 78_unity_v7.bin and 79_unity_end.bin, Unity bundles
+# made with the system liblz4 (gen_corpus.py: make_unity), so it also covers
+# the lz4 1.10.0 and 1.7.5 copies (lz4legacy) that -mlz4/-mlz4hc fall back to.
 # "-mlzma" exercises the new raw-LZMA1 codec (PrecompLZMA.pas, statically-linked LZMA
 # SDK) on 63_lzma_alone.bin (stdlib 'lzma', always available -- no optional-tool
 # caveat). Covers both header variants: known uncompressed size, and the
 # unknown-size/end-marker form real "xz --format=lzma" output actually uses.
 METHODS=("" "-mzlib" "-mzlib+zstd" "-mzlib -dd" "-mzlib -dd1" "-mzlib -rzstd" \
   "-mzlib -rxor" "-mzlib -raes" "-mzlib -rrc4" "-mlzo1x" "-mwavpack" "-mflac" \
-  "-mpng" "-mpreflate" "-mlz4f" "-mzstd" "-mpja" "-mbrunsli" "-mlzma" "-mlibdeflate" "-mlzip")
+  "-mpng" "-mpreflate" "-mlz4f" "-mzstd" "-mpja" "-mbrunsli" "-mlzma" "-mlibdeflate" "-mlzip" "-munity")
 
 fail=0; pass=0; err=0; dead=0
 echo "== ytool regression =="
@@ -154,6 +157,8 @@ CODEC_EXPECT="
 75_lz4f_fast.bin|-mlz4f|1
 76_zstd_levels.bin|-mzstd|4
 77_zstd_nocheck.bin|-mzstd|1
+78_unity_v7.bin|-munity|1
+79_unity_end.bin|-munity|1
 50_lzo1x.bin|-mlzo1x|1
 71_jpeg_min.bin|-mpja|1
 71_jpeg_min.bin|-mbrunsli|1
