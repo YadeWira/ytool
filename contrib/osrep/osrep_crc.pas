@@ -22,7 +22,12 @@ function Crc32C(const Buf: TBytes; Offset, Len: SizeInt): LongWord; overload;
 implementation
 
 {$ifndef OSREP_NO_NATIVE}
-{$IF defined(LINUX) and defined(CPUX86_64)}{$L osrep_crc_native.linux-x86_64.o}{$ELSEIF defined(LINUX) and defined(CPUI386)}{$L osrep_crc_native.linux-x86.o}{$ELSEIF defined(LINUX) and defined(CPUAARCH64)}{$L osrep_crc_native.linux-arm64.o}{$ELSEIF defined(WIN64)}{$L osrep_crc_native.win64.o}{$ELSEIF defined(WIN32)}{$L osrep_crc_native.win32.o}{$ENDIF}
+{$if defined(CPUX86_64) and defined(LINUX)}{$L osrep_crc_native-linux-x86_64.o}
+{$elseif defined(CPUI386) and defined(LINUX)}{$L osrep_crc_native-linux-x86.o}
+{$elseif defined(CPUAARCH64) and defined(LINUX)}{$L osrep_crc_native-linux-arm64.o}
+{$elseif defined(CPUX86_64) and defined(WINDOWS)}{$L osrep_crc_native-win64.o}
+{$elseif defined(CPUI386) and defined(WINDOWS)}{$L osrep_crc_native-win32.o}
+{$else}{$L osrep_crc_native.o}{$endif}
 function OsrepCrc32c(Crc: LongWord; Data: Pointer; Len: SizeUInt): LongWord;
   cdecl; external name 'osrep_crc32c';
 {$endif}

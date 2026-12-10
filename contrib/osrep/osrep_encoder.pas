@@ -30,6 +30,11 @@ type
     Seed: TBytes;
     { -m6: the length of every match is a multiple of Align (--align=N) }
     Align: LongWord;
+    { nil, or a counter the encoder raises as it works, written by the
+      calling thread only (for a progress display; no effect on the
+      archive).  It counts input bytes once per pass: -m0..-m5 make one
+      pass, -m6 three (filter, matches, blocks). }
+    Progress: PQWord;
   end;
 
 function DefaultEncoderOptions: TEncoderOptions;
@@ -40,7 +45,12 @@ procedure EncodeToStream(InStream, OutStream: TStream;
 implementation
 
 {$ifndef OSREP_NO_NATIVE}
-{$IF defined(LINUX) and defined(CPUX86_64)}{$L osrep_match.linux-x86_64.o}{$ELSEIF defined(LINUX) and defined(CPUI386)}{$L osrep_match.linux-x86.o}{$ELSEIF defined(LINUX) and defined(CPUAARCH64)}{$L osrep_match.linux-arm64.o}{$ELSEIF defined(WIN64)}{$L osrep_match.win64.o}{$ELSEIF defined(WIN32)}{$L osrep_match.win32.o}{$ENDIF}
+{$if defined(CPUX86_64) and defined(LINUX)}{$L osrep_match-linux-x86_64.o}
+{$elseif defined(CPUI386) and defined(LINUX)}{$L osrep_match-linux-x86.o}
+{$elseif defined(CPUAARCH64) and defined(LINUX)}{$L osrep_match-linux-arm64.o}
+{$elseif defined(CPUX86_64) and defined(WINDOWS)}{$L osrep_match-win64.o}
+{$elseif defined(CPUI386) and defined(WINDOWS)}{$L osrep_match-win32.o}
+{$else}{$L osrep_match.o}{$endif}
 function OsrepMatchFind(Data: Pointer; N: SizeUInt; MinMatch, ChainDepth,
   Stride: LongWord; Method: LongInt; Head: PLongInt; HashMask: LongWord;
   Prev: PLongInt; OutMatches: Pointer; Cap: SizeUInt): SizeUInt; cdecl;
@@ -60,7 +70,12 @@ const
   OsrepLrAlign = 16;
 
 {$ifndef OSREP_NO_NATIVE}
-{$IF defined(LINUX) and defined(CPUX86_64)}{$L osrep_lr.linux-x86_64.o}{$ELSEIF defined(LINUX) and defined(CPUI386)}{$L osrep_lr.linux-x86.o}{$ELSEIF defined(LINUX) and defined(CPUAARCH64)}{$L osrep_lr.linux-arm64.o}{$ELSEIF defined(WIN64)}{$L osrep_lr.win64.o}{$ELSEIF defined(WIN32)}{$L osrep_lr.win32.o}{$ENDIF}
+{$if defined(CPUX86_64) and defined(LINUX)}{$L osrep_lr-linux-x86_64.o}
+{$elseif defined(CPUI386) and defined(LINUX)}{$L osrep_lr-linux-x86.o}
+{$elseif defined(CPUAARCH64) and defined(LINUX)}{$L osrep_lr-linux-arm64.o}
+{$elseif defined(CPUX86_64) and defined(WINDOWS)}{$L osrep_lr-win64.o}
+{$elseif defined(CPUI386) and defined(WINDOWS)}{$L osrep_lr-win32.o}
+{$else}{$L osrep_lr.o}{$endif}
 type
   TLrReadFn = function(Ctx: Pointer; Pos: QWord; Buf: PByte;
     Len: SizeUInt): LongInt; cdecl;
@@ -352,6 +367,7 @@ begin
   Result.MemLimit := 0;
   Result.Seed := SeedFromNumber(0);
   Result.Align := OsrepLrAlign;
+  Result.Progress := nil;
 end;
 
 const
@@ -1017,7 +1033,7 @@ end;
   buffer).  The Pascal reference reads it whole and goes through every
   position. }
 function LrFindMatches(InStream: TStream; InSize: QWord; MinLen, Win, Step,
-  Align: LongWord; Threads: LongInt): TLrMatchArray;
+  Align: LongWord; Threads: LongInt; Progress: PQWord): TLrMatchArray;
 var
   Entries: QWord;
   TBits, FBits: LongWord;
@@ -1102,6 +1118,9 @@ var
     J: SizeInt;
   begin
     for J := 0 to Started[S] - 1 do
+    begin
+      if Progress <> nil then
+        Inc(Progress^, Jobs[S][J].Hi - Jobs[S][J].Lo);
       if Phase = 1 then
         OsrepLrFilterAdd(@Filter[0], FBits, @Jobs[S][J].M[0],
           Jobs[S][J].MCount)
@@ -1112,6 +1131,7 @@ var
           raise EOsrepError.Create(2, '-m6: long-range finder failed (' +
             IntToStr(R) + ')');
       end;
+    end;
     Started[S] := 0;
   end;
 
@@ -1310,6 +1330,8 @@ begin
   if Count = High(SizeUInt) then
     raise EOsrepError.Create(2, 'long-range finder capacity is too small');
   Coll.Count := SizeInt(Count);
+  if Progress <> nil then
+    Inc(Progress^, 2 * InSize);
 {$endif}
   SetLength(Coll.Matches, Coll.Count);
   Result := Coll.Matches;
@@ -1362,7 +1384,7 @@ begin
   if LrThreads > 64 then
     LrThreads := 64;
   Matches := LrFindMatches(InStream, InSize, MinLen, Win, Step, Opt.Align,
-    LrThreads);
+    LrThreads, Opt.Progress);
 
   if InSize = 0 then
     BlockCountQ := 0
@@ -1484,6 +1506,8 @@ begin
       OutStream.WriteBuffer(LitBuf[0], LitLen);
     PutU32LE(CrcBytes, 0, Crc);
     BlocksCrc := Crc32CUpdate(BlocksCrc, CrcBytes[0], 4);
+    if Opt.Progress <> nil then
+      Inc(Opt.Progress^, BE - BS);
   end;
 
   SetLength(Ftr, OsrepFooterSize);
@@ -1690,6 +1714,8 @@ begin
       PutU32LE(CrcBytes, 0, Jobs[J].BlockCrc);
       BlocksCrc := Crc32CUpdate(BlocksCrc, CrcBytes[0], 4);
       Inc(StatSize, QWord(Jobs[J].RecordsSize));
+      if Opt.Progress <> nil then
+        Inc(Opt.Progress^, QWord(Jobs[J].OrigSize));
       Jobs[J].Free;
     end;
     SetLength(Jobs, 0);
