@@ -4,7 +4,7 @@ interface
 
 uses
   InitCode,
-  Threading, Utils, SynCommons, SynCrypto, ParseClass, ParseExpr,
+  Threading, Utils, Cleanup, SynCommons, SynCrypto, ParseClass, ParseExpr,
   CliUI, PrecompHelp,
   IOCommon,
 {$IFDEF MSWINDOWS}
@@ -340,9 +340,10 @@ begin
   SetLength(TFSArr, Options.Threads);
   for I := Low(Tasks) to High(Tasks) do
   begin
-    WorkDir[I] := IncludeTrailingPathDelimiter(GetCurrentDir) +
-      LowerCase(ChangeFileExt(ExtractFileName(Utils.GetModuleName),
-      '_' + Random($7FFFFFFF).ToHexString + YTOOL_MAPSUF1));
+    // 0.9.9k: a temporary folder of Cleanup's (it was in the current
+    // folder, and a cancel left it there)
+    WorkDir[I] := ExcludeTrailingPathDelimiter(CleanupTempName('execute',
+      True));
     CreateDir(WorkDir[I]);
     Tasks[I] := TTask.Create(I, IntPtr(@LCtx), IntPtr(@WorkDir[I]),
       IntPtr(@State[I]));
@@ -469,9 +470,10 @@ begin
   SetLength(TFSArr, Options.Threads);
   for I := Low(Tasks) to High(Tasks) do
   begin
-    WorkDir[I] := IncludeTrailingPathDelimiter(GetCurrentDir) +
-      LowerCase(ChangeFileExt(ExtractFileName(Utils.GetModuleName),
-      '_' + Random($7FFFFFFF).ToHexString + YTOOL_MAPSUF1));
+    // 0.9.9k: a temporary folder of Cleanup's (it was in the current
+    // folder, and a cancel left it there)
+    WorkDir[I] := ExcludeTrailingPathDelimiter(CleanupTempName('execute',
+      True));
     CreateDir(WorkDir[I]);
     Tasks[I] := TTask.Create(I, IntPtr(@LCtx), IntPtr(@WorkDir[I]),
       IntPtr(@State[I]));

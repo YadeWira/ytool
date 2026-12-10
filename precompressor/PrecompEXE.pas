@@ -4,7 +4,7 @@ interface
 
 uses
   InitCode,
-  Utils, Threading,
+  Utils, Cleanup, Threading,
   SynCommons, SynCrypto,
   PrecompUtils,
 {$IFDEF MSWINDOWS}
@@ -652,11 +652,10 @@ begin
     for Z := 0 to 1 do
       for Y := Low(CodecSize) to High(CodecSize) do
       begin
-        repeat
-          CodecExe[X].WorkDir[Y, Z] := IncludeTrailingPathDelimiter
-            (IncludeTrailingPathDelimiter(GetCurrentDir) + CodecExe[X].Name +
-            '_' + IntToHex(Random($1000000), 4));
-        until DirectoryExists(CodecExe[X].WorkDir[Y, Z]) = False;
+        // 0.9.9k: was <codec>_<hex> in the current folder, left there by a
+        // cancel; now a temporary folder of Cleanup's, next to the output
+        CodecExe[X].WorkDir[Y, Z] := CleanupTempName('exe-' +
+          CodecExe[X].Name, True);
         IncludeTrailingPathDelimiter(CodecExe[X].WorkDir[Y, Z]);
         if CodecExe[X].Mode[Z] = STDIO_MODE then
           CodecExe[X].Ctx[Y, Z] := ExecStdioInit(Y, PChar(CodecExe[X].Exec[Z]),

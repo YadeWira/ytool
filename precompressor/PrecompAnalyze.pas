@@ -16,7 +16,7 @@ unit PrecompAnalyze;
 interface
 
 uses
-  Utils, CliUI, PrecompHelp,
+  Utils, Cleanup, CliUI, PrecompHelp,
   SysUtils, Classes, Process, Math, StrUtils;
 
 procedure PrintHelp;
@@ -304,7 +304,13 @@ var
   BestIdx: array of Integer;
 begin
   if not FileExists(InputPath) then
+  begin
+    // 0.9.9k: a folder was "file not found"
+    if DirectoryExists(InputPath) then
+      raise Exception.CreateFmt('analyze takes one file, and %s is a folder: ' +
+        'give it one of the files in it', [InputPath]);
     raise Exception.CreateFmt('file not found: %s', [InputPath]);
+  end;
   RealSize := FileSize(InputPath);
   if RealSize = 0 then
   begin
@@ -330,8 +336,12 @@ begin
   Hints := TStringList.Create;
   Skipped := TStringList.Create;
   Silent := TStringList.Create;
-  WorkDir := IncludeTrailingPathDelimiter(GetTempDir) + 'ytool-analyze-' +
-    GetProcessID.ToString + PathDelim;
+  // 0.9.9k: in Cleanup's list (a cancel deletes it), in the system's
+  // temporary folder as before
+  WorkDir := IncludeTrailingPathDelimiter(GetTempDir) + 'ytool_' +
+    GetProcessID.ToString + '_' + IntToHex(Random($7FFFFFFF), 8) +
+    '-analyze' + PathDelim;
+  CleanupAddTemp(WorkDir);
   ForceDirectories(WorkDir);
   try
     S := FlagValue(Flags, '-m');

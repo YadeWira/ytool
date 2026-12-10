@@ -104,6 +104,7 @@ type
     // what ytool is doing now (its STAGE lines): kind and the programs
     StageKind, StageText: string;
     Cancelled: Boolean;
+    CancelAt: QWord;
     Pending: string;
     Captured: TStringList;
     Missing: TStringList;
@@ -182,7 +183,51 @@ var
 implementation
 
 uses
+  {$IFDEF UNIX}BaseUnix,{$ENDIF}
   Math, StrUtils, LazUTF8;
+
+{$IFDEF WINDOWS}
+// these three only: the Windows unit would hide SysUtils' DeleteFile and others
+const
+  EVENT_MODIFY_STATE = $0002;
+function OpenEventA(Access: LongWord; Inherit: LongBool; Name: PAnsiChar): THandle;
+  stdcall; external 'kernel32.dll';
+function SetEvent(H: THandle): LongBool; stdcall; external 'kernel32.dll';
+function CloseHandle(H: THandle): LongBool; stdcall; external 'kernel32.dll';
+{$ENDIF}
+
+// 0.9.9k: asks ytool to stop as Ctrl+C does: it stops what it started and
+// deletes its temporary files and its unfinished output, then exits (130).
+// Killing it (TerminateProcess, SIGKILL) left them all; that is now only the
+// last resort, when it does not stop by itself (StopWait).
+procedure AskToStop(P: TProcess);
+{$IFDEF WINDOWS}
+var
+  H: THandle;
+{$ENDIF}
+begin
+  if not Assigned(P) or not P.Running then
+    exit;
+{$IFDEF UNIX}
+  FpKill(P.ProcessID, SIGTERM);
+{$ENDIF}
+{$IFDEF WINDOWS}
+  H := OpenEventA(EVENT_MODIFY_STATE, False,
+    PAnsiChar('Local\ytool-cancel-' + IntToStr(P.ProcessID)));
+  if H <> 0 then
+  begin
+    SetEvent(H);
+    CloseHandle(H);
+  end
+  else
+    // an older ytool, without the event
+    P.Terminate(1);
+{$ENDIF}
+end;
+
+const
+  // how long ytool gets to stop and clean up before it is killed
+  StopWait = 15000;
 
 const
   // codec groups: what kind of data, and the codecs for it (ytool help precomp)
@@ -2013,9 +2058,12 @@ begin
   begin
     // Cancel. A killed process may still report exit code 0 (a signal on
     // Linux), so the job remembers it was cancelled.
+    if Cancelled then
+      exit; // asked already: it is cleaning up
     Cancelled := True;
-    if Assigned(Proc) and Proc.Running then
-      Proc.Terminate(1);
+    CancelAt := GetTickCount64;
+    AskToStop(Proc);
+    Status.Caption := L(sCancelled) + '...';
     exit;
   end;
   if PageIdx = 3 then
@@ -2331,6 +2379,9 @@ begin
       Delete(Pending, 1, P);
     end;
   until P = 0;
+  // asked to stop and still running after StopWait: killed
+  if Running and Cancelled and (GetTickCount64 - CancelAt > StopWait) then
+    Proc.Terminate(1);
   if not Running then
   begin
     if Pending <> '' then
@@ -2489,6 +2540,8 @@ begin
 end;
 
 procedure TMainForm.FormCloseQuery(Sender: TObject; var CanClose: Boolean);
+var
+  T0: QWord;
 begin
   CanClose := True;
   if Job <> jkNone then
@@ -2496,7 +2549,18 @@ begin
     CanClose := MessageDlg(L(sStillWorking), mtConfirmation, [mbYes, mbNo], 0) = mrYes;
     if CanClose and Assigned(Proc) and Proc.Running then
     begin
-      Proc.Terminate(1);
+      // a clean stop first (AskToStop), as the Cancel button
+      Screen.Cursor := crHourGlass;
+      try
+        AskToStop(Proc);
+        T0 := GetTickCount64;
+        while Proc.Running and (GetTickCount64 - T0 < StopWait) do
+          Sleep(50);
+      finally
+        Screen.Cursor := crDefault;
+      end;
+      if Proc.Running then
+        Proc.Terminate(1);
       if FileExists(JobOutput) then
         DeleteFile(JobOutput);
     end;

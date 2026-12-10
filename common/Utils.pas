@@ -5,7 +5,7 @@ unit Utils;
 interface
 
 uses
-  Threading, SynCommons, lz4lib, ZSTDLib, fphttpclient,
+  Threading, Cleanup, SynCommons, lz4lib, ZSTDLib, fphttpclient,
 {$IFDEF MSWINDOWS}
   Windows,
 {$ENDIF}
@@ -213,6 +213,9 @@ type
     function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
     function Map(APosition: Int64; ASize: NativeInt): Pointer;
     function CopyTo(Dest: TStream; Count: Int64 = 0): Int64;
+    // a cancel's (Cleanup): unmaps the file and closes its handles, so that
+    // Windows lets it be deleted. Only with the other threads stopped.
+    procedure CleanupRelease;
     procedure Update;
     procedure Fill(Value: Byte; Count: Int64);
     property FileName: String read FFileName;
@@ -221,11 +224,15 @@ type
   TDirInputStream = class(TStream)
   protected type
     TInState = (iNone, iLength, iFilename, iSize, iData);
+    TDirEntry = record
+      Path: String;      // full path of the file; '' for an empty folder
+      Name: String;      // relative name; an empty folder ends with PathDelim
+    end;
   private
     FState: TInState;
     FPath: String;
     FBaseDir: String;
-    FList: TArray<String>;
+    FList: TArray<TDirEntry>;
     FIndex, FCount: Integer;
     FLength: Word;
     FBytes: TBytes;
@@ -250,6 +257,10 @@ type
     FBytes: TBytes;
     FStream: TFileStreamEx;
     FPosition, FSize: Int64;
+    FNames: TStringList;
+    FName: String;
+    procedure MakeFolder(const Dir: String);
+    procedure CheckWindowsName(const FileName: String);
   public
     constructor Create(const APath: String);
     destructor Destroy; override;
@@ -1596,8 +1607,14 @@ begin
 {$IFDEF MSWINDOWS}
   CloseHandleEx(FMapHandle);
 {$ENDIF}
-  FStream.Size := FSize;
-  FStream.Free;
+  // 0.9.9k: when Create failed (a folder it cannot write to, a name Windows
+  // refuses) FStream is nil here, and "FStream.Size" was an access violation
+  // that hid the real error
+  if Assigned(FStream) then
+  begin
+    FStream.Size := FSize;
+    FStream.Free;
+  end;
   inherited Destroy;
 end;
 
@@ -1612,6 +1629,20 @@ begin
 {$ENDIF}
     FMapBuffer := nil;
   end;
+end;
+
+procedure TFileStreamEx.CleanupRelease;
+begin
+{$IFDEF MSWINDOWS}
+  if Assigned(FMapBuffer) then
+    UnmapViewOfFile(FMapBuffer);
+  FMapBuffer := nil;
+  if (FMapHandle <> 0) and (FMapHandle <> INVALID_HANDLE_VALUE) then
+    CloseHandle(FMapHandle);
+  FMapHandle := 0;
+  if Assigned(FStream) then
+    CloseHandle(FStream.Handle);
+{$ENDIF}
 end;
 
 procedure TFileStreamEx.CreateMapping;
@@ -1823,42 +1854,257 @@ begin
     end;
 end;
 
+// 0.9.9k: the list a folder (or a pattern) gives, made here instead of with
+// GetFileList, and sorted by name:
+// - a folder with nothing in it is kept, as its name with a PathDelim at the
+//   end (a .ytp of 0.9.9j or older cannot decode such an entry);
+// - a link back to a folder above it hung ytool (it went round for ever): it
+//   is skipped, with a warning, and so is a link to nothing, a fifo, a device;
+// - on Linux a name with "\" in it was stored under another name, empty (the
+//   format reads "\" as a separator): such a name is refused;
+// - the order was the file system's, so the same folder gave another .ytp on
+//   another disk: it is the order of the names now.
+const
+  MaxFolderDepth = 256;
+
+procedure DirWarn(const What, Path: String);
+begin
+  WriteLine(Format('warning: %s skipped (%s)', [Path, What]));
+end;
+
+procedure DirCheckName(const Name, Path: String);
+begin
+{$IFDEF UNIX}
+  if Pos('\', Name) > 0 then
+    raise EFOpenError.CreateFmt('%s: a file name with "\" in it cannot be ' +
+      'stored (the .ytp keeps "\" and "/" as folder separators); rename it',
+      [Path]);
+{$ENDIF}
+end;
+
 constructor TDirInputStream.Create(const APath: String);
+var
+  LCount: Integer;
+{$IFDEF UNIX}
+  Seen: array of record Dev, Ino: UInt64; end;
+{$ENDIF}
+
+  procedure Add(const P, N: String);
+  begin
+    if LCount = Length(FList) then
+      SetLength(FList, LCount * 2 + 64);
+    FList[LCount].Path := P;
+    FList[LCount].Name := N;
+    Inc(LCount);
+  end;
+
+  // Dir and Rel end with PathDelim (Rel is '' for the folder given)
+  procedure Walk(const Dir, Rel: String; Depth: Integer);
+  var
+    Full: String;
+    Entries: Integer;
+{$IFDEF UNIX}
+    St: Stat;
+    I, Mark: Integer;
+    Loop: Boolean;
+    D: PDir;
+    E: PDirent;
+    Name: String;
+{$ELSE}
+    SR: TSearchRec;
+{$ENDIF}
+  begin
+    if Depth > MaxFolderDepth then
+      raise EFOpenError.CreateFmt('%s: more than %d folders deep (a link ' +
+        'loop?)', [Dir, MaxFolderDepth]);
+{$IFDEF UNIX}
+    Mark := Length(Seen);
+    if FpStat(Dir, St) = 0 then
+    begin
+      SetLength(Seen, Mark + 1);
+      Seen[Mark].Dev := St.st_dev;
+      Seen[Mark].Ino := St.st_ino;
+    end;
+{$ENDIF}
+    Entries := 0;
+{$IFDEF UNIX}
+    // opendir/readdir, not FindFirst: FPC's takes "\" in a name for a
+    // separator, and a file "a\b" came back as "b" (missing, skipped)
+    D := FpOpenDir(Dir);
+    if D <> nil then
+    begin
+      try
+        repeat
+          E := FpReadDir(D^);
+          if E = nil then
+            break;
+          Name := StrPas(PChar(@E^.d_name[0]));
+          if (Name = '.') or (Name = '..') then
+            continue;
+          Inc(Entries);
+          Full := Dir + Name;
+          DirCheckName(Name, Full);
+          if FpStat(Full, St) <> 0 then
+          begin
+            DirWarn('a link to nothing', Full);
+            continue;
+          end;
+          if FpS_ISDIR(St.st_mode) then
+          begin
+            Loop := False;
+            for I := 0 to High(Seen) do
+              if (Seen[I].Dev = St.st_dev) and (Seen[I].Ino = St.st_ino) then
+                Loop := True;
+            if Loop then
+              DirWarn('a link to a folder above it', Full)
+            else
+              Walk(Full + PathDelim, Rel + Name + PathDelim, Succ(Depth));
+          end
+          else if FpS_ISREG(St.st_mode) then
+            Add(Full, Rel + Name)
+          else
+            DirWarn('not a regular file: a fifo, socket or device', Full);
+        until False;
+      finally
+        FpCloseDir(D^);
+      end;
+    end;
+{$ELSE}
+    if FindFirst(Dir + '*', faAnyFile or faDirectory or faHidden or
+      faSysFile, SR) = 0 then
+    begin
+      try
+        repeat
+          if (SR.Name = '.') or (SR.Name = '..') then
+            continue;
+          Inc(Entries);
+          Full := Dir + SR.Name;
+          if (SR.Attr and faDirectory) <> 0 then
+            Walk(Full + PathDelim, Rel + SR.Name + PathDelim, Succ(Depth))
+          else
+            Add(Full, Rel + SR.Name);
+        until FindNext(SR) <> 0;
+      finally
+        FindClose(SR);
+      end;
+    end;
+{$ENDIF}
+    if (Entries = 0) and (Rel <> '') then
+      Add('', Rel);
+{$IFDEF UNIX}
+    SetLength(Seen, Mark);
+{$ENDIF}
+  end;
+
+  // merge sort by name (CompareStr: byte order, the same on every system)
+  procedure SortEntries;
+  var
+    Tmp: TArray<TDirEntry>;
+
+    procedure MSort(L, R: Integer);
+    var
+      M, I, J, K: Integer;
+    begin
+      if R - L < 1 then
+        exit;
+      M := (L + R) div 2;
+      MSort(L, M);
+      MSort(M + 1, R);
+      I := L;
+      J := M + 1;
+      K := L;
+      while (I <= M) and (J <= R) do
+      begin
+        if CompareStr(FList[I].Name, FList[J].Name) <= 0 then
+        begin
+          Tmp[K] := FList[I];
+          Inc(I);
+        end
+        else
+        begin
+          Tmp[K] := FList[J];
+          Inc(J);
+        end;
+        Inc(K);
+      end;
+      while I <= M do
+      begin
+        Tmp[K] := FList[I];
+        Inc(I);
+        Inc(K);
+      end;
+      while J <= R do
+      begin
+        Tmp[K] := FList[J];
+        Inc(J);
+        Inc(K);
+      end;
+      for K := L to R do
+        FList[K] := Tmp[K];
+    end;
+
+  begin
+    SetLength(Tmp, Length(FList));
+    MSort(0, High(FList));
+  end;
+
 var
   I: Integer;
   X: String;
+  LFiles: TArray<String>;
 begin
   inherited Create;
   FState := TInState.iNone;
   FPath := TPath.GetFullPath(APath);
-  if FileExists(FPath) then
-    FBaseDir := ExtractFilePath(TPath.GetFullPath(FPath))
-  else if DirectoryExists(FPath) then
-    FBaseDir := IncludeTrailingPathDelimiter(TPath.GetFullPath(FPath))
+  LCount := 0;
+  if DirectoryExists(FPath) then
+  begin
+    FBaseDir := IncludeTrailingPathDelimiter(FPath);
+    Walk(FBaseDir, '', 0);
+  end
   else
-    FBaseDir := ExtractFilePath(TPath.GetFullPath(FPath));
-  FList := GetFileList([FPath], True);
+  begin
+    // a pattern ("Folder/*.pak", also in subfolders) or a single file
+    FBaseDir := ExtractFilePath(FPath);
+    LFiles := GetFileList([FPath], True);
+    for X in LFiles do
+    begin
+      // the name below the pattern's folder (Copy, not ReplaceText: that
+      // also cut the folder's name where it came again further down)
+      DirCheckName(ExtractFileName(X), X);
+      if SameText(Copy(X, 1, Length(FBaseDir)), FBaseDir) then
+        Add(X, Copy(X, Length(FBaseDir) + 1, MaxInt))
+      else
+        Add(X, ExtractFileName(X));
+    end;
+  end;
+  SetLength(FList, LCount);
   if DirInputExclude <> '' then
   begin
     X := TPath.GetFullPath(DirInputExclude);
     I := 0;
     while I < Length(FList) do
-      if SameFileName(FList[I], X) or (SameFileName(ChangeFileExt(FList[I], ''), X)
-        and (Length(ExtractFileExt(FList[I])) = 4) and
-        (StrToIntDef(Copy(ExtractFileExt(FList[I]), 2, 3), -1) >= 0)) then
+      if (FList[I].Path <> '') and (SameFileName(FList[I].Path, X) or
+        (SameFileName(ChangeFileExt(FList[I].Path, ''), X) and
+        (Length(ExtractFileExt(FList[I].Path)) = 4) and
+        (StrToIntDef(Copy(ExtractFileExt(FList[I].Path), 2, 3), -1) >= 0))) then
         Delete(FList, I, 1)
       else
         Inc(I);
   end;
+  SortEntries;
   FCount := Length(FList);
   FTotal := 0;
   for I := 0 to FCount - 1 do
-    Inc(FTotal, SizeOf(Word) + Length(BytesOf(ReplaceText(FList[I], FBaseDir, ''))) +
-      SizeOf(Int64) + FileSize(FList[I]));
+  begin
+    Inc(FTotal, SizeOf(Word) + Length(BytesOf(FList[I].Name)) + SizeOf(Int64));
+    if FList[I].Path <> '' then
+      Inc(FTotal, FileSize(FList[I].Path));
+  end;
   if FCount = 0 then
     // 0.9.9f: it said "No file name specified"
-    raise EFOpenError.CreateFmt('no files in %s (an empty folder has ' +
-      'nothing to compress)', [APath]);
+    raise EFOpenError.CreateFmt('no files in %s (an empty folder, or a ' +
+      'pattern nothing matches)', [APath]);
   FIndex := -1;
   FStream := nil;
 end;
@@ -1873,7 +2119,7 @@ end;
 
 function TDirInputStream.Read(var Buffer; Count: LongInt): LongInt;
 var
-  LCount: Integer;
+  LCount, Got: Integer;
 begin
   Result := 0;
   if Count <= 0 then
@@ -1883,10 +2129,13 @@ begin
     if Succ(FIndex) >= FCount then
       exit;
     Inc(FIndex);
-    FBytes := BytesOf(ReplaceText(FList[FIndex], FBaseDir, ''));
+    FBytes := BytesOf(FList[FIndex].Name);
     FLength := Length(FBytes);
     FPosition := 0;
-    FSize := FileSize(FList[FIndex]);
+    if FList[FIndex].Path = '' then
+      FSize := 0
+    else
+      FSize := FileSize(FList[FIndex].Path);
     FState := TInState.iLength;
   end;
   if FState = TInState.iLength then
@@ -1929,7 +2178,7 @@ begin
         begin
           FState := TInState.iData;
           FPosition := 0;
-          FStream := TFileStream.Create(FList[FIndex], fmShareDenyNone);
+          FStream := TFileStream.Create(FList[FIndex].Path, fmShareDenyNone);
         end;
       end;
       exit(LCount);
@@ -1937,8 +2186,21 @@ begin
   if FState = TInState.iData then
     if FPosition < FSize then
     begin
+      // 0.9.9k: "LCount := FStream.Read(Buffer, LCount)" here came out of
+      // FPC 3.2.2 -O2 (x86_64) without the store into LCount: Read returned
+      // what was asked, not what was read. A file that got shorter while it
+      // was read (or one in /sys, whose size is not its length) then gave
+      // the .ytp stale bytes, and with -t1 a .ytp that grew for ever. The
+      // count goes through Got now, and a short file is an error: its size
+      // is already in the .ytp.
       LCount := Min(FSize - FPosition, Count);
-      LCount := FStream.Read(Buffer, LCount);
+      Got := FStream.Read(Buffer, LCount);
+      if Got <= 0 then
+        raise EReadError.CreateFmt('%s changed while ytool read it: %d ' +
+          'bytes, it ended after %d (a file that is being written? close ' +
+          'the program that writes it)', [FList[FIndex].Path, FSize,
+          FPosition]);
+      LCount := Got;
       Inc(FPosition, LCount);
       if FPosition = FSize then
       begin
@@ -1956,13 +2218,20 @@ begin
   FState := TOutState.oNone;
   FPath := IncludeTrailingPathDelimiter(TPath.GetFullPath(APath));
   FStream := nil;
+  FNames := TStringList.Create;
+  FNames.CaseSensitive := False;
+  FNames.Sorted := True;
 end;
 
 destructor TDirOutputStream.Destroy;
 begin
   if Assigned(FStream) then
+  begin
+    CleanupSetCloser(FName, nil);
     FStream.Free;
+  end;
   FStream := nil;
+  FNames.Free;
   inherited Destroy;
 end;
 
@@ -1971,20 +2240,95 @@ end;
 // accepted, so a folder packed on Windows rebuilds on Linux. A name that is
 // absolute or climbs out with ".." (damaged or hostile data) is refused
 // instead of writing outside the folder.
+// 0.9.9k: a name that ends with a separator is an empty folder; "c:x" is a
+// fine name on Linux (it was refused there too, so a folder with such a file
+// packed and did not decode), and on Windows it is refused with the reason.
 function SafeRelativeName(const Name: String): String;
 var
   Parts: TStringDynArray;
   P: String;
+  I: Integer;
 begin
   Result := StringReplace(StringReplace(Name, '\', '/', [rfReplaceAll]),
     '/', PathDelim, [rfReplaceAll]);
-  if (Result = '') or (Result[1] = PathDelim) or
-    ((Length(Result) > 1) and (Result[2] = ':')) then
+  if (Result = '') or (Result[1] = PathDelim) then
     raise EWriteError.CreateFmt('folder data: unsafe file name "%s"', [Name]);
-  Parts := DecodeStr(Result, PathDelim);
-  for P in Parts do
+{$IFDEF MSWINDOWS}
+  if Pos(':', Result) > 0 then
+    raise EWriteError.CreateFmt('folder data: "%s" cannot be written on ' +
+      'Windows (a ":" in a file name)', [Name]);
+{$ENDIF}
+  Parts := DecodeStr(ExcludeTrailingPathDelimiter(Result), PathDelim);
+  for I := 0 to High(Parts) do
+  begin
+    P := Parts[I];
     if (P = '..') or (P = '') then
       raise EWriteError.CreateFmt('folder data: unsafe file name "%s"', [Name]);
+  end;
+end;
+
+procedure TDirOutputStream.MakeFolder(const Dir: String);
+var
+  D: String;
+begin
+  D := ExcludeTrailingPathDelimiter(Dir);
+  if DirectoryExists(D) then
+    exit;
+{$IFDEF MSWINDOWS}
+  if Length(D) >= 248 then
+    raise EWriteError.CreateFmt('cannot create the folder %s: its path has ' +
+      '%d characters, more than Windows allows here (248); decode to a ' +
+      'shorter folder, such as C:\x', [D, Length(D)]);
+{$ENDIF}
+  MakeFolder(ExtractFilePath(D));
+  if FileExists(D) then
+    raise EWriteError.CreateFmt('cannot create the folder %s: a file has ' +
+      'that name', [D]);
+  if not CreateDir(D) and not DirectoryExists(D) then
+    raise EWriteError.CreateFmt('cannot create the folder %s (no permission ' +
+      'to write there?)', [D]);
+  CleanupAddOutput(D + PathDelim);
+end;
+
+// Windows: a name it does not allow, or two names that are one for it
+procedure TDirOutputStream.CheckWindowsName(const FileName: String);
+{$IFDEF MSWINDOWS}
+const
+  Reserved: array [0 .. 21] of String = ('CON', 'PRN', 'AUX', 'NUL', 'COM1',
+    'COM2', 'COM3', 'COM4', 'COM5', 'COM6', 'COM7', 'COM8', 'COM9', 'LPT1',
+    'LPT2', 'LPT3', 'LPT4', 'LPT5', 'LPT6', 'LPT7', 'LPT8', 'LPT9');
+var
+  N, B: String;
+  C: Char;
+  R: String;
+{$ENDIF}
+begin
+{$IFDEF MSWINDOWS}
+  if Length(FileName) >= 260 then
+    raise EWriteError.CreateFmt('cannot create %s: its path has %d ' +
+      'characters, more than Windows allows here (259); decode to a shorter ' +
+      'folder, such as C:\x', [FileName, Length(FileName)]);
+  N := ExtractFileName(FileName);
+  for C in N do
+    if (C in ['<', '>', '"', '|', '?', '*']) or (Ord(C) < 32) then
+      raise EWriteError.CreateFmt('cannot create %s: Windows does not allow ' +
+        '"%s" in a file name', [FileName, C]);
+  if (N <> '') and (N[Length(N)] in ['.', ' ']) then
+    raise EWriteError.CreateFmt('cannot create %s: Windows does not allow a ' +
+      'file name that ends with a dot or a space (it would save it as ' +
+      'another name)', [FileName]);
+  B := UpperCase(ChangeFileExt(N, ''));
+  for R in Reserved do
+    if B = R then
+      raise EWriteError.CreateFmt('cannot create %s: %s is a device name ' +
+        'on Windows', [FileName, N]);
+  if FNames.IndexOf(FileName) >= 0 then
+    WriteLine(Format('warning: %s: written twice, the last one stays (two ' +
+      'files whose names differ only in capitals are one file on Windows)',
+      [FileName]))
+  else
+    FNames.Add(FileName);
+{$ENDIF}
 end;
 
 function TDirOutputStream.Write(const Buffer; Count: LongInt): LongInt;
@@ -2043,13 +2387,33 @@ begin
         if FSize < 0 then
           raise EWriteError.CreateFmt('folder data: %s has a size of %d ' +
             '(damaged?)', [LStr, FSize]);
+        if LStr[Length(LStr)] = PathDelim then
+        begin
+          // an empty folder (0.9.9k)
+          if FSize <> 0 then
+            raise EWriteError.CreateFmt('folder data: the folder %s has a ' +
+              'size of %d (damaged?)', [LStr, FSize]);
+          MakeFolder(FPath + LStr);
+          FState := TOutState.oNone;
+          exit(LCount);
+        end;
         LStr := FPath + LStr;
-        if not DirectoryExists(ExtractFilePath(LStr)) then
-          ForceDirectories(ExtractFilePath(LStr));
+        CheckWindowsName(LStr);
+        MakeFolder(ExtractFilePath(LStr));
+        // 0.9.9k: an existing file was opened as it was, not emptied: one
+        // longer than the new one kept its old end (the decode said nothing,
+        // exit code 0). It is replaced now.
+        if FileExists(LStr) and not DeleteFile(LStr) then
+          raise EWriteError.CreateFmt('cannot replace %s (read-only, or open ' +
+            'in another program)', [LStr]);
+        CleanupAddOutput(LStr);
         FStream := TFileStreamEx.Create(LStr, $100000);
+        FName := LStr;
+        CleanupSetCloser(FName, FStream.CleanupRelease);
         if FSize = 0 then
         begin
           FState := TOutState.oNone;
+          CleanupSetCloser(FName, nil);
           FStream.Free;
           FStream := nil;
         end
@@ -2070,6 +2434,7 @@ begin
       if FPosition = FSize then
       begin
         FState := TOutState.oNone;
+        CleanupSetCloser(FName, nil);
         FStream.Free;
         FStream := nil;
       end;
@@ -3366,9 +3731,11 @@ begin
   FTemp := nil;
   // Was 'datastore.tmp' for every run: two find/erase/replace/generate in
   // one folder shared it. The process ID keeps them apart.
+  // 0.9.9k: next to the output (Cleanup), and deleted by a cancel
   if ATempFile = '' then
-    ATempFile := 'ytool_' + GetProcessID.ToString + '_' +
-      IntToHex(Random($7FFFFFFF), 8) + '-datastore.tmp';
+    ATempFile := CleanupTempName('datastore')
+  else
+    CleanupAddTemp(ATempFile);
   FTempFile := ATempFile;
   FTempPos := 0;
   FDynamic := ADynamic;
@@ -3416,9 +3783,11 @@ var
 begin
   if Assigned(FTemp) then
   begin
+    CleanupSetCloser(FTempFile, nil);
     FTemp.Free;
     DeleteFile(FTempFile);
   end;
+  CleanupRemove(FTempFile);
   for I := Low(FMemData) to High(FMemData) do
     FMemData[I].Free;
   FMemStm.Free;
@@ -3476,7 +3845,10 @@ begin
     FSync.Lock;
     try
       if not Assigned(FTemp) then
+      begin
         FTemp := TFileStreamEx.Create(FTempFile, $100000);
+        CleanupSetCloser(FTempFile, TFileStreamEx(FTemp).CleanupRelease);
+      end;
       Dec(LPos, LMemSize);
       if LPos > FTemp.Size then
       begin

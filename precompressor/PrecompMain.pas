@@ -6,7 +6,7 @@ interface
 
 uses
   InitCode,
-  Threading, Utils, CliUI, SynCommons, ParseClass, ParseExpr, FLZMA2DLL, XXHASHLIB,
+  Threading, Utils, Cleanup, CliUI, SynCommons, ParseClass, ParseExpr, FLZMA2DLL, XXHASHLIB,
   PrecompUtils, PrecompCrypto, PrecompZLib, PrecompLZ4, PrecompLZO, PrecompZSTD,
   PrecompOodle, PrecompMedia, PrecompReserved, PrecompLZMA, PrecompLZIP, PrecompINI, PrecompINIEx,
   SrepLibDLL, OsrepLib, ZpaqStdLib,
@@ -2828,9 +2828,7 @@ begin
           Options^.ChunkSize,
           // The process ID keeps two ytool runs in one folder apart: Random
           // alone is not seeded in every build, so both drew the same name.
-          LowerCase(ChangeFileExt(ExtractFileName(Utils.GetModuleName),
-          '_' + GetProcessID.ToString + '_' + Random($7FFFFFFF).ToHexString +
-          '-storage.tmp')));
+          CleanupTempName('storage'));
         IntArray[0] := Options^.ChunkSize;
         // The number of chunk slots. This was "I", the variable of the for
         // loop just above, whose value after the loop is undefined; it came
@@ -3037,8 +3035,9 @@ begin
   try
     if SrepDirName = '' then
     begin
-      SrepDirName := IncludeTrailingPathDelimiter(GetTempDir) + 'ytool-srep-' +
-        GetProcessID.ToString + '-' + IntToHex(Random($7FFFFFFF), 8);
+      // 0.9.9k: next to the output (what srep or OSREP keeps there can be
+      // large), and in Cleanup's list
+      SrepDirName := ExcludeTrailingPathDelimiter(CleanupTempName('srep', True));
       ForceDirectories(SrepDirName);
     end;
     Result := IncludeTrailingPathDelimiter(SrepDirName);
@@ -3063,6 +3062,8 @@ begin
     FindClose(SR);
   end;
   RemoveDir(SrepDirName);
+  if not DirectoryExists(SrepDirName) then
+    CleanupRemove(IncludeTrailingPathDelimiter(SrepDirName));
   SrepDirName := '';
 end;
 
@@ -3419,15 +3420,18 @@ begin
         LOutput := Output;
     end
     else if StoreDD > -2 then
-      LOutput := TBufferedStream.Create
-        (TFileStream.Create
-        // Was ytool-dd.tmp for every run: two precomps with -dd in one folder
-        // wrote into each other's file, and the result did not decode (the
-        // XTP2 check caught it). In the current folder still, not the temp
-        // one: it is as big as the output, and /tmp is often in memory.
-        (LowerCase(ChangeFileExt(ExtractFileName(Utils.GetModuleName),
-        '_' + GetProcessID.ToString + '_' + IntToHex(Random($7FFFFFFF), 8) +
-        '-dd.tmp')), fmCreate or fmShareDenyNone), False, YTOOL_BSIZE)
+    begin
+      // Was ytool-dd.tmp for every run: two precomps with -dd in one folder
+      // wrote into each other's file, and the result did not decode (the
+      // XTP2 check caught it). Not in the system's temp folder: it is as big
+      // as the output, and /tmp is often in memory. 0.9.9k: next to the
+      // output, not in the current folder (which may be one ytool cannot
+      // write to, as the GUI's in Program Files), and in Cleanup's list.
+      S := CleanupTempName('dd');
+      LOutput := TFileStream.Create(S, fmCreate or fmShareDenyNone);
+      CleanupSetHandle(S, TFileStream(LOutput).Handle);
+      LOutput := TBufferedStream.Create(LOutput, False, YTOOL_BSIZE);
+    end
     else
       LOutput := Output;
     TempOutput := TCacheWriteStream.Create(LOutput, LCache);
@@ -3888,6 +3892,8 @@ begin
       else
       begin
         S := TFileStream(TBufferedStream(LOutput).Instance).FileName;
+        // about to be closed: a cancel must not close that handle number
+        CleanupSetHandle(S, 0);
         TempOutput.Free;
         TBufferedStream(LOutput).Flush;
         if StoreDD > 0 then
@@ -3924,6 +3930,7 @@ begin
             // finally: on i386-win32 that is nil there, and every failure
             // left the copy (measured on Windows 10, x86 only).
             DeleteFile(S);
+            CleanupRemove(S);
             raise;
           end;
         end
@@ -3931,6 +3938,7 @@ begin
           Output.CopyFrom(TBufferedStream(LOutput).Instance, 0);
         LOutput.Free;
         DeleteFile(S);
+        CleanupRemove(S);
       end;
     end
     else
@@ -4719,8 +4727,11 @@ begin
           // tasks that are ready (under ThreadSync); this loop then got to
           // one of them late and called Perform on a task already running:
           // Perform clears the procedure first, and the task called nil.
-          // Same lock and same check as DecCallThreads now, and the block's
-          // own Index (it passed I, a slot with nothing to restore).
+          // Same lock and same check as DecCallThreads now.
+          // 0.9.9k: 0.9.9j also changed the first argument here from I to
+          // Index, wrongly: each task restores the streams of its own slot
+          // I. With Index every task worked on this block, and a .ytp made
+          // with -d1 or more decoded to wrong bytes (exit code 0 on Linux).
           if Depth = 0 then
             for I := Low(Tasks) to High(Tasks) do
             begin
@@ -4728,7 +4739,7 @@ begin
               try
                 if Tasks[I].Status = TThreadStatus.tsReady then
                 begin
-                  Tasks[I].Update(Index, I, Depth);
+                  Tasks[I].Update(I, I, Depth);
                   Tasks[I].Perform(DecThread);
                   Tasks[I].Start;
                 end;

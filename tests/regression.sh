@@ -535,6 +535,68 @@ PY
   if [ "$fok" = 1 ]; then echo "-- carpetas: separador de Windows, '..' y rutas absolutas rechazadas, carpeta vacia: ok --"; pass=$((pass+1)); else fail=$((fail+1)); fi
 fi
 
+# --- carpetas y cancelacion (0.9.9k) ------------------------------------------
+# Lo que la prueba de carpetas de 0.9.9j encontro: -d1 decodificaba mal un .ytp
+# con varios streams (exit 0), carpetas vacias perdidas, archivos mas grandes
+# que ya estaban no se recortaban, enlaces en bucle, un nombre con '\', salida
+# sin permiso, temporales en el directorio actual. Y la cancelacion: Ctrl+C /
+# SIGTERM borra temporales y la salida a medias (exit 130); los que dejo un
+# kill -9 los borra la corrida siguiente.
+if [ -x "$XTOOL" ] && [ "$(uname -s)" = Linux ]; then
+  KD="$WORK/k"; rm -rf "$KD"; mkdir -p "$KD/in/sub/vacia" "$KD/in/otra_vacia"; kok=1
+  G="$ROOT/tests/golden/inputs"
+  cp "$G/21_zlib_many.bin" "$KD/in/a.bin"; cp "$G/20_zlib_streams.bin" "$KD/in/sub/b.bin"
+  cp "$G/24_zlib_mixed.bin" "$KD/in/sub/c.bin"; echo hola > "$KD/in/t.txt"
+  # -d1 con varios streams, y las carpetas vacias
+  "$XTOOL" precomp -mzlib -d1 "$KD/in" "$KD/d1.ytp" >/dev/null 2>&1 &&
+    "$XTOOL" decode "$KD/d1.ytp" "$KD/d1o" >/dev/null 2>&1 && diff -r "$KD/in" "$KD/d1o" >/dev/null ||
+    { kok=0; echo "-- *** 0.9.9k: carpeta con -d1 (o sus carpetas vacias) no vuelve igual *** --"; }
+  # sobre archivos mas grandes que ya estaban
+  mkdir -p "$KD/ow/sub"; head -c 900000 /dev/zero > "$KD/ow/a.bin"; head -c 900000 /dev/zero > "$KD/ow/t.txt"
+  "$XTOOL" decode "$KD/d1.ytp" "$KD/ow" >/dev/null 2>&1 && cmp -s "$KD/in/a.bin" "$KD/ow/a.bin" && cmp -s "$KD/in/t.txt" "$KD/ow/t.txt" ||
+    { kok=0; echo "-- *** 0.9.9k: decode sobre archivos mas grandes deja basura al final *** --"; }
+  # enlaces: bucle y roto, avisados y saltados
+  mkdir -p "$KD/sl/d"; echo x > "$KD/sl/d/f"; ln -s .. "$KD/sl/d/padre"; ln -s nada "$KD/sl/roto"
+  so="$(timeout 60 "$XTOOL" precomp -mzlib "$KD/sl" "$KD/sl.ytp" 2>&1)"
+  { echo "$so" | grep -q "a link to a folder above it" && echo "$so" | grep -q "a link to nothing" && [ -s "$KD/sl.ytp" ]; } ||
+    { kok=0; echo "-- *** 0.9.9k: enlaces en bucle o rotos *** --"; }
+  # un nombre con '\': error claro, no un archivo perdido
+  mkdir -p "$KD/bs"; echo x > "$KD/bs/a\\b.txt"
+  bo="$("$XTOOL" precomp -mzlib "$KD/bs" "$KD/bs.ytp" 2>&1)"; brc=$?
+  { [ $brc != 0 ] && echo "$bo" | grep -q 'cannot be stored' && [ ! -e "$KD/bs.ytp" ]; } ||
+    { kok=0; echo "-- *** 0.9.9k: nombre con '\\' (exit $brc) *** --"; }
+  # salida sin permiso: error claro, exit 1
+  if [ "$(id -u)" != 0 ]; then
+    mkdir -p "$KD/ro"; chmod 555 "$KD/ro"
+    "$XTOOL" decode "$KD/d1.ytp" "$KD/ro" >/dev/null 2>&1 && { kok=0; echo "-- *** 0.9.9k: decode a carpeta sin permiso dio exit 0 *** --"; }
+    chmod 755 "$KD/ro"
+    # temporales junto a la salida: -dd desde un directorio actual de solo lectura
+    mkdir -p "$KD/rocwd" "$KD/outd"; chmod 555 "$KD/rocwd"
+    ( cd "$KD/rocwd" && "$XTOOL" precomp -mzlib -dd "$KD/in" "$KD/outd/x.ytp" >/dev/null 2>&1 &&
+      "$XTOOL" decode "$KD/outd/x.ytp" "$KD/outd/x" >/dev/null 2>&1 ) && diff -r "$KD/in" "$KD/outd/x" >/dev/null &&
+      [ -z "$(find "$KD/outd" "$KD/rocwd" -name 'ytool_*')" ] ||
+      { kok=0; echo "-- *** 0.9.9k: -dd con el directorio actual de solo lectura, o quedaron temporales *** --"; }
+    chmod 755 "$KD/rocwd"
+  fi
+  # cancelacion: SIGINT y SIGTERM a mitad de un precomp -dd
+  mkdir -p "$KD/c"; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do cat "$G"/2*.bin; done > "$KD/c/big.bin"
+  for sig in INT TERM; do
+    rm -f "$KD/c/o.ytp"
+    ( cd "$KD/c" && exec "$XTOOL" precomp -mzlib -t1 -dd big.bin o.ytp >log 2>&1 ) & cp=$!
+    for i in $(seq 50); do [ -e "$KD/c/o.ytp" ] && break; sleep 0.05; done
+    kill -$sig $cp 2>/dev/null; wait $cp; crc=$?
+    if [ $crc = 0 ]; then echo "   (0.9.9k: cancelacion $sig: termino antes de la senal, no se prueba)"; continue; fi
+    { [ $crc = 130 ] && grep -q Cancelled "$KD/c/log" && [ ! -e "$KD/c/o.ytp" ] && [ -z "$(find "$KD/c" -name 'ytool_*')" ]; } ||
+      { kok=0; echo "-- *** 0.9.9k: cancelacion $sig: exit $crc, o quedaron archivos: $(ls "$KD/c" | tr '\n' ' ') *** --"; }
+  done
+  # lo que dejo un kill -9 (proceso que ya no existe): la corrida siguiente lo borra
+  touch "$KD/outd/ytool_4194301_DEADBEEF-dd.tmp"; mkdir -p "$KD/outd/ytool_4194301_DEADBEEF-srep"
+  po="$("$XTOOL" precomp -mzlib "$KD/in/t.txt" "$KD/outd/y.ytp" 2>&1)"
+  { echo "$po" | grep -q "left by an earlier ytool run" && [ -z "$(find "$KD/outd" -name 'ytool_4194301*')" ]; } ||
+    { kok=0; echo "-- *** 0.9.9k: no borro los temporales de una corrida muerta *** --"; }
+  if [ "$kok" = 1 ]; then echo "-- 0.9.9k: carpetas (-d1, vacias, sobrescribir, enlaces, '\\', permisos, temporales) y cancelacion limpia: ok --"; pass=$((pass+1)); else fail=$((fail+1)); fi
+fi
+
 # --- -ddo: OSREP, dentro de ytool desde 0.9.9f --------------------------------
 # imports/OsrepLib.pas: el OSREP de contrib/osrep corre en el proceso. ytool
 # solo en una carpeta (sin el programa osrep) hace -ddo de ida y vuelta, con y

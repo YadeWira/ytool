@@ -4,7 +4,7 @@ interface
 
 uses
   InitCode,
-  Utils, Threading, XXHASHLIB, ZSTDLib,
+  Utils, Cleanup, Threading, XXHASHLIB, ZSTDLib,
 {$IFDEF MSWINDOWS}
   Windows,
 {$ELSE}
@@ -569,9 +569,11 @@ destructor TPrecompVMStream.Destroy;
 begin
   if FInitialised then
   begin
+    CleanupSetCloser(FFilename, nil);
     if not FDone then
       FStream.Free;
     DeleteFile(FFilename);
+    CleanupRemove(FFilename);
   end;
   inherited Destroy;
 end;
@@ -582,12 +584,10 @@ begin
     exit;
   // Was ytool-vm.tmp for every run, and an existing one was deleted first:
   // a second decode in the same folder removed the first one's cache.
-  FFilename := LowerCase(ChangeFileExt(ExtractFileName(Utils.GetModuleName),
-    '_' + GetProcessID.ToString + '_' + IntToHex(Random($7FFFFFFF), 8) +
-    FSuffix));
-  if FileExists(FFilename) then
-    DeleteFile(FFilename);
+  // 0.9.9k: next to the output, and in Cleanup's list
+  FFilename := CleanupTempName('vm');
   FStream := TFileStreamEx.Create(FFilename, $4000000);
+  CleanupSetCloser(FFilename, TFileStreamEx(FStream).CleanupRelease);
   FInitialised := True;
 end;
 
@@ -635,6 +635,7 @@ end;
 
 procedure TPrecompVMStream.Done;
 begin
+  CleanupSetCloser(FFilename, nil);
   FStream.Free;
   FDone := True;
 end;

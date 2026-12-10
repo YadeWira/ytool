@@ -133,7 +133,11 @@ begin
     exit;
   end;
 {$ENDIF}
-  FTempFile := GetTempFileName('', 'ytl');
+  // 0.9.9k: named as ytool's other temporary files, with the process ID: a
+  // library still loaded cannot be deleted on Windows when a run is
+  // cancelled or killed, and the next run deletes it (Cleanup)
+  FTempFile := IncludeTrailingPathDelimiter(GetTempDir) + 'ytool_' +
+    IntToStr(GetProcessID) + '_' + IntToHex(Random($7FFFFFFF), 8) + '-lib.tmp';
   FDLLStream.SaveToFile(FTempFile);
   FDLLHandle := dynlibs.LoadLibrary(FTempFile);
   FDLLLoaded := FDLLHandle <> NilHandle;

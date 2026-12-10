@@ -39,6 +39,16 @@ them apart. (With `-zsp`, the difference carries into the compressed result.)
 tools, with a control for every `precomp` option and the command line it runs shown below. It runs
 the `ytool` next to it, so it does exactly what the command line does. See [gui/README.md](gui/README.md).
 
+**Folders**: `ytool precomp -mzlib folder folder.ytp` stores the whole tree (empty folders too) and
+`ytool decode folder.ytp folder` rebuilds it. Links to a folder above, broken links, fifos and devices
+are skipped with a warning; a file that changes while ytool reads it is an error, not a wrong `.ytp`.
+
+**Stopping a run**: Ctrl+C (or SIGTERM, or Cancel in ytool-gui) stops it cleanly: the programs it
+started (srep, OSREP, plugins) stop, and its temporary files and the unfinished output are deleted;
+the exit code is 130. Temporary files are named `ytool_<pid>_...` and go next to the output (else the
+current folder, else the system's temporary folder); a run that was killed outright leaves them, and
+the next run there deletes them.
+
 On a terminal, precomp and decode show one progress line (bar, speed, time left, streams) and then a
 summary. Redirected to a file or a pipe they print only the summary, as plain text; `-bar` prints
 `PROGRESS done total` lines for programs. Colours follow `NO_COLOR`; Windows 7 has none.

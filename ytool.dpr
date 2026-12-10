@@ -48,6 +48,7 @@ uses
   SyncObjs,
   LibImport in 'common\LibImport.pas',
   Threading in 'common\Threading.pas',
+  Cleanup in 'common\Cleanup.pas',
   Utils in 'common\Utils.pas',
   VolumeStream in 'common\VolumeStream.pas',
   WinLibcShim in 'contrib\WinLibcShim\WinLibcShim.pas',
@@ -122,7 +123,7 @@ const
   CommandExecute = 'execute';
   CommandDecode = 'decode';
   CommandAnalyze = 'analyze';
-  YTOOL_VERSION = '0.9.9j';
+  YTOOL_VERSION = '0.9.9k';
 
 // 0.9.9d: a mistyped command ("analyce") printed the banner and exited 0
 // with nothing done. Known commands match by prefix, as before.
@@ -233,6 +234,11 @@ begin
   WriteLine('''ytool help <command>'' or ''ytool <command> -h'' shows its options;');
   WriteLine('''ytool --version'' prints the version.');
   WriteLine('');
+  WriteLine('Ctrl+C stops a run cleanly: the programs it started stop, and its');
+  WriteLine('temporary files and the unfinished output are deleted (exit code 130).');
+  WriteLine('Temporary files (ytool_<pid>_*) go next to the output; the ones a');
+  WriteLine('killed run left are deleted by the next run.');
+  WriteLine('');
 end;
 
 function IsHelpFlag(const S: string): Boolean;
@@ -277,6 +283,30 @@ begin
     DeleteFile(Path);
 end;
 
+// 0.9.9k: precomp's output file goes in Cleanup's list (a cancel or an error
+// deletes it); its handle too, for Windows to let a cancel delete it
+procedure RegisterOutput(Output: TStream; const Path: string);
+var
+  F: TStream;
+begin
+  if not (Output is TBufferedStream) then
+    exit;
+  F := TBufferedStream(Output).Instance;
+  if F is TFileStream then
+  begin
+    CleanupAddOutput(ExpandFileName(Path));
+    CleanupSetHandle(ExpandFileName(Path), TFileStream(F).Handle);
+  end;
+end;
+
+// about to be closed: a cancel must not close that handle number again
+procedure OutputClosing(Output: TStream; const Path: string);
+begin
+  if (Output is TBufferedStream) and
+    (TBufferedStream(Output).Instance is TFileStream) then
+    CleanupSetHandle(ExpandFileName(Path), 0);
+end;
+
 // decode's output, opened at its first byte: by then the .ytp's header has
 // said whether it holds a folder (PrecompMain.DecFolder) or a file and its
 // name (DecName), which decides what Path means:
@@ -289,7 +319,7 @@ end;
 type
   TDeferredOutput = class(TStream)
   private
-    FPath: string;
+    FPath, FFile: string;
     FReal: TStream;
     function Real: TStream;
   public
@@ -320,6 +350,9 @@ begin
       if FileExists(FPath) and not DirectoryExists(FPath) then
         raise Exception.CreateFmt('this .ytp holds a folder: give a folder as ' +
           'the output (%s is a file)', [FPath]);
+      // 0.9.9k: a folder this decode makes goes with a cancel (when empty)
+      if not DirectoryExists(FPath) then
+        CleanupAddOutput(IncludeTrailingPathDelimiter(ExpandFileName(FPath)));
       if not DirectoryExists(FPath) and not ForceDirectories(FPath) then
         raise EFCreateError.CreateFmt('cannot make the folder %s', [FPath]);
       FReal := TDirOutputStream.Create(FPath);
@@ -340,6 +373,12 @@ begin
       FReal := TFileStream.Create(FPath, fmCreate);
       DecodeMade := FPath;
     end;
+    if FReal is TFileStream then
+    begin
+      FFile := ExpandFileName(DecodeMade);
+      CleanupAddOutput(FFile);
+      CleanupSetHandle(FFile, TFileStream(FReal).Handle);
+    end;
   end;
   Result := FReal;
 end;
@@ -349,6 +388,8 @@ begin
   // a decode that wrote nothing (an empty input) still makes its output
   if Complete and (FReal = nil) then
     Real;
+  if FFile <> '' then
+    CleanupSetHandle(FFile, 0);
   FReal.Free;
   inherited Destroy;
 end;
@@ -733,6 +774,8 @@ begin
       ExitCode := 1;
       exit;
     end;
+    // 0.9.9k: Ctrl+C, SIGTERM, the GUI's Cancel: a clean stop (Cleanup)
+    CleanupInstall;
     IsParam := True;
     for I := 2 to ParamCount do
     begin
@@ -782,6 +825,10 @@ begin
             [Length(ParamArg[1]), ParamArg[1, 2]]);
         if (ParamArgSafe(1, 1) <> '') and (ParamArgSafe(1, 1) <> '-') then
           DirInputExclude := ParamArgSafe(1, 1);
+        // 0.9.9k: this run's temporary files go next to the output, and the
+        // ones a stopped run left there (or here) go
+        CleanupSetTempDir(ParamArgSafe(1, 1));
+        CleanupPurgeStale([CleanupTempDir, GetCurrentDir, GetTempDir]);
         Input := TBufferedStream.Create(GetInStream(ParamArgSafe(1, 0)), True,
           BufferSize);
         SetProgressInput(Input);
@@ -815,6 +862,7 @@ begin
         else
           Output := TBufferedStream.Create(GetOutStream(ParamArgSafe(1, 1)),
             False, BufferSize);
+        RegisterOutput(Output, ParamArgSafe(1, 1));
         // as xtool 0.9.9 does, before the stats
         WriteLine('Processing input: ' + ParamArgSafe(1, 0));
         WriteLine('');
@@ -823,6 +871,7 @@ begin
             PrecompMain.Encode(Input, Output, PrecompEnc);
           finally
             Input.Free;
+            OutputClosing(Output, ParamArgSafe(1, 1));
             Output.Free;
           end;
         except
@@ -942,6 +991,9 @@ begin
                     'output, not %d names (%s ...); options go before them',
                     [Length(ParamArg[1]), ParamArg[1, 2]]);
                 PrecompMain.Parse(ParamArg[0], PrecompDec);
+                // 0.9.9k: as precomp (Cleanup)
+                CleanupSetTempDir(ParamArgSafe(1, 1));
+                CleanupPurgeStale([CleanupTempDir, GetCurrentDir, GetTempDir]);
                 // a file or folder name: opened at the first byte, as the
                 // .ytp's header says (TDeferredOutput)
                 Deferred := nil;
@@ -967,6 +1019,11 @@ begin
                   end;
                   if (DecodeMade <> '') and (DecodeMade <> ParamArgSafe(1, 1)) then
                     WriteLine('Written to ' + DecodeMade);
+                  // 0.9.9k: said, not guessed by the user from the bytes
+                  if (Deferred = nil) and PrecompMain.DecFolder then
+                    WriteLine('note: this .ytp holds a folder: what went to ' +
+                      'the standard output is ytool''s folder stream, not ' +
+                      'the files; give a folder name as the output to get them');
                 except
                   // only what this decode made: an error before the first
                   // byte leaves an existing file alone
@@ -1002,9 +1059,20 @@ begin
           Input.Free;
         end;
       end;
+    // 0.9.9k: what the run made stays; a temporary file its owner left goes
+    CleanupWaitIfCancelled;
+    CleanupKeepOutputs;
+    CleanupRun(False);
   except
     on E: Exception do
     begin
+      CleanupWaitIfCancelled;
+      // 0.9.9k: an error leaves neither temporary files nor half an output
+      // (only what this run made: Cleanup's list)
+      try
+        CleanupRun(True);
+      except
+      end;
       WriteLine(E.ClassName + ': ' + E.Message);
       // A decode through srep that stops early shows up here as a read
       // error; srep's own line says why.

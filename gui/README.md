@@ -1,6 +1,6 @@
 # ytool-gui
 
-A window over `ytool` (0.9.9j). It runs the `ytool` next to it as a separate
+A window over `ytool` (0.9.9k). It runs the `ytool` next to it as a separate
 process, so it does exactly what the command line does, a job can be
 cancelled, and the window never freezes.
 
@@ -45,7 +45,7 @@ ytool itself prints (the log, analyze's report) stays in English.
 
 The command each page would run is always shown at the bottom, and Copy puts
 it on the clipboard. Drop a file on the window to pick it (a `.ytp` goes to
-Unpack). Cancel stops ytool and removes the half-written output.
+Unpack). Cancel asks ytool to stop as Ctrl+C does: it stops the programs it started and deletes its temporary files and the half-written output (if it has not stopped after 15 seconds, it is killed).
 
 Build: `contrib/build-gui.sh` (Linux, GTK2, needs Lazarus), and on Windows
 `contrib\winbuild-gui.ps1` (x64 and x86). The window is built in code

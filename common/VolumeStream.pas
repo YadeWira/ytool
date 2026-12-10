@@ -16,7 +16,7 @@ unit VolumeStream;
 interface
 
 uses
-  SysUtils, Classes;
+  SysUtils, Classes, Cleanup;
 
 type
   TVolumeWriter = class(TStream)
@@ -113,6 +113,8 @@ end;
 
 destructor TVolumeWriter.Destroy;
 begin
+  if Assigned(FFile) then
+    CleanupSetHandle(ExpandFileName(VolumeName(FBase, FPart)), 0);
   FFile.Free;
   // parts of an older, longer set with the same name would be read after
   // these ones
@@ -122,11 +124,17 @@ end;
 
 procedure TVolumeWriter.NextPart;
 begin
+  if Assigned(FFile) then
+    // closed now: a cancel must not close that handle number again
+    CleanupSetHandle(ExpandFileName(VolumeName(FBase, FPart)), 0);
   FreeAndNil(FFile);
   Inc(FPart);
   if FPart > 999 then
     raise Exception.Create('-chunk: more than 999 parts; choose a larger size');
   FFile := TFileStream.Create(VolumeName(FBase, FPart), fmCreate);
+  // 0.9.9k: a cancel deletes the parts written so far
+  CleanupAddOutput(ExpandFileName(VolumeName(FBase, FPart)));
+  CleanupSetHandle(ExpandFileName(VolumeName(FBase, FPart)), FFile.Handle);
   FInPart := 0;
 end;
 
