@@ -47,6 +47,8 @@ lz4f_fast_l3|75_lz4f_fast.bin|-mlz4f -l3
 zstd_l3|77_zstd_nocheck.bin|-mzstd -l3
 lzo1x_l3|50_lzo1x.bin|-mlzo1x -l3
 lzo2a_l3|50_lzo1x.bin|-mlzo2a -l3
+unity_l3|78_unity_v7.bin|-munity -l3
+unity_end_l3|79_unity_end.bin|-munity -l3
 '
 made=0; skipped=0
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
