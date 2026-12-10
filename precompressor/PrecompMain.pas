@@ -3121,10 +3121,13 @@ begin
   S := Trim(Seg);
   if S = '' then
     exit;
-  if Copy(S, 1, 12) = 'Second pass:' then
+  // "Sorting matches...  Second pass: 31.8%   Remains 00:00"
+  T := Pos('Second pass:', S);
+  if T > 0 then
   begin
     DDPass := 2;
-    S := Trim(Copy(S, 13, MaxInt));
+    DDPermille := 0;
+    S := Trim(Copy(S, T + 12, MaxInt));
   end;
   if Copy(S, 1, 6) = 'OSREP:' then
   begin
