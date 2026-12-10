@@ -309,20 +309,21 @@ TC
 # inside (build-embedded.sh); the normal one goes next to ytool-plugins. Same
 # -zsp archives either way: each decodes the other's (measured, 2.20.0 and
 # 2.21.0). 2.21.0's -zsp archives are the same bytes as 2.20.0's (-t1), and
-# each version decodes the other's, Linux and Windows, x64 and x86.
-ZPAQSTD_VER="2.21.0"
+# each version decodes the other's, Linux and Windows, x64 and x86. Same for
+# 2.22.0 against 2.21.0 (Linux, Windows 10 and 7; full and -plugins builds).
+ZPAQSTD_VER="2.22.0"
 fetch_zpaqstd() {
   local plat="$1" dest="$2" lic="$3" var="${4:-}" sha sfx=""
   [ "$var" = nobzip3 ] && sfx="-nobzip3"
   case "$plat$sfx" in
-    linux-x64)           sha=dc9257be3bdd90111597dde0f6b3accab0ed54bfe912acc315dfc0b5ec3ee29b ;;
-    linux-x86)           sha=759b015cf5980a7d9fdf43f2689d7758efa4d62cb2d484e1491ee2e294933d1d ;;
-    windows-x64)         sha=12bdb2d9139601f5f89e97b45fb70a58750adcc8f5c045f7f8bb153102cecc26 ;;
-    windows-x86)         sha=47f349f1037b96525a341cc60bc48901f708a369cac43899ceb1850c54045f50 ;;
-    linux-x64-nobzip3)   sha=2a65b6ea59938c38ebd02e710d7c9937429bc0b2f3b768718f122b05569e0d27 ;;
-    linux-x86-nobzip3)   sha=7583df846b632ffda0cd78924e77ddec3b870b93fa06b9affe105350749442df ;;
-    windows-x64-nobzip3) sha=238293183fe68ce5ff8961647f91a38b1f83721c79241498a2eb4e766b80fc37 ;;
-    windows-x86-nobzip3) sha=ec537c10fe2b8a87f79cb7bf39f51bb253b185f63408132d52bf850bcdba6c6e ;;
+    linux-x64)           sha=8b2b09d806adf84b434f8160e923701b01d66bab0c30debe9813dd4e5a3e4a77 ;;
+    linux-x86)           sha=afce736914a00d92df51a689bc2ff67bd7836e39c455c81cd3e0929fa0775a4b ;;
+    windows-x64)         sha=7200870343374d7a28fdc390c62defa6229964c8913c2603e35aee5224d6bc54 ;;
+    windows-x86)         sha=3c6a7621f771f05458d09c9e8400414cca597410e4a6b01da62f3f419302d014 ;;
+    linux-x64-nobzip3)   sha=c5c5ffb9278e1e8d3384cff08fbba16146b6711e6027138c915e48af99948f23 ;;
+    linux-x86-nobzip3)   sha=708cdbc3a30ce665d39b6412006eac8cccda6e90e0aa289e266d0c4d990d7a24 ;;
+    windows-x64-nobzip3) sha=fab6695036238e4f37737ec5ec42e2ec5c62ad91a276ec324c65df185360d637 ;;
+    windows-x86-nobzip3) sha=d060b25cfbfc2d33fd4a8c839e939ba51d141681a634bfa247ad115dd55ebf1e ;;
     *) echo "   (zpaq-std: unknown platform $plat$sfx)"; return 1 ;;
   esac
   local name="zpaq-std-v${ZPAQSTD_VER}-${plat}-lib${sfx}"

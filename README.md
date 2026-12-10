@@ -70,7 +70,7 @@ summary. Redirected to a file or a pipe they print only the summary, as plain te
 | Oodle | `kraken`, `mermaid`, … | proprietary: bring your own `oo2core` |
 | duplicates | `-dd` | in memory; `-srep[:m#:…]` uses srep, not included ¹; `-osrep[:m#:…]` uses OSREP, included ² |
 | final stage | `-l#` | fast-lzma2 1.2.0 ([ultra-fast-lzma2](https://github.com/YadeWira/ultra-fast-lzma2)) |
-| final stage | `-zsp#` | [zpaq-std](https://github.com/YadeWira/zpaq-std) 2.21.0 (`libzpaqstd`; inside the full build without bzip3, next to ytool-plugins the normal one), levels 0-5 |
+| final stage | `-zsp#` | [zpaq-std](https://github.com/YadeWira/zpaq-std) 2.22.0 (`libzpaqstd`; inside the full build without bzip3, next to ytool-plugins the normal one), levels 0-5 |
 
 ### Coming soon: the new pack family
 
