@@ -3067,6 +3067,125 @@ begin
   SrepDirName := '';
 end;
 
+// 0.9.9m: srep's and OSREP's own progress, read from their stderr as it
+// comes, for the status line (and -bar's DEDUP lines). srep, first pass:
+// "45%: 1,234 -> 1,200: ..." after a CR; second pass: "Second pass: 31.8%"
+// then "65.4%" after backspaces. OSREP with -v2: CR "OSREP:  45 %  3.2 s".
+// DDPermille: -1 none yet; DDPass: 0 one measure (OSREP), 1 or 2 srep's pass.
+var
+  DDPermille: Integer = -1;
+  DDPass: Integer = 0;
+  // the final compressor's process (-e, -zsp), for its output so far
+  FinalProc: TProcessStream = nil;
+
+type
+  TDDErrStream = class(TStringStream)
+  private
+    FTail: String;
+    procedure Parse(const Seg: String; Complete: Boolean);
+  public
+    function Write(const Buffer; Count: LongInt): LongInt; override;
+  end;
+
+// the number at the start of S ("45", "31.8"), in tenths; -1 if none
+function LeadTenths(const S: String; out Rest: String): Integer;
+var
+  I, F: Integer;
+begin
+  Result := -1;
+  Rest := S;
+  I := 1;
+  while (I <= Length(S)) and (S[I] in ['0' .. '9']) do
+    Inc(I);
+  if I = 1 then
+    exit;
+  Result := StrToIntDef(Copy(S, 1, I - 1), -1) * 10;
+  if Result < 0 then
+    exit(-1);
+  if (I < Length(S)) and (S[I] = '.') and (S[I + 1] in ['0' .. '9']) then
+  begin
+    F := Ord(S[I + 1]) - Ord('0');
+    Inc(Result, F);
+    Inc(I, 2);
+    while (I <= Length(S)) and (S[I] in ['0' .. '9']) do
+      Inc(I);
+  end;
+  Rest := Copy(S, I, MaxInt);
+end;
+
+procedure TDDErrStream.Parse(const Seg: String; Complete: Boolean);
+var
+  S, Rest: String;
+  T: Integer;
+begin
+  S := Trim(Seg);
+  if S = '' then
+    exit;
+  if Copy(S, 1, 12) = 'Second pass:' then
+  begin
+    DDPass := 2;
+    S := Trim(Copy(S, 13, MaxInt));
+  end;
+  if Copy(S, 1, 6) = 'OSREP:' then
+  begin
+    // "OSREP:  45 %  3.2 s"; an unfinished one only once its " %" is there
+    T := LeadTenths(TrimLeft(Copy(S, 7, MaxInt)), Rest);
+    if (T >= 0) and (Copy(TrimLeft(Rest), 1, 1) = '%') then
+    begin
+      DDPass := 0;
+      DDPermille := Min(1000, T);
+    end;
+    exit;
+  end;
+  if not Complete then
+    exit; // srep ends each of its own with CR or backspaces
+  T := LeadTenths(S, Rest);
+  if (T < 0) or (Copy(Rest, 1, 1) <> '%') then
+    exit;
+  if Copy(Rest, 1, 2) = '%:' then
+  begin
+    if DDPass <> 2 then
+      DDPass := 1;
+    if DDPass = 1 then
+      DDPermille := Min(1000, T);
+  end
+  else if DDPass = 2 then
+    DDPermille := Min(1000, T);
+end;
+
+function TDDErrStream.Write(const Buffer; Count: LongInt): LongInt;
+var
+  S: String;
+  I, J: Integer;
+begin
+  Result := inherited Write(Buffer, Count);
+  SetString(S, PAnsiChar(@Buffer), Count);
+  S := FTail + S;
+  J := 1;
+  for I := 1 to Length(S) do
+    if S[I] in [#8, #10, #13] then
+    begin
+      if I > J then
+        Parse(Copy(S, J, I - J), True);
+      J := I + 1;
+    end;
+  FTail := Copy(S, J, MaxInt);
+  if Length(FTail) > 4096 then
+    FTail := '';
+  Parse(FTail, False);
+end;
+
+// "OSREP:  45 %  3.2 s" or "OSREP: 123 -> 100 bytes (...)": not a failure
+function OsrepInfoLine(const S: String): Boolean;
+var
+  T: Integer;
+  Rest: String;
+begin
+  T := LeadTenths(TrimLeft(Copy(S, 7, MaxInt)), Rest);
+  Rest := TrimLeft(Rest);
+  Result := (T >= 0) and ((Copy(Rest, 1, 1) = '%') or (Copy(Rest, 1, 2) = '->'));
+end;
+
 // The line srep ("ERROR! ...") or osrep ("OSREP: ...") reports a failure with,
 // or the last line.
 function SrepMessage(Err: TStringStream): String;
@@ -3080,7 +3199,14 @@ begin
   S := StringReplace(Err.DataString, #13, #10, [rfReplaceAll]);
   I := Pos('ERROR!', S);            // srep
   if I = 0 then
-    I := Pos('OSREP:', S);          // osrep
+  begin
+    // osrep; 0.9.9m: past its -v2 progress ("OSREP:  45 %") and summary
+    // ("OSREP: 123 -> 100 bytes") lines
+    I := 0;
+    repeat
+      I := PosEx('OSREP:', S, I + 1);
+    until (I = 0) or not OsrepInfoLine(Copy(S, I, 60));
+  end;
   if I > 0 then
     S := Copy(S, I, MaxInt);
   S := Trim(S);
@@ -3276,7 +3402,8 @@ begin
       Result := Result + ' --seed=0x' + Copy(SrepSeed, 1, 16);
     // osrep 0.0.18 runs -m6 on up to 8 threads; more barely changes the time
     // and costs memory (measured by osrep on 1 GB of ytool's output)
-    Result := Result + ' -t' + Min(Threads, 8).ToString + ' ' + Input + ' -';
+    // 0.9.9m: -v2, its progress on stderr (TDDErrStream), for ytool's line
+    Result := Result + ' -v2 -t' + Min(Threads, 8).ToString + ' ' + Input + ' -';
   end
   else
   begin
@@ -3404,7 +3531,10 @@ begin
       LCache := TMemoryStreamEx.Create(True, GetMemory(I64), I64);
       LCache.Size := I64;
     end;
-    ErrStream := TStringStream.Create;
+    // 0.9.9m: reads srep's/OSREP's progress as it comes
+    ErrStream := TDDErrStream.Create;
+    DDPermille := -1;
+    DDPass := 0;
     if NULLOUT then
     begin
       if StoreDD > 0 then
@@ -4960,6 +5090,9 @@ var
   // speed is taken at that moment instead of sagging until the next block.
   StatusDone: Int64 = 0;
   StatusSecs: Double = 0;
+  // 0.9.9m: when the measure shown started (srep's pass, OSREP), for its speed
+  StatusBase: Double = 0;
+  StatusBaseDone: Int64 = 0;
 
 function StatusLine(Done, Total, OutSize: Int64; Processed, Count: Integer;
   const OutLabel, Stage: string): string;
@@ -4972,8 +5105,8 @@ begin
     StatusDone := Done;
     StatusSecs := Secs;
   end;
-  if StatusSecs >= 0.5 then
-    Speed := StatusDone / StatusSecs
+  if StatusSecs - StatusBase >= 0.5 then
+    Speed := (StatusDone - StatusBaseDone) / (StatusSecs - StatusBase)
   else
     Speed := 0;
   // Total < 0: nothing to measure (the step's own output is not seen)
@@ -5100,6 +5233,39 @@ begin
   WriteLine('');
 end;
 
+// srep's pass (or OSREP's measure) as bytes of its input, for StatusLine's
+// bar, speed and ETA; a new pass starts the speed over
+var
+  DDShownPass: Integer = -1;
+  DDDone, DDTotal: Int64;
+
+procedure DDMeasure;
+var
+  Secs: Double;
+begin
+  if (EncStage <> STAGE_DEDUP) or (DDPermille < 0) then
+    exit;
+  DDTotal := Max(1, EncInfo.InflSize);
+  DDDone := DDTotal * DDPermille div 1000;
+  if DDPass <> DDShownPass then
+  begin
+    DDShownPass := DDPass;
+    Secs := Stopwatch.Elapsed.TotalMilliseconds / 1000;
+    StatusDone := DDDone;
+    StatusSecs := Secs;
+    StatusBase := Secs;
+    StatusBaseDone := DDDone;
+  end;
+end;
+
+// what the final compressor (-e, -zsp) wrote so far
+function FinalOutSize: Int64;
+begin
+  Result := 0;
+  if FinalProc <> nil then
+    Result := FinalProc.OutSize;
+end;
+
 // Runs on its own thread while precomp works. On a terminal it redraws one
 // status line every half second; elsewhere it stays quiet. Either way the
 // summary is printed once, at the end. -bar's PROGRESS lines are for a
@@ -5116,6 +5282,9 @@ begin
   Tick := 0;
   StatusDone := 0;
   StatusSecs := 0;
+  StatusBase := 0;
+  StatusBaseDone := 0;
+  DDShownPass := -1;
   while Stopwatch.IsRunning do
   begin
     if Tick mod 5 = 0 then
@@ -5123,17 +5292,29 @@ begin
       // stderr (not stdout): "-" as input/output means real stdin/stdout
       // piping of the actual payload -- stdout must stay clean for that.
       if SHOWPROGRESS then
+      begin
         WriteLine(Format('PROGRESS %d %d', [EncInfo.CovSize, EncInfo.InSize]));
+        // 0.9.9m: "DEDUP <per mille> <pass>": srep's/OSREP's own progress
+        // (pass 0: OSREP's one measure; 1, 2: srep's passes)
+        if (EncStage = STAGE_DEDUP) and (DDPermille >= 0) then
+          WriteLine(Format('DEDUP %d %d', [DDPermille, DDPass]));
+      end;
+      DDMeasure;
       // srep/OSREP and the final compressor's end have no measure of their
       // own: what they wrote so far
       if Live then
         case EncStage of
           STAGE_DEDUP:
-            UIStatus(StatusLine(EncInfo.SrepSize, IfThen(EncInfo.SrepSize > 0,
-              0, -1), 0, EncInfo.Processed, EncInfo.Count, 'out', EncStageText));
+            if DDPermille >= 0 then
+              UIStatus(StatusLine(DDDone, DDTotal, EncInfo.SrepSize,
+                EncInfo.Processed, EncInfo.Count, 'out', EncStageText +
+                IfThen(DDPass > 0, Format(', pass %d/2', [DDPass]), '')))
+            else
+              UIStatus(StatusLine(EncInfo.SrepSize, IfThen(EncInfo.SrepSize > 0,
+                0, -1), 0, EncInfo.Processed, EncInfo.Count, 'out', EncStageText));
           STAGE_FINAL:
-            UIStatus(StatusLine(0, -1, 0, EncInfo.Processed, EncInfo.Count,
-              'out', EncStageText));
+            UIStatus(StatusLine(0, -1, FinalOutSize, EncInfo.Processed,
+              EncInfo.Count, 'out', EncStageText));
         else
           UIStatus(StatusLine(EncInfo.InSize, UIInputTotal, EncInfo.InflSize,
             EncInfo.Processed, EncInfo.Count, 'out', EncStageText));
@@ -5158,6 +5339,9 @@ begin
   Tick := 0;
   StatusDone := 0;
   StatusSecs := 0;
+  StatusBase := 0;
+  StatusBaseDone := 0;
+  DDShownPass := -1;
   while Stopwatch.IsRunning do
   begin
     if Tick mod 5 = 0 then
@@ -5263,6 +5447,7 @@ begin
               (TProcessStream.Create(FindExec(EXTCOMP), ExtractParams(EXTCOMP),
               GetCurrentDir, nil, Output, FinalErr), False, YTOOL_BSIZE);
             TProcessStream(TBufferedStream(LOutput).Instance).Execute;
+            FinalProc := TProcessStream(TBufferedStream(LOutput).Instance);
           end;
         3:
           begin
@@ -5272,6 +5457,7 @@ begin
               (TProcessStream.Create(ZPAQSTD_EXE, ZSPARGS, GetCurrentDir, nil,
               Output, FinalErr), False, YTOOL_BSIZE);
             TProcessStream(TBufferedStream(LOutput).Instance).Execute;
+            FinalProc := TProcessStream(TBufferedStream(LOutput).Instance);
           end;
       end;
     end
@@ -5304,6 +5490,7 @@ begin
       else if COMPRESS in [2, 3] then
         EncInfo.CompSize := TProcessStream(TBufferedStream(LOutput)
           .Instance).OutSize;
+      FinalProc := nil;
       LOutput.Free;
     end;
     try

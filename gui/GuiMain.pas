@@ -2308,6 +2308,30 @@ begin
     end;
     exit;
   end;
+  // 0.9.9m: "DEDUP <per mille> <pass>": srep's/OSREP's own progress (pass 1
+  // or 2 of srep; 0 for OSREP's single measure)
+  if Copy(Line, 1, 6) = 'DEDUP ' then
+  begin
+    W := TStringList.Create;
+    try
+      W.Delimiter := ' ';
+      W.DelimitedText := Line;
+      if (W.Count >= 3) and (StageKind = 'dedup') then
+      begin
+        I := StrToIntDef(W[1], -1);
+        if (I >= 0) and (I <= 1000) then
+        begin
+          Bar.Marquee := False;
+          Bar.Position := I;
+          Status.Caption := StageText + Format('  %d%%', [I div 10]) +
+            IfThen(StrToIntDef(W[2], 0) > 0, Format(' (%s/2)', [W[2]]), '');
+        end;
+      end;
+    finally
+      W.Free;
+    end;
+    exit;
+  end;
   if Copy(Line, 1, 9) = 'PROGRESS ' then
   begin
     W := TStringList.Create;
