@@ -359,19 +359,21 @@ TC
 # 2.21.0). 2.21.0's -zsp archives are the same bytes as 2.20.0's (-t1), and
 # each version decodes the other's, Linux and Windows, x64 and x86. Same for
 # 2.22.0 against 2.21.0 (Linux, Windows 10 and 7; full and -plugins builds).
-ZPAQSTD_VER="2.22.0"
+# 2.22.1 adds -progress (the final stage's bar, 0.9.9m); without it the same
+# bytes and API as 2.22.0.
+ZPAQSTD_VER="2.22.1"
 fetch_zpaqstd() {
   local plat="$1" dest="$2" lic="$3" var="${4:-}" sha sfx=""
   [ "$var" = nobzip3 ] && sfx="-nobzip3"
   case "$plat$sfx" in
-    linux-x64)           sha=8b2b09d806adf84b434f8160e923701b01d66bab0c30debe9813dd4e5a3e4a77 ;;
-    linux-x86)           sha=afce736914a00d92df51a689bc2ff67bd7836e39c455c81cd3e0929fa0775a4b ;;
-    windows-x64)         sha=7200870343374d7a28fdc390c62defa6229964c8913c2603e35aee5224d6bc54 ;;
-    windows-x86)         sha=3c6a7621f771f05458d09c9e8400414cca597410e4a6b01da62f3f419302d014 ;;
-    linux-x64-nobzip3)   sha=c5c5ffb9278e1e8d3384cff08fbba16146b6711e6027138c915e48af99948f23 ;;
-    linux-x86-nobzip3)   sha=708cdbc3a30ce665d39b6412006eac8cccda6e90e0aa289e266d0c4d990d7a24 ;;
-    windows-x64-nobzip3) sha=fab6695036238e4f37737ec5ec42e2ec5c62ad91a276ec324c65df185360d637 ;;
-    windows-x86-nobzip3) sha=d060b25cfbfc2d33fd4a8c839e939ba51d141681a634bfa247ad115dd55ebf1e ;;
+    linux-x64)           sha=e76fd8a7e2f108826a607f9f0b84919c7113fd0213b6e6ada657dec87abfe694 ;;
+    linux-x86)           sha=73819b7b194c5c7cebfc15a7d3000d258939a793ec321f539842ed4006d1e77d ;;
+    windows-x64)         sha=17c2560041f24c2dacd74eac3bfa7948f56d7606809bab97d852457ee0324c89 ;;
+    windows-x86)         sha=a08cd32a4d48d58a930a78592a36d979c72b882380d7eec856560a5966f44cef ;;
+    linux-x64-nobzip3)   sha=fc506b766f0d1c0466f28a074f0224ff3954c644c2667cae54c8dda13359efa7 ;;
+    linux-x86-nobzip3)   sha=9b3e6cd8993bc05e05b157db3ca551dadf82a83cbe537247c3953df4003e4349 ;;
+    windows-x64-nobzip3) sha=dd8ae87ca572f90615985a4922c43f062fa17861fc6d6e0c4df552afaed103f4 ;;
+    windows-x86-nobzip3) sha=4426a289dae466439695752cb9d5a74c495496d45fab99e5836ede06d2312299 ;;
     *) echo "   (zpaq-std: unknown platform $plat$sfx)"; return 1 ;;
   esac
   local name="zpaq-std-v${ZPAQSTD_VER}-${plat}-lib${sfx}"

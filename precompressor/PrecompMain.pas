@@ -156,6 +156,7 @@ procedure DecFree; forward;
 procedure DecChunk(Input, Output: TStream; Index, Depth: Integer); forward;
 procedure SrepCheckVersion; forward;
 procedure OsrepCheckVersion; forward;
+function ZpaqStdHasProgress: Boolean; forward;
 
 var
   SrepVer: Integer = -1;   // srep 4.01 = 401, once SrepCheckVersion read it
@@ -1269,6 +1270,9 @@ begin
       // every time (2.4 GB), at a cost: 62 s against 39 s with 32.
       ZSPARGS := Format('c -m%s%s -t%d', [S, IfThen(A <> '', ' -ma:' + A, ''),
         {$IFDEF CPU32}Min(Options.Threads, 4){$ELSE}Options.Threads{$ENDIF}]);
+      // 2.22.1: its progress, for the final stage's bar (same bytes)
+      if ZpaqStdHasProgress then
+        ZSPARGS := ZSPARGS + ' -progress';
       COMPRESS := 3;
     end
     else if (COMPRESS = 1) and (EXTCOMP <> '') then
@@ -3077,6 +3081,9 @@ var
   DDPass: Integer = 0;
   // the final compressor's process (-e, -zsp), for its output so far
   FinalProc: TProcessStream = nil;
+  // zpaq-std's -progress (2.22.1): input bytes of the blocks it has written
+  // so far, -1 until its first PROGRESS line
+  ZspDone: Int64 = -1;
 
 type
   TDDErrStream = class(TStringStream)
@@ -3176,6 +3183,71 @@ begin
   if Length(FTail) > 4096 then
     FTail := '';
   Parse(FTail, False);
+end;
+
+type
+  // zpaq-std's stderr with -progress: "PROGRESS <done> <read>" lines set
+  // ZspDone and are not kept, so an error message is only its own lines
+  TZspErrStream = class(TStringStream)
+  private
+    FLine: String;
+  public
+    function Write(const Buffer; Count: LongInt): LongInt; override;
+  end;
+
+function TZspErrStream.Write(const Buffer; Count: LongInt): LongInt;
+var
+  S, L: String;
+  I, J: Integer;
+  W: TArray<String>;
+begin
+  Result := Count;
+  SetString(S, PAnsiChar(@Buffer), Count);
+  S := FLine + S;
+  J := 1;
+  for I := 1 to Length(S) do
+    if S[I] = #10 then
+    begin
+      L := Copy(S, J, I - J + 1);
+      J := I + 1;
+      if Copy(L, 1, 9) = 'PROGRESS ' then
+      begin
+        W := Trim(L).Split([' ']);
+        if Length(W) >= 3 then
+          ZspDone := StrToInt64Def(W[1], ZspDone);
+      end
+      else if L <> '' then
+        inherited Write(L[1], Length(L));
+    end;
+  FLine := Copy(S, J, MaxInt);
+  // a line with no end is kept as it is (an error message's last line)
+  if (Length(FLine) > 4096) or ((FLine <> '') and
+    (Copy(FLine, 1, Min(9, Length(FLine))) <> Copy('PROGRESS ', 1,
+    Min(9, Length(FLine))))) then
+  begin
+    inherited Write(FLine[1], Length(FLine));
+    FLine := '';
+  end;
+end;
+
+// zpaq-std 2.22.1 or later: it takes -progress
+function ZpaqStdHasProgress: Boolean;
+var
+  W: TArray<String>;
+  I, V: Integer;
+  S: String;
+begin
+  Result := False;
+  for S in ZpaqStdVersion.Split([' ', '(', ')', ',']) do
+  begin
+    W := S.Split(['.']);
+    if (Length(W) <> 3) or (StrToIntDef(W[0], -1) < 0) then
+      continue;
+    V := 0;
+    for I := 0 to 2 do
+      V := V * 1000 + StrToIntDef(W[I], 0);
+    exit(V >= 2022001);
+  end;
 end;
 
 // "OSREP:  45 %  3.2 s" or "OSREP: 123 -> 100 bytes (...)": not a failure
@@ -5261,6 +5333,25 @@ begin
   end;
 end;
 
+// zpaq-std's -progress in the final stage: the speed starts over there (it
+// compressed while precomp fed it, so its count does not start at 0)
+var
+  FinalShown: Boolean = False;
+
+procedure FinalMeasure;
+var
+  Secs: Double;
+begin
+  if (EncStage <> STAGE_FINAL) or (ZspDone < 0) or FinalShown then
+    exit;
+  FinalShown := True;
+  Secs := Stopwatch.Elapsed.TotalMilliseconds / 1000;
+  StatusDone := ZspDone;
+  StatusSecs := Secs;
+  StatusBase := Secs;
+  StatusBaseDone := ZspDone;
+end;
+
 // what the final compressor (-e, -zsp) wrote so far
 function FinalOutSize: Int64;
 begin
@@ -5288,6 +5379,7 @@ begin
   StatusBase := 0;
   StatusBaseDone := 0;
   DDShownPass := -1;
+  FinalShown := False;
   while Stopwatch.IsRunning do
   begin
     if Tick mod 5 = 0 then
@@ -5301,8 +5393,14 @@ begin
         // (pass 0: OSREP's one measure; 1, 2: srep's passes)
         if (EncStage = STAGE_DEDUP) and (DDPermille >= 0) then
           WriteLine(Format('DEDUP %d %d', [DDPermille, DDPass]));
+        // "FINAL <per mille>": zpaq-std's -progress against what it was fed
+        if (EncStage = STAGE_FINAL) and (ZspDone >= 0) and (FinalProc <> nil)
+        then
+          WriteLine(Format('FINAL %d', [Min(1000, ZspDone * 1000 div
+            Max(1, FinalProc.InSize))]));
       end;
       DDMeasure;
+      FinalMeasure;
       // srep/OSREP and the final compressor's end have no measure of their
       // own: what they wrote so far
       if Live then
@@ -5316,8 +5414,13 @@ begin
               UIStatus(StatusLine(EncInfo.SrepSize, IfThen(EncInfo.SrepSize > 0,
                 0, -1), 0, EncInfo.Processed, EncInfo.Count, 'out', EncStageText));
           STAGE_FINAL:
-            UIStatus(StatusLine(0, -1, FinalOutSize, EncInfo.Processed,
-              EncInfo.Count, 'out', EncStageText));
+            if (ZspDone >= 0) and (FinalProc <> nil) then
+              UIStatus(StatusLine(ZspDone, Max(1, FinalProc.InSize),
+                FinalOutSize, EncInfo.Processed, EncInfo.Count, 'out',
+                EncStageText))
+            else
+              UIStatus(StatusLine(0, -1, FinalOutSize, EncInfo.Processed,
+                EncInfo.Count, 'out', EncStageText));
         else
           UIStatus(StatusLine(EncInfo.InSize, UIInputTotal, EncInfo.InflSize,
             EncInfo.Processed, EncInfo.Count, 'out', EncStageText));
@@ -5455,7 +5558,8 @@ begin
         3:
           begin
             // zpaq-std in this process (ZpaqStdLib), through the same pipes
-            FinalErr := TStringStream.Create('');
+            FinalErr := TZspErrStream.Create('');
+            ZspDone := -1;
             LOutput := TBufferedStream.Create
               (TProcessStream.Create(ZPAQSTD_EXE, ZSPARGS, GetCurrentDir, nil,
               Output, FinalErr), False, YTOOL_BSIZE);

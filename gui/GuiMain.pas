@@ -2332,6 +2332,18 @@ begin
     end;
     exit;
   end;
+  // 0.9.9m: "FINAL <per mille>": zpaq-std's own progress (-zsp)
+  if Copy(Line, 1, 6) = 'FINAL ' then
+  begin
+    I := StrToIntDef(Trim(Copy(Line, 7, MaxInt)), -1);
+    if (I >= 0) and (I <= 1000) and (StageKind = 'final') then
+    begin
+      Bar.Marquee := False;
+      Bar.Position := I;
+      Status.Caption := StageText + Format('  %d%%', [I div 10]);
+    end;
+    exit;
+  end;
   if Copy(Line, 1, 9) = 'PROGRESS ' then
   begin
     W := TStringList.Create;
