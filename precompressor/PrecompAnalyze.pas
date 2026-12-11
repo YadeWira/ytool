@@ -25,6 +25,37 @@ procedure RunAnalyze(const InputPath: String; const Flags: TArray<String>);
 
 implementation
 
+{$IFDEF MSWINDOWS}
+uses
+  Windows;
+{$ELSE}
+uses
+  BaseUnix, Unix;
+{$ENDIF}
+
+// 0.9.9p: free bytes where Path is, -1 if not known
+function FreeBytes(const Path: String): Int64;
+{$IFDEF MSWINDOWS}
+var
+  Avail, Total, Free: ULARGE_INTEGER;
+begin
+  if GetDiskFreeSpaceExW(PWideChar(UnicodeString(Path)), @Avail, @Total, @Free)
+  then
+    Result := Int64(Avail.QuadPart)
+  else
+    Result := -1;
+end;
+{$ELSE}
+var
+  St: TStatfs;
+begin
+  if fpStatFS(PChar(Path), @St) = 0 then
+    Result := Int64(St.bavail) * Int64(St.bsize)
+  else
+    Result := -1;
+end;
+{$ENDIF}
+
 const
   // Above this, the trials run on samples spread over the file instead of
   // the whole of it (-full: the whole file or folder).
@@ -414,7 +445,7 @@ var
   Trials, Final: TTrials;
   Base: TTrial;
   Groups, Hints, Skipped, Silent, Unrebuilt: TStringList;
-  RealSize, InSize, BestSize: Int64;
+  RealSize, InSize, BestSize, FreeRoom, Need: Int64;
   I, J, Jobs, Threads, Best, Level: Integer;
   Sampled, Verbose, IsFolder: Boolean;
   Folder: TDirInputStream;
@@ -500,6 +531,24 @@ begin
         IfThen(IsFolder, 'folder', 'file') + ' (-full: the whole ' +
         IfThen(IsFolder, 'folder', 'file') + ', slower)', [SampleSlices,
         UISize(SampleLimit div SampleSlices)])));
+    // 0.9.9p: -full on a large input fills the temporary folder (the
+    // folder's copy, and each trial's output, which a codec can make a few
+    // times larger): where that is RAM (/tmp on Linux), the machine's
+    if (not Sampled) and (RealSize > SampleLimit) then
+    begin
+      FreeRoom := FreeBytes(WorkDir);
+      Need := RealSize * IfThen(IsFolder, 3, 2);
+      if (FreeRoom >= 0) and (FreeRoom < Need) then
+        if FreeRoom < RealSize * IfThen(IsFolder, 2, 1) then
+          raise Exception.CreateFmt('-full needs room for %s and its trials ' +
+            'in %s, which has %s free: analyze without -full (samples), or ' +
+            'point TMP/TMPDIR to a larger disk', [UISize(RealSize), GetTempDir,
+            UISize(FreeRoom)])
+        else
+          WriteLine(UIDim(Format('  warning: %s has %s free; -full on %s ' +
+            'may need about %s', [GetTempDir, UISize(FreeRoom), UISize(RealSize),
+            UISize(Need)])));
+    end;
     if IsFolder then
     begin
       // -full on a folder over 64 MB: all of it is copied

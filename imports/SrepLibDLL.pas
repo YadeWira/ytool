@@ -54,18 +54,28 @@ var
 function LibTakesUtf8: Boolean;
 var
   S: String;
-  I, Major, Minor: Integer;
+  I, J, Major, Minor, K: Integer;
 begin
+  // 0.9.9p: worked out in K and stored once (a second thread saw the 0 put
+  // there before parsing, and sent ANSI to a 4.02 library); the major
+  // version up to the dot, not one digit ("SREP 10.00")
   if Known < 0 then
   begin
-    Known := 0;
+    K := 0;
     S := SrepLibVersion;
     I := Pos('SREP ', S);
-    if (I > 0) and (Length(S) >= I + 8) and (S[I + 6] = '.') and
-      TryStrToInt(S[I + 5], Major) and
-      TryStrToInt(Copy(S, I + 7, 2), Minor) then
-      if (Major > 4) or ((Major = 4) and (Minor >= 2)) then
-        Known := 1;
+    if I > 0 then
+    begin
+      J := I + 5;
+      while (J <= Length(S)) and CharInSet(S[J], ['0' .. '9']) do
+        Inc(J);
+      if (J > I + 5) and (J < Length(S)) and (S[J] = '.') and
+        TryStrToInt(Copy(S, I + 5, J - I - 5), Major) and
+        TryStrToInt(Copy(S, J + 1, 2), Minor) then
+        if (Major > 4) or ((Major = 4) and (Minor >= 2)) then
+          K := 1;
+    end;
+    Known := K;
   end;
   Result := Known = 1;
 end;

@@ -505,6 +505,50 @@ PYEOF
     echo "-- *** analyze: carpeta o paquete Unity en la muestra *** --"; sed 's/^/   /' "$WORK/an3.log" "$WORK/an4.log" 2>/dev/null | tail -30; fail=$((fail+1))
   fi
 fi
+# 0.9.9p: lz4 que ni el lz4 actual ni el viejo rehacen exacto, con parche:
+# el parche se hacia contra la salida del lz4 viejo y el decode rehacia con el
+# actual (precomp salia 0 y el .ytp no se descomprimia). Paquete Unity con
+# bloques lz4 de aceleracion 2 y lz4hc nivel 10, hecho con el liblz4 del sistema.
+if [ -x "$XTOOL" ] && [ "${ALLOW_MISSING_CODECS:-0}" != "1" ]; then
+  if python3 - "$WORK/lzpatch.bin" "$(dirname "$0")" <<'PYEOF2' 2>/dev/null
+import sys, ctypes, ctypes.util, struct
+sys.path.insert(0, sys.argv[2])
+import gen_corpus as g
+L = ctypes.CDLL(ctypes.util.find_library('lz4'))
+def comp(raw, hc):
+    cap = len(raw) + len(raw)//255 + 64
+    out = ctypes.create_string_buffer(cap)
+    n = L.LZ4_compress_HC(raw, out, len(raw), cap, 10) if hc else L.LZ4_compress_fast(raw, out, len(raw), cap, 2)
+    return out.raw[:n]
+data = b''.join(g._discriminating_payload(1234 + i) for i in range(8))
+blocks, table = [], []
+for i in range(8):
+    raw = data[i*131072:(i+1)*131072]
+    t = 2 if i % 2 == 0 else 3
+    c = comp(raw, t == 3)
+    blocks.append(c); table.append(struct.pack('>IIH', len(raw), len(c), t | 0x40))
+total = sum(map(len, blocks))
+info = bytes(16) + struct.pack('>i', len(table)) + b''.join(table) + struct.pack('>i', 1) + struct.pack('>qqI', 0, total, 4) + b'CAB-test\0'
+cinfo = comp(info, True)
+head = b'UnityFS\0' + struct.pack('>I', 7) + b'5.x.x\0' + b'2020.3.17f1\0'
+pre = (len(head) + 20 + 15)//16*16
+hdr = head + struct.pack('>qIII', pre + len(cinfo) + total, len(cinfo), len(info), 3 | 0x40)
+hdr += bytes(pre - len(hdr))
+open(sys.argv[1], 'wb').write(b'\x11'*1000 + hdr + cinfo + b''.join(blocks) + b'\x22'*1000)
+PYEOF2
+  then
+    "$XTOOL" precomp -munity -t1 -df100p -v "$WORK/lzpatch.bin" "$WORK/lzpatch.ytp" > "$WORK/lzpatch.log" 2>&1; lp=$?
+    "$XTOOL" decode "$WORK/lzpatch.ytp" "$WORK/lzpatch.out" >> "$WORK/lzpatch.log" 2>&1; ld=$?
+    if [ $lp = 0 ] && [ $ld = 0 ] && grep -q 'Patched' "$WORK/lzpatch.log" && cmp -s "$WORK/lzpatch.bin" "$WORK/lzpatch.out"; then
+      echo "-- lz4 con parche tras el lz4 viejo: se descomprime --"; pass=$((pass+1))
+    else
+      echo "-- *** lz4 con parche tras el lz4 viejo: precomp=$lp decode=$ld *** --"; tail -5 "$WORK/lzpatch.log" | sed 's/^/   /'; fail=$((fail+1))
+    fi
+    rm -f "$WORK/lzpatch."*
+  else
+    echo "aviso: sin liblz4 del sistema, se omite la prueba de lz4 con parche" >&2
+  fi
+fi
 # 0.9.9n: -nocolor, antes o despues del comando: sin codigos de color en una
 # terminal (script da una), y no lo toma por el comando ni por un archivo
 if [ -x "$XTOOL" ] && command -v script >/dev/null 2>&1 && [ -f "$CORPUS/20_zlib_streams.bin" ]; then

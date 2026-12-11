@@ -3081,6 +3081,9 @@ var
   DDPass: Integer = 0;
   // the final compressor's process (-e, -zsp), for its output so far
   FinalProc: TProcessStream = nil;
+  // 0.9.9p: FinalProc is read by the status thread and cleared, then freed,
+  // by the main one: both under this lock (it was read after being freed)
+  FinalLock: TCriticalSection;
   // zpaq-std's -progress (2.22.1): input bytes of the blocks it has written
   // so far, -1 until its first PROGRESS line
   ZspDone: Int64 = -1;
@@ -3266,7 +3269,8 @@ end;
 function SrepMessage(Err: TStringStream): String;
 var
   S: String;
-  I: Integer;
+  I, J: Integer;
+  L: TArray<String>;
 begin
   Result := '';
   if Err = nil then
@@ -3281,6 +3285,21 @@ begin
     repeat
       I := PosEx('OSREP:', S, I + 1);
     until (I = 0) or not OsrepInfoLine(Copy(S, I, 60));
+    // 0.9.9p: no error line of its own (killed: exit 137, or a runtime
+    // error): the last line that is not progress, not the first line,
+    // which since -v2 is "OSREP:   0 %"
+    if (I = 0) and (Pos('OSREP:', S) > 0) then
+    begin
+      L := S.Split([#10]);
+      S := '';
+      for J := High(L) downto 0 do
+        if (Trim(L[J]) <> '') and not OsrepInfoLine(Copy(Trim(L[J]), 1, 60))
+        then
+        begin
+          S := Trim(L[J]);
+          break;
+        end;
+    end;
   end;
   if I > 0 then
     S := Copy(S, I, MaxInt);
@@ -5365,8 +5384,26 @@ end;
 function FinalOutSize: Int64;
 begin
   Result := 0;
-  if FinalProc <> nil then
-    Result := FinalProc.OutSize;
+  FinalLock.Acquire;
+  try
+    if FinalProc <> nil then
+      Result := FinalProc.OutSize;
+  finally
+    FinalLock.Release;
+  end;
+end;
+
+// what the final compressor was fed so far, or -1 with none
+function FinalInSize: Int64;
+begin
+  Result := -1;
+  FinalLock.Acquire;
+  try
+    if FinalProc <> nil then
+      Result := FinalProc.InSize;
+  finally
+    FinalLock.Release;
+  end;
 end;
 
 // Runs on its own thread while precomp works. On a terminal it redraws one
@@ -5403,10 +5440,10 @@ begin
         if (EncStage = STAGE_DEDUP) and (DDPermille >= 0) then
           WriteLine(Format('DEDUP %d %d', [DDPermille, DDPass]));
         // "FINAL <per mille>": zpaq-std's -progress against what it was fed
-        if (EncStage = STAGE_FINAL) and (ZspDone >= 0) and (FinalProc <> nil)
+        if (EncStage = STAGE_FINAL) and (ZspDone >= 0) and (FinalInSize >= 0)
         then
           WriteLine(Format('FINAL %d', [Min(1000, ZspDone * 1000 div
-            Max(1, FinalProc.InSize))]));
+            Max(1, FinalInSize))]));
       end;
       DDMeasure;
       FinalMeasure;
@@ -5423,8 +5460,8 @@ begin
               UIStatus(StatusLine(EncInfo.SrepSize, IfThen(EncInfo.SrepSize > 0,
                 0, -1), 0, EncInfo.Processed, EncInfo.Count, 'out', EncStageText));
           STAGE_FINAL:
-            if (ZspDone >= 0) and (FinalProc <> nil) then
-              UIStatus(StatusLine(ZspDone, Max(1, FinalProc.InSize),
+            if (ZspDone >= 0) and (FinalInSize >= 0) then
+              UIStatus(StatusLine(ZspDone, Max(1, FinalInSize),
                 FinalOutSize, EncInfo.Processed, EncInfo.Count, 'out',
                 EncStageText))
             else
@@ -5606,7 +5643,12 @@ begin
       else if COMPRESS in [2, 3] then
         EncInfo.CompSize := TProcessStream(TBufferedStream(LOutput)
           .Instance).OutSize;
-      FinalProc := nil;
+      FinalLock.Acquire;
+      try
+        FinalProc := nil;
+      finally
+        FinalLock.Release;
+      end;
       LOutput.Free;
     end;
     try
@@ -5767,6 +5809,7 @@ initialization
 
 CompSync := TCriticalSection.Create;
 SrepDirLock := TCriticalSection.Create;
+FinalLock := TCriticalSection.Create;
 
 PrecompFunctions.GetCodec := @PrecompGetCodec;
 PrecompFunctions.GetParam := @PrecompGetParam;

@@ -839,11 +839,14 @@ begin
             StreamInfo^.NewSize, Y, I);
         Result := (Res1 = StreamInfo^.OldSize) and CompareMem(OldInput, Buffer,
           StreamInfo^.OldSize);
+        // 0.9.9p: bit 28 set even when it did not rebuild it. Buffer now
+        // holds the older lz4's output, and a patch (below) is made against
+        // Buffer: decode has to make the same output to apply it. It was
+        // left at 0, decode rebuilt with the current lz4 and the patch went
+        // onto other bytes: a .ytp that did not decode (exit 0 on precomp).
+        SetBits(StreamInfo^.Option, 1, 28, 1);
         if Result then
-        begin
-          SetBits(StreamInfo^.Option, 1, 28, 1);
           Params := Params + ':v' + IfThen(X = LZ4_CODEC, '110', '175');
-        end;
       end;
     end;
     Funcs^.LogProcess(LZ4Codecs[GetBits(StreamInfo^.Option, 0, 3)],
