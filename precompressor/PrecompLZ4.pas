@@ -435,13 +435,26 @@ var
   X, Y, Z: Integer;
   FF: Integer;
   SI: _StrInfo1;
+  OnlyUnity: Boolean;
 begin
   if BoolArray(CodecEnabled, False) then
     exit;
   Buffer := Funcs^.Allocator(Instance, LMaxSize);
+  // 0.9.9p: with only -munity, nothing but "UnityFS" is looked for: jump to
+  // the next 'U' (IndexByte) instead of testing every byte (6% of a TUNIC
+  // run went to this loop)
+  OnlyUnity := CodecEnabled[UNITY_CODEC] and not CodecEnabled[LZ4_CODEC] and
+    not CodecEnabled[LZ4HC_CODEC] and not CodecEnabled[LZ4F_CODEC];
   Pos := 0;
   while Pos < Size do
   begin
+    if OnlyUnity then
+    begin
+      X := IndexByte((Input + Pos)^, Size - Pos, Ord('U'));
+      if X < 0 then
+        break;
+      Inc(Pos, X);
+    end;
     if CodecEnabled[UNITY_CODEC] and ((Input + Pos)^ = Ord('U')) and
       (SizeEx - Pos >= 8) and CompareMem(Input + Pos, @UNITY_SIG[0], 8) then
       if UnityScan(Instance, Input, Pos, SizeEx, Add, Funcs) then
