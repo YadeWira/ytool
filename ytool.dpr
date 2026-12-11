@@ -488,6 +488,18 @@ type
 // 0.9.9g: a command without its files showed its help and exited 0, so a
 // script could not tell a wrong call from a good one. The help is still
 // shown; the exit code is 1. (ytool, -h and help still exit 0.)
+// 0.9.9p: find, erase and replace did nothing and ended with exit 0 when a
+// file or folder they read was not there (testillo)
+procedure NeedPaths(const What: String; const Paths: array of String);
+var
+  I: Integer;
+begin
+  for I := Low(Paths) to High(Paths) do
+    if (Pos('*', Paths[I]) = 0) and (Pos('?', Paths[I]) = 0) and
+      not FileExists(Paths[I]) and not DirectoryExists(Paths[I]) then
+      raise Exception.CreateFmt('%s: %s not found', [What, Paths[I]]);
+end;
+
 procedure MissingFiles(Help: THelpProc);
 begin
   Help;
@@ -909,6 +921,7 @@ begin
         MissingFiles(IOFind.PrintHelp)
       else
       begin
+        NeedPaths('find', [ParamArg[1, 0], ParamArg[1, 1]]);
         IOFind.Parse(ParamArg[0], FindEnc);
         IOFind.Encode(ParamArg[1, 0], ParamArg[1, 1],
           ParamArgSafe(1, 2), FindEnc);
@@ -918,6 +931,7 @@ begin
         MissingFiles(IOErase.PrintHelp)
       else
       begin
+        NeedPaths('erase', [ParamArg[1, 0], ParamArg[1, 1]]);
         IOErase.Parse(ParamArg[0], EraseEnc);
         IOErase.Encode(ParamArg[1, 0], ParamArg[1, 1], ParamArgSafe(1, 2),
           EraseEnc);
@@ -927,6 +941,7 @@ begin
         MissingFiles(IOReplace.PrintHelp)
       else
       begin
+        NeedPaths('replace', [ParamArg[1, 0], ParamArg[1, 1], ParamArg[1, 2]]);
         IOReplace.Parse(ParamArg[0], ReplaceEnc);
         IOReplace.Encode(ParamArg[1, 0], ParamArg[1, 1], ParamArg[1, 2],
           ParamArgSafe(1, 3), ReplaceEnc);

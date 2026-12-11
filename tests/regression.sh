@@ -441,6 +441,10 @@ if [ -x "$XTOOL" ]; then
   for c in precomp decode analyze extract execute "replace a b" "find a" "erase a" "generate a b"; do
     "$XTOOL" $c >/dev/null 2>&1 && ok=0
   done
+  # 0.9.9p: with files that are not there they ended with 0 and did nothing
+  for c in "find no_a no_b" "erase no_a no_b" "replace no_a no_b no_c"; do
+    "$XTOOL" $c >/dev/null 2>&1 && ok=0
+  done
   "$XTOOL" >/dev/null 2>&1 || ok=0
   "$XTOOL" precomp -h >/dev/null 2>&1 || ok=0
   if [ $ok = 1 ]; then

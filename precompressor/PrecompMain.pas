@@ -881,6 +881,10 @@ begin
     S := ReplaceText(S, 'G', '* 1024^3');
     Options.ChunkSize := EnsureRange(Round(ExpParse.Evaluate(S)),
       4 * 1024 * 1024, $7FFFFFFF);
+    // 0.9.9p: said nothing when -c was below its minimum (testillo: -c0)
+    if (IsLibrary = False) and (Round(ExpParse.Evaluate(S)) < 4 * 1024 * 1024)
+    then
+      WriteLine('note: -c is below the smallest chunk: 4 MB is used');
     Options.Threads := ConvertToThreads(ArgParse.AsString('-t', 0, '50p'));
 {$IFDEF CPU32}
     // 0.9.9g. Every thread holds a chunk: (threads + 1) x -c in one block.
