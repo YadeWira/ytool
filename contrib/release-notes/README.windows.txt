@@ -33,7 +33,7 @@ identico byte a byte en cada corrida, usa -t1.
 
 srep NO viene incluido (SREP 3.93a es "All rights reserved"). -dd1..-dd5 lo usan si
 pones srep.exe junto a ytool.exe (builds: https://github.com/YadeWira/srep-builds),
-o su libreria srep.dll (3.97+), que se usa antes que el programa; sin ninguno, ytool avisa y usa la dedup en memoria (-dd). -ddo usa OSREP 0.0.22 (MIT), que va dentro de ytool: no hace falta el programa osrep.
+o su libreria srep.dll (3.97+), que se usa antes que el programa; sin ninguno, ytool avisa y usa la dedup en memoria (-dd). -ddo usa OSREP 0.0.23 (MIT), que va dentro de ytool: no hace falta el programa osrep.
 Oodle tampoco: es propietario; si tienes oo2core/oo2ext, ponla junto a ytool.exe.
 
 Uso (todas las opciones: ytool.exe help precomp):
