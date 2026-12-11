@@ -240,6 +240,9 @@ begin
   WriteLine('Temporary files (ytool_<pid>_*) go next to the output; the ones a');
   WriteLine('killed run left are deleted by the next run.');
   WriteLine('');
+  WriteLine('-nocolor, with any command, prints no colours (so does NO_COLOR=1);');
+  WriteLine('before Windows 10 there are none.');
+  WriteLine('');
 end;
 
 function IsHelpFlag(const S: string): Boolean;

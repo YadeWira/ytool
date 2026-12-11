@@ -32,12 +32,27 @@ interface
 
 function ParamCount: LongInt;
 function ParamStr(Index: LongInt): String;
+// 0.9.9n: -nocolor (or --no-color) was among the arguments. It is taken out
+// of them wherever it was, before or after the command, so no command sees
+// it (CliUI reads this).
+function NoColorArg: Boolean;
 
 implementation
 
 {$IFDEF MSWINDOWS}
 uses
   Windows, SysUtils;
+{$ENDIF}
+
+var
+  FNoColor: Boolean = False;
+
+function IsNoColor(const S: String): Boolean;
+begin
+  Result := (S = '-nocolor') or (S = '--no-color');
+end;
+
+{$IFDEF MSWINDOWS}
 
 var
   Args: array of UTF8String;
@@ -89,13 +104,18 @@ begin
         Inc(P);
       end;
       // the first one is the program: argv[0] is its module file name
-      if Count > 0 then
+      if (Count > 0) and IsNoColor(UTF8Encode(W)) then
+        FNoColor := True
+      else
       begin
-        SetLength(Args, Count + 1);
-        Args[Count] := UTF8Encode(W);
+        if Count > 0 then
+        begin
+          SetLength(Args, Count + 1);
+          Args[Count] := UTF8Encode(W);
+        end;
+        Inc(Count);
       end;
-      Inc(Count);
-      if Start = P then
+      if (Start = P) and (P^ <> #0) then
         break;
     end;
   Ready := True;
@@ -131,22 +151,55 @@ begin
   Result := UTF8Encode(W);
 end;
 
-initialization
-
-OnGetTempDir := @WinTempDir;
-
 {$ELSE}
+
+var
+  Args: array of String;
+  Ready: Boolean = False;
+
+procedure Setup;
+var
+  I: Integer;
+begin
+  SetLength(Args, 1);
+  Args[0] := System.ParamStr(0);
+  for I := 1 to System.ParamCount do
+    if IsNoColor(System.ParamStr(I)) then
+      FNoColor := True
+    else
+      Insert(System.ParamStr(I), Args, Length(Args));
+  Ready := True;
+end;
 
 function ParamCount: LongInt;
 begin
-  Result := System.ParamCount;
+  if not Ready then
+    Setup;
+  Result := Length(Args) - 1;
 end;
 
 function ParamStr(Index: LongInt): String;
 begin
-  Result := System.ParamStr(Index);
+  if not Ready then
+    Setup;
+  if (Index >= 0) and (Index < Length(Args)) then
+    Result := Args[Index]
+  else
+    Result := '';
 end;
 
+{$ENDIF}
+
+function NoColorArg: Boolean;
+begin
+  ParamCount;
+  Result := FNoColor;
+end;
+
+{$IFDEF MSWINDOWS}
+initialization
+
+OnGetTempDir := @WinTempDir;
 {$ENDIF}
 
 end.

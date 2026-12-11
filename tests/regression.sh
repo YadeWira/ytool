@@ -505,6 +505,21 @@ PYEOF
     echo "-- *** analyze: carpeta o paquete Unity en la muestra *** --"; sed 's/^/   /' "$WORK/an3.log" "$WORK/an4.log" 2>/dev/null | tail -30; fail=$((fail+1))
   fi
 fi
+# 0.9.9n: -nocolor, antes o despues del comando: sin codigos de color en una
+# terminal (script da una), y no lo toma por el comando ni por un archivo
+if [ -x "$XTOOL" ] && command -v script >/dev/null 2>&1 && [ -f "$CORPUS/20_zlib_streams.bin" ]; then
+  nc1=$(script -qc "\"$XTOOL\" -nocolor precomp -t1 -mzlib \"$CORPUS/20_zlib_streams.bin\" \"$WORK/nc1.ytp\"" /dev/null | grep -c $'\e\[')
+  nc2=$(script -qc "\"$XTOOL\" precomp -t1 -mzlib --no-color \"$CORPUS/20_zlib_streams.bin\" \"$WORK/nc2.ytp\"" /dev/null | grep -c $'\e\[')
+  nc3=$(script -qc "\"$XTOOL\" precomp -t1 -mzlib \"$CORPUS/20_zlib_streams.bin\" \"$WORK/nc3.ytp\"" /dev/null | grep -c $'\e\[')
+  "$XTOOL" -nocolor decode "$WORK/nc1.ytp" "$WORK/nc1.out" >/dev/null 2>&1
+  if [ "$nc1" = 0 ] && [ "$nc2" = 0 ] && [ "$nc3" -gt 0 ] && cmp -s "$WORK/nc1.out" "$CORPUS/20_zlib_streams.bin" \
+     && cmp -s "$WORK/nc1.ytp" "$WORK/nc3.ytp"; then
+    echo "-- -nocolor: sin colores antes o despues del comando, mismo .ytp --"; pass=$((pass+1))
+  else
+    echo "-- *** -nocolor: colores $nc1/$nc2 (sin opcion: $nc3) o .ytp distinto *** --"; fail=$((fail+1))
+  fi
+  rm -f "$WORK"/nc*.ytp "$WORK/nc1.out"
+fi
 # -mlz4 sin tamano: el escaner de bloques crudos decodificaba basura sin
 # limites (18 s sobre 20 KB con -t>1, mas de 10 minutos sobre 2 MB)
 if [ -x "$XTOOL" ] && [ -f "$CORPUS/10_random_2m.bin" ]; then

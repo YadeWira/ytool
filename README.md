@@ -51,7 +51,7 @@ the next run there deletes them.
 
 On a terminal, precomp and decode show one progress line (bar, speed, time left, streams) and then a
 summary. Redirected to a file or a pipe they print only the summary, as plain text; `-bar` prints
-`PROGRESS done total` lines for programs. Colours follow `NO_COLOR`; Windows 7 has none.
+`PROGRESS done total` lines for programs. Colours follow `NO_COLOR`, and `-nocolor` turns them off for any command; before Windows 10 there are none.
 
 ## Codecs
 

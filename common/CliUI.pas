@@ -13,6 +13,7 @@ unit CliUI;
 interface
 
 uses
+  WinArgs,
 {$IFDEF MSWINDOWS}
   Windows,
 {$ENDIF}
@@ -23,8 +24,9 @@ uses
 
 // stderr is an interactive terminal.
 function UIIsTTY: Boolean;
-// Colours allowed: a terminal, NO_COLOR unset, TERM not "dumb", and on
-// Windows a console that takes escape sequences (Windows 10 and later).
+// Colours allowed: a terminal, NO_COLOR unset, TERM not "dumb", no -nocolor
+// (or --no-color) among the arguments, and on Windows a console that takes
+// escape sequences (Windows 10 and later).
 function UIColor: Boolean;
 // Columns of the terminal stderr goes to; 80 when unknown.
 function UIWidth: Integer;
@@ -62,6 +64,33 @@ var
   FColor: Boolean = False;
   FStatusLen: Integer = 0;
 
+{$IFDEF MSWINDOWS}
+// Windows' own major version, 10 on Windows 10 and 11. RtlGetVersion, not
+// GetVersionEx: that one says 6.2 to a program without a manifest that names
+// the newer versions.
+function WindowsMajor: DWORD;
+type
+  TOSVersionInfoW = record
+    dwOSVersionInfoSize, dwMajorVersion, dwMinorVersion, dwBuildNumber,
+      dwPlatformId: DWORD;
+    szCSDVersion: array [0 .. 127] of WideChar;
+  end;
+var
+  RtlGetVersion: function(var Info: TOSVersionInfoW): LongInt; stdcall;
+  Info: TOSVersionInfoW;
+begin
+  Result := 0;
+  @RtlGetVersion := GetProcAddress(GetModuleHandle('ntdll.dll'),
+    'RtlGetVersion');
+  if not Assigned(RtlGetVersion) then
+    exit;
+  FillChar(Info, SizeOf(Info), 0);
+  Info.dwOSVersionInfoSize := SizeOf(Info);
+  if RtlGetVersion(Info) = 0 then
+    Result := Info.dwMajorVersion;
+end;
+{$ENDIF}
+
 procedure Check;
 var
   S: string;
@@ -76,10 +105,14 @@ begin
 {$IFDEF MSWINDOWS}
   H := GetStdHandle(STD_ERROR_HANDLE);
   FIsTTY := (H <> INVALID_HANDLE_VALUE) and GetConsoleMode(H, Mode);
-  // ENABLE_VIRTUAL_TERMINAL_PROCESSING. Refused before Windows 10: then no
-  // colours, and the status line still works with a plain carriage return.
-  FColor := FIsTTY and ((Mode and $0004 <> 0) or SetConsoleMode(H,
-    Mode or $0004));
+  // ENABLE_VIRTUAL_TERMINAL_PROCESSING, from Windows 10 on: then no colours
+  // before it, and the status line still works with a plain carriage
+  // return. 0.9.9n: the version is asked, and the mode read back, instead of
+  // trusting SetConsoleMode to refuse a flag it does not know.
+  FColor := FIsTTY and (WindowsMajor >= 10);
+  if FColor and (Mode and $0004 = 0) then
+    FColor := SetConsoleMode(H, Mode or $0004) and GetConsoleMode(H, Mode) and
+      (Mode and $0004 <> 0);
 {$ELSE}
   FIsTTY := IsATTY(2) = 1;
   FColor := FIsTTY;
@@ -90,6 +123,9 @@ begin
       FColor := False;
     S := GetEnvironmentVariable('TERM');
     if SameText(S, 'dumb') then
+      FColor := False;
+    // 0.9.9n: -nocolor, for any command (the others ignore it)
+    if NoColorArg then
       FColor := False;
   end;
 end;

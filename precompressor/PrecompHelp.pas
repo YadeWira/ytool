@@ -192,8 +192,10 @@ begin
   HelpOption('-v', 'verbose: log each stream');
   HelpOption('-bar', 'print "PROGRESS done total" lines on stderr, for programs');
   WriteLine('');
-  WriteLine('Sizes take kb, mb, gb; shares take p (50p = 50%). Colours: set NO_COLOR to');
-  WriteLine('turn them off. More: https://github.com/YadeWira/ytool/wiki/CLI-Reference');
+  HelpOption('-nocolor', 'no colours (also NO_COLOR=1); none before Windows 10');
+  WriteLine('');
+  WriteLine('Sizes take kb, mb, gb; shares take p (50p = 50%).');
+  WriteLine('More: https://github.com/YadeWira/ytool/wiki/CLI-Reference');
   WriteLine('');
 end;
 
