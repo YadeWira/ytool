@@ -553,7 +553,8 @@ begin
 
     Base := Trials[0];
     if not Base.Ok then
-      raise Exception.Create('precomp failed on this file:' + sLineBreak +
+      raise Exception.Create('precomp failed on this ' + IfThen(IsFolder, 'folder',
+        'file') + ':' + sLineBreak +
         Trim(String(Base.Log)));
     Row(UIBold('codec'), UIBold('streams'), UIBold('size'), UIBold('vs none'),
       UIBold('time'));
@@ -628,7 +629,8 @@ begin
 
     if Groups.Count = 0 then
     begin
-      WriteLine('No codec makes this file smaller after ' + LevelArg +
+      WriteLine('No codec makes this ' + IfThen(IsFolder, 'folder', 'file') +
+        ' smaller after ' + LevelArg +
         ': precomp would only add work.');
       for I := 0 to Hints.Count - 1 do
         WriteLine(UIYellow('  hint: ') + Hints[I]);
@@ -704,7 +706,7 @@ begin
       WriteLine(UIGreen('  checked: it decodes back byte for byte'))
     else
       WriteLine(UIRed('  its .ytp did not decode back to the input: ' +
-        'please report this file'));
+        'please report this ' + IfThen(IsFolder, 'folder', 'file')));
     for I := 0 to Hints.Count - 1 do
       WriteLine(UIYellow('  hint: ') + Hints[I]);
   finally

@@ -215,10 +215,10 @@ const
     ('Ticked what helps this input (see below).', 'Marcado lo que sirve para esta entrada (mira abajo).',
      'Marcado o que ajuda nesta entrada (veja abaixo).', 'Отмечено то, что помогает этому вводу (см. ниже).'),
     // sNothingHelps
-    ('No codec makes this file smaller: it has nothing ytool can unpack.',
-     'Ningún códec achica este archivo: no tiene nada que ytool pueda desempaquetar.',
-     'Nenhum codec reduz este arquivo: ele não tem nada que o ytool possa desempacotar.',
-     'Ни один кодек не уменьшает этот файл: в нём нет ничего, что ytool может распаковать.'),
+    ('No codec makes this input smaller: it has nothing ytool can unpack.',
+     'Ningún códec achica esta entrada: no tiene nada que ytool pueda desempaquetar.',
+     'Nenhum codec reduz esta entrada: ela não tem nada que o ytool possa desempacotar.',
+     'Ни один кодек не уменьшает эти данные: в них нет ничего, что ytool может распаковать.'),
     // sChooseFirst
     ('Choose a file first.', 'Primero elige un archivo.', 'Primeiro escolha um arquivo.', 'Сначала выберите файл.'),
     // sTickOne
