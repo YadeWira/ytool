@@ -476,6 +476,35 @@ PYEOF
     echo "-- *** analyze: recomendacion equivocada *** --"; sed 's/^/   /' "$WORK/an1.log" "$WORK/an2.log" | tail -20; fail=$((fail+1))
   fi
 fi
+# 0.9.9n: analyze con una carpeta ("analyze takes one file" hasta 0.9.9m), y
+# una muestra que empieza donde empieza un paquete Unity: sobre TUNIC.tar
+# (1,65 GB) ninguno de los 8 trozos tenia su tabla y -munity "no streams".
+if [ -x "$XTOOL" ] && [ "${ALLOW_MISSING_CODECS:-0}" != "1" ] && [ -f "$WORK/an_text.bin" ]; then
+  rm -rf "$WORK/an_dir"; mkdir -p "$WORK/an_dir/sub" "$WORK/an_dir/vacia"
+  head -c 400000 "$WORK/an_text.bin" > "$WORK/an_dir/a.bin"
+  tail -c +400001 "$WORK/an_text.bin" > "$WORK/an_dir/sub/b.bin"
+  "$XTOOL" analyze -mzlib+preflate -l1 "$WORK/an_dir" > "$WORK/an3.log" 2>&1; a3=$?
+  a4=0
+  if [ -f "$CORPUS/78_unity_v7.bin" ]; then
+    python3 - "$WORK" "$CORPUS/78_unity_v7.bin" <<'PYEOF'
+import random, sys
+random.seed(5); d = sys.argv[1]; u = open(sys.argv[2], 'rb').read()
+# el paquete a 8,5 MB + 3: entre el 1.er trozo de 8 MB (0-8) y el 2.o (9,9-17,9)
+open(d + '/an_big.bin', 'wb').write(random.randbytes(17 * 2**19 + 3) + u + random.randbytes(70 * 2**20))
+PYEOF
+    "$XTOOL" analyze -munity -l1 "$WORK/an_big.bin" > "$WORK/an4.log" 2>&1; a4=$?
+    { [ $a4 = 0 ] && grep -q 'where a Unity bundle starts' "$WORK/an4.log" \
+      && grep -qE '^  unity +[1-9][0-9]* / ' "$WORK/an4.log"; } || a4=1
+    rm -f "$WORK/an_big.bin"
+  fi
+  if [ $a3 = 0 ] && grep -q '(folder, 3 files' "$WORK/an3.log" \
+     && grep -qE 'Recommended: ytool precomp -m(zlib|preflate)' "$WORK/an3.log" \
+     && grep -q 'decodes back byte for byte' "$WORK/an3.log" && [ $a4 = 0 ]; then
+    echo "-- analyze: una carpeta, y la muestra empieza en el paquete Unity --"; pass=$((pass+1))
+  else
+    echo "-- *** analyze: carpeta o paquete Unity en la muestra *** --"; sed 's/^/   /' "$WORK/an3.log" "$WORK/an4.log" 2>/dev/null | tail -30; fail=$((fail+1))
+  fi
+fi
 # -mlz4 sin tamano: el escaner de bloques crudos decodificaba basura sin
 # limites (18 s sobre 20 KB con -t>1, mas de 10 minutos sobre 2 MB)
 if [ -x "$XTOOL" ] && [ -f "$CORPUS/10_random_2m.bin" ]; then

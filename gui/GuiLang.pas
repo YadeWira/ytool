@@ -20,7 +20,7 @@ type
     sDetect, sDetectHint,
     sGrpDeflate, sGrpJpeg, sGrpZstd, sGrpLzma, sGrpLzo, sGrpWav,
     sHZlib, sHPreflate, sHLibdeflate, sHPng, sHPja, sHBrunsli, sHZstd, sHLz4,
-    sHLz4hc, sHLz4f, sHLzma, sHLzip, sHLzo1x, sHLzo1c, sHLzo2a, sHFlac, sHWavpack,
+    sHLz4hc, sHLz4f, sHUnity, sHLzma, sHLzip, sHLzo1x, sHLzo1c, sHLzo2a, sHFlac, sHWavpack,
     sNoLibrary,
     sRepeated,
     sDepthHint, sOther, sOtherHint,
@@ -83,12 +83,12 @@ const
     // sFolder
     ('Folder...', 'Carpeta...', 'Pasta...', 'Папка...'),
     // sDetect
-    ('Detect for this file', 'Detectar para este archivo', 'Detectar para este arquivo', 'Определить для этого файла'),
+    ('Detect for this input', 'Detectar para esta entrada', 'Detectar para esta entrada', 'Определить для этого ввода'),
     // sDetectHint
-    ('tries every codec on the file and ticks the ones that help',
-     'prueba cada códec en el archivo y marca los que sirven',
-     'testa cada codec no arquivo e marca os que ajudam',
-     'пробует каждый кодек на файле и отмечает полезные'),
+    ('tries every codec on the file or folder and ticks the ones that help',
+     'prueba cada códec en el archivo o la carpeta y marca los que sirven',
+     'testa cada codec no arquivo ou pasta e marca os que ajudam',
+     'пробует каждый кодек на файле или папке и отмечает полезные'),
     // sGrpDeflate
     ('Deflate - zip, png, pdf, docx, apk, gzip...', 'Deflate: zip, png, pdf, docx, apk, gzip...',
      'Deflate: zip, png, pdf, docx, apk, gzip...', 'Deflate: zip, png, pdf, docx, apk, gzip...'),
@@ -124,6 +124,9 @@ const
     ('LZ4 HC', 'LZ4 HC', 'LZ4 HC', 'LZ4 HC'),
     // sHLz4f
     ('LZ4 frames', 'tramas LZ4', 'quadros LZ4', 'кадры LZ4'),
+    // sHUnity
+    ('Unity bundles (UnityFS, LZ4 blocks)', 'paquetes de Unity (UnityFS, bloques LZ4)',
+     'pacotes do Unity (UnityFS, blocos LZ4)', 'пакеты Unity (UnityFS, блоки LZ4)'),
     // sHLzma
     ('LZMA (.lzma, 7z data)', 'LZMA (.lzma, datos de 7z)', 'LZMA (.lzma, dados de 7z)', 'LZMA (.lzma, данные 7z)'),
     // sHLzip
@@ -159,15 +162,15 @@ const
     // sOptions
     (' Options ', ' Opciones ', ' Opções ', ' Параметры '),
     // sAnIn
-    ('File to analyze', 'Archivo a analizar', 'Arquivo para analisar', 'Файл для анализа'),
+    ('File or folder to analyze', 'Archivo o carpeta a analizar', 'Arquivo ou pasta para analisar', 'Файл или папка для анализа'),
     // sAnAbout
-    ('Tries each codec on the file, measures what it saves, and recommends a combination. ' +
+    ('Tries each codec on the file or folder, measures what it saves, and recommends a combination. ' +
      'The Pack page''s Detect button does the same and ticks the result for you.',
-     'Prueba cada códec en el archivo, mide cuánto ahorra y recomienda una combinación. ' +
+     'Prueba cada códec en el archivo o la carpeta, mide cuánto ahorra y recomienda una combinación. ' +
      'El botón Detectar de la página Empaquetar hace lo mismo y marca el resultado por ti.',
-     'Testa cada codec no arquivo, mede quanto economiza e recomenda uma combinação. ' +
+     'Testa cada codec no arquivo ou pasta, mede quanto economiza e recomenda uma combinação. ' +
      'O botão Detectar da página Empacotar faz o mesmo e marca o resultado para você.',
-     'Пробует каждый кодек на файле, измеряет экономию и рекомендует сочетание. ' +
+     'Пробует каждый кодек на файле или папке, измеряет экономию и рекомендует сочетание. ' +
      'Кнопка «Определить» на странице «Упаковать» делает то же самое и сама отмечает результат.'),
     // sCommand
     ('Command: ', 'Comando: ', 'Comando: ', 'Команда: '),
@@ -209,8 +212,8 @@ const
     ('Failed (ytool exit code %d): see the messages below.', 'Falló (ytool salió con código %d): mira los mensajes de abajo.',
      'Falhou (ytool saiu com código %d): veja as mensagens abaixo.', 'Ошибка (код выхода ytool %d): см. сообщения ниже.'),
     // sTicked
-    ('Ticked what helps this file (see below).', 'Marcado lo que sirve para este archivo (mira abajo).',
-     'Marcado o que ajuda neste arquivo (veja abaixo).', 'Отмечено то, что помогает этому файлу (см. ниже).'),
+    ('Ticked what helps this input (see below).', 'Marcado lo que sirve para esta entrada (mira abajo).',
+     'Marcado o que ajuda nesta entrada (veja abaixo).', 'Отмечено то, что помогает этому вводу (см. ниже).'),
     // sNothingHelps
     ('No codec makes this file smaller: it has nothing ytool can unpack.',
      'Ningún códec achica este archivo: no tiene nada que ytool pueda desempaquetar.',
@@ -219,13 +222,13 @@ const
     // sChooseFirst
     ('Choose a file first.', 'Primero elige un archivo.', 'Primeiro escolha um arquivo.', 'Сначала выберите файл.'),
     // sTickOne
-    ('Tick at least one codec, or press "Detect for this file".',
-     'Marca al menos un códec, o presiona "Detectar para este archivo".',
-     'Marque pelo menos um codec, ou clique em "Detectar para este arquivo".',
-     'Отметьте хотя бы один кодек или нажмите «Определить для этого файла».'),
+    ('Tick at least one codec, or press "Detect for this input".',
+     'Marca al menos un códec, o presiona "Detectar para esta entrada".',
+     'Marque pelo menos um codec, ou clique em "Detectar para esta entrada".',
+     'Отметьте хотя бы один кодек или нажмите «Определить для этого ввода».'),
     // sDetectFile
-    ('Detect works on a file: choose one above.', 'Detectar funciona con un archivo: elige uno arriba.',
-     'Detectar funciona com um arquivo: escolha um acima.', '«Определить» работает с файлом: выберите его выше.'),
+    ('Detect needs a file or folder: choose one above.', 'Detectar necesita un archivo o una carpeta: elige uno arriba.',
+     'Detectar precisa de um arquivo ou pasta: escolha um acima.', '«Определить» нужен файл или папка: выберите их выше.'),
     // sExists (path)
     ('%s already exists. Replace it?', '%s ya existe. ¿Reemplazarlo?', '%s já existe. Substituir?', '%s уже существует. Заменить?'),
     // sStillWorking

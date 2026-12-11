@@ -1,6 +1,6 @@
 unit PrecompAnalyze;
 
-// ytool analyze: which -m to use on a file, measured.
+// ytool analyze: which -m to use on a file or folder, measured.
 //
 // Each codec is tried in a precomp subprocess of its own (the precomp
 // pipeline assumes one run per process: a second Encode() in the same process
@@ -26,7 +26,7 @@ implementation
 
 const
   // Above this, the trials run on samples spread over the file instead of
-  // the whole of it (-full: the whole file).
+  // the whole of it (-full: the whole file or folder).
   SampleLimit: Int64 = 64 * 1024 * 1024;
   SampleSlices = 8;
   DefaultLevel = 3;
@@ -72,33 +72,149 @@ begin
       exit(Flags[I]);
 end;
 
-// SampleSlices pieces spread over the file, start and end included, written
-// one after another: streams anywhere in it get a chance, where the first
-// 64 MB alone (0.9.9b) only showed the start of an archive.
-function MakeSample(const Src: String; Total: Int64): String;
+// Bytes from Src to Dst, Count of them, read as they come: a folder's stream
+// gives a few bytes at a time (a name, a size) and cannot seek.
+procedure CopyBytes(Src, Dst: TStream; Count: Int64);
+const
+  N = 1 shl 20;
 var
-  InF, OutF: TFileStream;
-  Size, Slice, Pos: Int64;
-  I: Integer;
+  Buf: TBytes;
+  R: Integer;
+begin
+  SetLength(Buf, N);
+  while Count > 0 do
+  begin
+    R := Src.Read(Buf[0], Min(Count, N));
+    if R <= 0 then
+      raise EReadError.Create('analyze: the input ended before its size');
+    if Assigned(Dst) then
+      Dst.WriteBuffer(Buf[0], R);
+    Dec(Count, R);
+  end;
+end;
+
+// Where a container starts whose streams are found from a table in it
+// (0.9.9n): a piece of the sample starts there, or its codec gets no table
+// and finds nothing. TUNIC.tar (1.65 GB): none of the 8 pieces held the
+// start of its Unity bundle, and analyze said "no streams for: unity",
+// where -munity takes 85 MB off the whole game.
+const
+  AnchorSigs: array [0 .. 0] of AnsiString = ('UnityFS'#0);
+  AnchorNames: array [0 .. 0] of String = ('Unity bundle');
+  AnchorPieces = 4;
+  AnchorPiece = 8 * 1024 * 1024;
+  SigMax = 8;
+
+var
+  AnchorsFound: Integer;
+  AnchorKinds: String;
+
+// The input as one file: SampleSlices pieces spread over it, start and end
+// included, written one after another (streams anywhere in it get a chance,
+// where the first 64 MB alone, in 0.9.9b, only showed the start of an
+// archive), and up to AnchorPieces more where a container of AnchorSigs
+// starts; or, with Total = Size, all of it. A folder (0.9.9n) is read as
+// precomp reads it, each file's name and size before its data, and the
+// pieces are taken over all of that: the trials see what precomp would.
+// One pass, from start to end: a folder's stream cannot seek.
+function MakeSample(Src: TStream; Size, Total: Int64): String;
+const
+  N = 1 shl 20;
+var
+  OutF: TFileStream;
+  Buf: TBytes;
+  Slice, Abs, CopyTo, Stop: Int64;
+  Starts: array [0 .. SampleSlices - 1] of Int64;
+  NextStart, I, J, K, R, O: Integer;
+  Hit: Boolean;
 begin
   Result := WorkDir + 'sample.bin';
-  InF := TFileStream.Create(Src, fmOpenRead or fmShareDenyNone);
+  AnchorsFound := 0;
+  AnchorKinds := '';
+  OutF := TFileStream.Create(Result, fmCreate);
   try
-    OutF := TFileStream.Create(Result, fmCreate);
-    try
-      Size := InF.Size;
-      Slice := Total div SampleSlices;
-      for I := 0 to SampleSlices - 1 do
+    if Total >= Size then
+    begin
+      CopyBytes(Src, OutF, Size);
+      exit;
+    end;
+    Slice := Total div SampleSlices;
+    for I := 0 to SampleSlices - 1 do
+      Starts[I] := (Size - Slice) * I div (SampleSlices - 1);
+    NextStart := 0;
+    // bytes before Abs are read; a piece is copied up to CopyTo. The last
+    // SigMax - 1 bytes of a buffer are kept at the start of the next one,
+    // so a signature across two reads is found.
+    SetLength(Buf, N + SigMax);
+    Abs := 0;
+    CopyTo := 0;
+    K := 0;
+    while Abs < Size do
+    begin
+      R := Src.Read(Buf[K], Min(Int64(N), Size - Abs));
+      if R <= 0 then
+        raise EReadError.Create('analyze: the input ended before its size');
+      // Buf[0 .. K + R - 1] holds bytes Abs - K .. Abs + R - 1
+      O := 0;
+      while O < R do
       begin
-        Pos := (Size - Slice) * I div (SampleSlices - 1);
-        InF.Position := Pos;
-        OutF.CopyFrom(InF, Slice);
+        // where this buffer's next decision is: a planned piece, or a
+        // signature (searched from here on)
+        Stop := Abs + R;
+        if (NextStart < SampleSlices) and (Starts[NextStart] < Stop) then
+          Stop := Max(Starts[NextStart], Abs + O);
+        if CopyTo > Abs + O then
+        begin
+          J := Min(Int64(R - O), CopyTo - (Abs + O));
+          OutF.WriteBuffer(Buf[K + O], J);
+          Inc(O, J);
+          continue;
+        end;
+        if (NextStart < SampleSlices) and (Starts[NextStart] <= Abs + O) then
+        begin
+          CopyTo := Max(CopyTo, Starts[NextStart] + Slice);
+          Inc(NextStart);
+          continue;
+        end;
+        // a signature in Buf from the kept bytes on, before Stop
+        Hit := False;
+        if AnchorsFound < AnchorPieces then
+          for I := K + O - IfThen(O = 0, K, 0) to K + (Stop - Abs) - 1 do
+          begin
+            for J := Low(AnchorSigs) to High(AnchorSigs) do
+              if (I + Length(AnchorSigs[J]) <= K + R) and
+                CompareMem(@Buf[I], @AnchorSigs[J][1], Length(AnchorSigs[J]))
+              then
+              begin
+                Hit := True;
+                Inc(AnchorsFound);
+                if Pos(AnchorNames[J], AnchorKinds) = 0 then
+                  AnchorKinds := AnchorKinds + IfThen(AnchorKinds <> '',
+                    ', ', '') + AnchorNames[J];
+                // the piece starts at the signature: one in the bytes kept
+                // from the last read is written now, one further on is
+                // reached by skipping to it
+                if I < K + O then
+                  OutF.WriteBuffer(Buf[I], K + O - I)
+                else
+                  O := I - K;
+                CopyTo := Max(CopyTo, (Abs - K + I) + AnchorPiece);
+                break;
+              end;
+            if Hit then
+              break;
+          end;
+        if not Hit then
+          O := Stop - Abs;
       end;
-    finally
-      OutF.Free;
+      Inc(Abs, R);
+      // keep the end of what was read for the next search
+      J := Min(SigMax - 1, K + R);
+      Move(Buf[K + R - J], Buf[0], J);
+      K := J;
     end;
   finally
-    InF.Free;
+    OutF.Free;
   end;
 end;
 
@@ -296,25 +412,34 @@ var
   Only: TStringList;
   Trials, Final: TTrials;
   Base: TTrial;
-  Groups, Hints, Skipped, Silent: TStringList;
+  Groups, Hints, Skipped, Silent, Unrebuilt: TStringList;
   RealSize, InSize, BestSize: Int64;
   I, J, Jobs, Threads, Best, Level: Integer;
-  Sampled, Verbose: Boolean;
+  Sampled, Verbose, IsFolder: Boolean;
+  Folder: TDirInputStream;
+  Src: TFileStream;
+  FolderFiles: Integer;
   S, Combo, Restored: String;
   BestIdx: array of Integer;
 begin
-  if not FileExists(InputPath) then
-  begin
-    // 0.9.9k: a folder was "file not found"
-    if DirectoryExists(InputPath) then
-      raise Exception.CreateFmt('analyze takes one file, and %s is a folder: ' +
-        'give it one of the files in it', [InputPath]);
+  // 0.9.9n: a folder too ("analyze takes one file" in 0.9.9k to 0.9.9m)
+  IsFolder := DirectoryExists(InputPath);
+  if not(IsFolder or FileExists(InputPath)) then
     raise Exception.CreateFmt('file not found: %s', [InputPath]);
-  end;
-  RealSize := FileSize(InputPath);
+  Folder := nil;
+  if IsFolder then
+  begin
+    // "no files in ..." for an empty folder, as precomp says it
+    Folder := TDirInputStream.Create(InputPath);
+    RealSize := Folder.TotalSize;
+    FolderFiles := Folder.FileCount;
+  end
+  else
+    RealSize := FileSize(InputPath);
   if RealSize = 0 then
   begin
     WriteLine('Empty file, nothing to analyze.');
+    Folder.Free;
     exit;
   end;
   SelfExe := ExpandFileName(ParamStr(0));
@@ -336,6 +461,7 @@ begin
   Hints := TStringList.Create;
   Skipped := TStringList.Create;
   Silent := TStringList.Create;
+  Unrebuilt := TStringList.Create;
   // 0.9.9k: in Cleanup's list (a cancel deletes it), in the system's
   // temporary folder as before
   WorkDir := IncludeTrailingPathDelimiter(GetTempDir) + 'ytool_' +
@@ -361,10 +487,37 @@ begin
     end;
 
     Sampled := (RealSize > SampleLimit) and not HasFlag(Flags, '-full');
+    if IsFolder then
+      WriteLine(UIBold('analyze') + ' ' + ExtractFileName(
+        ExcludeTrailingPathDelimiter(ExpandFileName(InputPath))) +
+        Format(' (folder, %d files, %s)', [FolderFiles, UISize(RealSize)]))
+    else
+      WriteLine(UIBold('analyze') + ' ' + ExtractFileName(InputPath) + ' (' +
+        UISize(RealSize) + ')');
     if Sampled then
+      WriteLine(UIDim(Format('  %d pieces of %s from all over the ' +
+        IfThen(IsFolder, 'folder', 'file') + ' (-full: the whole ' +
+        IfThen(IsFolder, 'folder', 'file') + ', slower)', [SampleSlices,
+        UISize(SampleLimit div SampleSlices)])));
+    if IsFolder then
     begin
-      InputFile := MakeSample(InputPath, SampleLimit);
-      InSize := SampleLimit;
+      if RealSize > SampleLimit then
+        WriteLine(UIDim(Format('  copying the folder into one file to try ' +
+          'the codecs on (%s in %s)', [UISize(RealSize), GetTempDir])));
+      InputFile := MakeSample(Folder, RealSize, IfThen(Sampled, SampleLimit,
+        RealSize));
+      InSize := FileSize(InputFile);
+      FreeAndNil(Folder);
+    end
+    else if Sampled then
+    begin
+      Src := TFileStream.Create(InputPath, fmOpenRead or fmShareDenyNone);
+      try
+        InputFile := MakeSample(Src, RealSize, SampleLimit);
+      finally
+        Src.Free;
+      end;
+      InSize := FileSize(InputFile);
     end
     else
     begin
@@ -372,12 +525,9 @@ begin
       InSize := RealSize;
     end;
 
-    WriteLine(UIBold('analyze') + ' ' + ExtractFileName(InputPath) + ' (' +
-      UISize(RealSize) + ')');
-    if Sampled then
-      WriteLine(UIDim(Format('  %d pieces of %s from all over the file ' +
-        '(-full: the whole file, slower)', [SampleSlices,
-        UISize(SampleLimit div SampleSlices)])));
+    if AnchorsFound > 0 then
+      WriteLine(UIDim(Format('  and %d more where a %s starts (its table ' +
+        'is in it)', [AnchorsFound, AnchorKinds])));
     WriteLine(UIDim(Format('  each codec alone, then compressed with %s; ' +
       'compared with no codec at all', [LevelArg])));
     WriteLine('');
@@ -423,6 +573,18 @@ begin
           Silent.Add(Name);
           if not Verbose then
             continue;
+        end
+        else if (Processed = 0) and not Verbose then
+        begin
+          // 0.9.9n: a row of 0.0% each (TUNIC.tar: 9 of its 11 rows); in
+          // one line now, -v shows them as rows
+          Unrebuilt.Add(Format('%s (0 of %d)', [Name, Found]));
+          if (Found > Processed) and MatchStr(Method, ['zstd', 'lz4', 'lz4hc',
+            'lz4f']) then
+            Hints.Add(Format('%d of %d %s streams could not be rebuilt with ' +
+              'the usual settings: -b searches for theirs (ytool precomp ' +
+              '-m%s -b ...)', [Found - Processed, Found, Method, Method]));
+          continue;
         end;
         Row(Name, Format('%d / %d', [Processed, Found]), UISize(OutSize),
           Pct(OutSize, Base.OutSize), Format('%.1f s', [Seconds]));
@@ -435,7 +597,10 @@ begin
           Hints.Add(Format('%d of %d %s streams could not be rebuilt with ' +
             'the usual settings: -b searches for theirs (ytool precomp -m%s -b ...)',
             [Found - Processed, Found, Method, Method]));
-        if (Processed > 0) and (OutSize < Base.OutSize) then
+        // 0.9.9n: at least 0.1% smaller, or it only adds work (TUNIC.tar:
+        // preflate at "0.0%" went into the recommendation)
+        if (Processed > 0) and (OutSize < Base.OutSize - Base.OutSize div 1000)
+        then
         begin
           J := Groups.IndexOf(S);
           if J < 0 then
@@ -448,6 +613,9 @@ begin
             BestIdx[J] := I;
         end;
       end;
+    if Unrebuilt.Count > 0 then
+      WriteLine(UIDim('  found, none rebuilt: ' + StringReplace(
+        Trim(Unrebuilt.Text), sLineBreak, ', ', [rfReplaceAll])));
     if (Silent.Count > 0) and not Verbose then
       WriteLine(UIDim('  no streams for: ' + StringReplace(Trim(Silent.Text),
         sLineBreak, ' ', [rfReplaceAll])));
@@ -493,8 +661,9 @@ begin
         BestSize := Trials[BestIdx[I]].OutSize;
         S := Trials[BestIdx[I]].Method;
       end;
+    // a combination, or -dd, is worth it from 0.1% smaller on
     for I := Low(Final) to High(Final) do
-      if Final[I].Ok and (Final[I].OutSize < BestSize) then
+      if Final[I].Ok and (Final[I].OutSize < BestSize - BestSize div 1000) then
       begin
         BestSize := Final[I].OutSize;
         Best := I;
@@ -543,18 +712,21 @@ begin
     for I := Low(Final) to High(Final) do
       if Assigned(Final[I].Proc) then
         Final[I].Proc.Free;
+    Folder.Free;
     RemoveWorkDir;
     Only.Free;
     Groups.Free;
     Hints.Free;
     Skipped.Free;
     Silent.Free;
+    Unrebuilt.Free;
   end;
 end;
 
 procedure PrintHelp;
 begin
-  WriteLine(UIBold('analyze') + ' - which -m to use on a file, measured');
+  WriteLine(UIBold('analyze') + ' - which -m to use on a file or folder, ' +
+    'measured');
   WriteLine('');
   WriteLine('Usage: ytool analyze [options] input');
   WriteLine('');
@@ -562,15 +734,18 @@ begin
   WriteLine('  keep: the size after the final compressor (-l#) against no codec.');
   WriteLine('  Then the best codec of each kind together, with and without -dd,');
   WriteLine('  and recommends the smallest, after checking that it decodes back.');
-  WriteLine('  Writes nothing. Files over 64 MB: 8 pieces from all over the file.');
+  WriteLine('  Writes nothing. Over 64 MB: 8 pieces from all over the input.');
+  WriteLine('  A folder is tried as precomp reads it: all its files, one after');
+  WriteLine('  another.');
   HelpSection('Examples');
   WriteLine('  ytool analyze game.pak');
+  WriteLine('  ytool analyze GameFolder');
   WriteLine('  ytool analyze -mzlib+preflate+zstd -l9 -full game.pak');
   HelpSection('Options');
   HelpOption('-m<codecs>', 'only these codecs, joined with +');
   HelpOption('-l#', 'final compressor level to compare with, 1-10',
     DefaultLevel.ToString);
-  HelpOption('-full', 'the whole file, not samples');
+  HelpOption('-full', 'the whole file or folder, not samples');
   HelpOption('-t#', 'threads for each trial', 'a share of the CPUs');
   HelpOption('-v', 'also list the codecs that found no streams');
   WriteLine('');

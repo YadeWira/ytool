@@ -233,11 +233,11 @@ const
   // codec groups: what kind of data, and the codecs for it (ytool help precomp)
   GroupTitles: array[0..5] of TStr = (sGrpDeflate, sGrpJpeg, sGrpZstd, sGrpLzma, sGrpLzo, sGrpWav);
   GroupCodecs: array[0..5] of string = (
-    'zlib preflate libdeflate png', 'pja brunsli', 'zstd lz4 lz4hc lz4f',
+    'zlib preflate libdeflate png', 'pja brunsli', 'zstd lz4 lz4hc lz4f unity',
     'lzma lzip', 'lzo1x lzo1c lzo2a', 'flac wavpack');
   // a tooltip per codec, in the order of GroupCodecs
-  CodecHints: array[0..17] of TStr = (sHZlib, sHPreflate, sHLibdeflate, sHPng,
-    sHPja, sHBrunsli, sHZstd, sHLz4, sHLz4hc, sHLz4f, sHLzma, sHLzip,
+  CodecHints: array[0..18] of TStr = (sHZlib, sHPreflate, sHLibdeflate, sHPng,
+    sHPja, sHBrunsli, sHZstd, sHLz4, sHLz4hc, sHLz4f, sHUnity, sHLzma, sHLzip,
     sHLzo1x, sHLzo1c, sHLzo2a, sHFlac, sHWavpack, sHWavpack);
   // zpaq-std's algorithms for -zsp:ma: name:lowest:highest:default level
   // (as ZspAlgorithm in PrecompMain)
@@ -1038,7 +1038,8 @@ var
   Lb: TLabel;
   S: TPanel;
 begin
-  PathRow(Page, L(sInShort), AnIn, False, False, 5);
+  // 0.9.9n: analyze takes a folder too
+  PathRow(Page, L(sInShort), AnIn, True, False, 5);
   AnIn.TextHint := L(sAnIn);
   AnIn.OnChange := @AnyChange;
   S := Section(Page, L(sSecReport), alClient);
@@ -1999,6 +2000,8 @@ begin
     if D.Execute then
       if TYButton(Sender).Tag = 4 then
         UnOut.Text := D.FileName
+      else if TYButton(Sender).Tag = 5 then
+        AnIn.Text := D.FileName
       else
         PackIn.Text := D.FileName;
   finally
@@ -2037,7 +2040,7 @@ procedure TMainForm.DetectClick(Sender: TObject);
 begin
   if Job <> jkNone then
     exit;
-  if not FileExists(PackIn.Text) then
+  if not (FileExists(PackIn.Text) or DirectoryExists(PackIn.Text)) then
   begin
     MessageDlg(L(sDetectFile), mtInformation, [mbOK], 0);
     exit;

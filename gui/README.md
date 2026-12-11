@@ -17,7 +17,7 @@ stay light).
 
 - **Pack**: a file or folder in, a `.ytp` out, and three columns:
   - Codecs, grouped by the kind of data they handle, plus a field for more
-    (`kraken`, plugins). "Detect for this file" runs `ytool analyze` and
+    (`kraken`, plugins). "Detect for this input" runs `ytool analyze` and
     ticks what it recommends.
   - The result: final compression (fast-lzma2 with level, `x`, dictionary
     and overlap; zpaq-std by level and block, or one of its algorithms with
