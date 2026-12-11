@@ -16,6 +16,7 @@ unit PrecompAnalyze;
 interface
 
 uses
+  WinArgs, // ParamStr keeps accents and ñ on Windows (0.9.9n)
   Utils, Cleanup, CliUI, PrecompHelp,
   SysUtils, Classes, Process, Math, StrUtils;
 
@@ -501,7 +502,8 @@ begin
         UISize(SampleLimit div SampleSlices)])));
     if IsFolder then
     begin
-      if RealSize > SampleLimit then
+      // -full on a folder over 64 MB: all of it is copied
+      if (not Sampled) and (RealSize > SampleLimit) then
         WriteLine(UIDim(Format('  copying the folder into one file to try ' +
           'the codecs on (%s in %s)', [UISize(RealSize), GetTempDir])));
       InputFile := MakeSample(Folder, RealSize, IfThen(Sampled, SampleLimit,
