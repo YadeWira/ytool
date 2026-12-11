@@ -712,6 +712,48 @@ begin
   Result := False;
 end;
 
+// 0.9.9p: zpaq-std takes about k x its block per thread when it compresses
+// (its own figures, 2.22.1: level 0 2, 1-4 6, 5 13, -ma 7; plus ~20 MB).
+// On a machine with many cores and little memory -t50p ran it out of
+// memory (TUNIC, -zsp36 -t32: 14 GB). The thread count does not change its
+// output, so the threads are lowered to what fits in 70% of the free memory.
+function ZspThreads(const Level: String; Ma: Boolean; Threads: Integer): Integer;
+var
+  L, N, K: Integer;
+  Each, Free: Int64;
+begin
+  Result := Max(1, Threads);
+  L := Ord(Level[1]) - Ord('0');
+  if Length(Level) > 1 then
+    N := StrToIntDef(Copy(Level, 2, 2), 6)
+  else if L <= 1 then
+    N := 4
+  else
+    N := 6;
+  if Ma then
+    K := 7
+  else
+    case L of
+      0: K := 2;
+      5: K := 13;
+    else
+      K := 6;
+    end;
+  Each := Int64(K) shl (20 + N) + 20 shl 20;
+  Free := GetFreeSystemMemory;
+  if (Free <= 0) or (Result <= 1) then
+    exit;
+  if Int64(Result) * Each > Free * 7 div 10 then
+  begin
+    N := Max(1, Integer(Free * 7 div 10 div Each));
+    if (N < Result) and (IsLibrary = False) then
+      WriteLine(Format('note: -zsp with %d threads, not %d: each takes ' +
+        'about %s and %s is free (the output is the same)', [N, Result,
+        UISize(Each), UISize(Free)]));
+    Result := Min(Result, N);
+  end;
+end;
+
 procedure ParseDDNew(const ParamArg: TArray<string>; Encode: Boolean);
 var
   I, J, Method: Integer;
@@ -1273,7 +1315,8 @@ begin
       // GB alone; 4 runs at once failed); with 8 too, at times. 4 passed
       // every time (2.4 GB), at a cost: 62 s against 39 s with 32.
       ZSPARGS := Format('c -m%s%s -t%d', [S, IfThen(A <> '', ' -ma:' + A, ''),
-        {$IFDEF CPU32}Min(Options.Threads, 4){$ELSE}Options.Threads{$ENDIF}]);
+        ZspThreads(S, A <> '', {$IFDEF CPU32}Min(Options.Threads, 4)
+        {$ELSE}Options.Threads{$ENDIF})]);
       // 2.22.1: its progress, for the final stage's bar (same bytes)
       if ZpaqStdHasProgress then
         ZSPARGS := ZSPARGS + ' -progress';
