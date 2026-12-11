@@ -45,6 +45,32 @@ begin
     Result := '';
 end;
 
+{$IFDEF MSWINDOWS}
+// 0.9.9o: srep 4.02 takes file names in UTF-8 (its patch 50, the W API), in
+// any script; an older one reads them in the ANSI code page (AnsiPath).
+var
+  Known: Integer = -1;   // -1: not read yet; 0: ANSI code page; 1: UTF-8
+
+function LibTakesUtf8: Boolean;
+var
+  S: String;
+  I, Major, Minor: Integer;
+begin
+  if Known < 0 then
+  begin
+    Known := 0;
+    S := SrepLibVersion;
+    I := Pos('SREP ', S);
+    if (I > 0) and (Length(S) >= I + 8) and (S[I + 6] = '.') and
+      TryStrToInt(S[I + 5], Major) and
+      TryStrToInt(Copy(S, I + 7, 2), Minor) then
+      if (Major > 4) or ((Major = 4) and (Minor >= 2)) then
+        Known := 1;
+  end;
+  Result := Known = 1;
+end;
+{$ENDIF}
+
 function HasArg(const Args: TArray<String>; const Prefix: String): Boolean;
 var
   I: Integer;
@@ -182,7 +208,7 @@ begin
   for I := Low(Args) to High(Args) do
   begin
 {$IFDEF MSWINDOWS}
-    if Ascii(Args[I]) then
+    if Ascii(Args[I]) or LibTakesUtf8 then
       Ansi[I] := RawByteString(Args[I])
     else if (Args[I] <> '-') and not Args[I].StartsWith('-') then
       Ansi[I] := AnsiPath(Args[I])
