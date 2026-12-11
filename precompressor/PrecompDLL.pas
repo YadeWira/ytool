@@ -276,7 +276,7 @@ var
   NamesDataLeft: Integer;
 begin
   NamesList.Clear;
-  FileHandle := CreateFile(PChar(ImageName), GENERIC_READ, FILE_SHARE_READ, nil,
+  FileHandle := CreateFileW(PWideChar(UnicodeString(ImageName)), GENERIC_READ, FILE_SHARE_READ, nil,
     OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
   if FileHandle = INVALID_HANDLE_VALUE then
     exit;

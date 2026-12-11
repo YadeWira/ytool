@@ -3,6 +3,7 @@ unit ZSTDDLL;
 interface
 
 uses
+  WinArgs, // ParamStr keeps accents and ñ on Windows (0.9.9n)
   InitCode,
   Utils, LibImport,
 {$IFDEF MSWINDOWS}

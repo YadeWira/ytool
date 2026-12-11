@@ -1490,8 +1490,8 @@ begin
     LWorkDir := Pointer(WorkDir)
   else
     LWorkDir := Pointer(GetCurrentDir);
-  if CreateProcess(nil, PChar('"' + Executable + '" ' + CommandLine), nil, nil,
-    True, NORMAL_PRIORITY_CLASS, nil, LWorkDir, StartupInfo, ProcessInfo) then
+  if CreateProcessU('"' + Executable + '" ' + CommandLine, True,
+    NORMAL_PRIORITY_CLASS, nil, LWorkDir, StartupInfo, ProcessInfo) then
   begin
     CloseHandleEx(ProcessInfo.hThread);
     CloseHandleEx(hstdoutw);
@@ -1549,8 +1549,8 @@ begin
     LWorkDir := Pointer(WorkDir)
   else
     LWorkDir := Pointer(GetCurrentDir);
-  if CreateProcess(nil, PChar('"' + Executable + '" ' + CommandLine), nil, nil,
-    True, NORMAL_PRIORITY_CLASS, nil, LWorkDir, StartupInfo, ProcessInfo) then
+  if CreateProcessU('"' + Executable + '" ' + CommandLine, True,
+    NORMAL_PRIORITY_CLASS, nil, LWorkDir, StartupInfo, ProcessInfo) then
   begin
     CloseHandleEx(ProcessInfo.hThread);
     CloseHandleEx(hstdinr);
@@ -1625,8 +1625,8 @@ begin
     LWorkDir := Pointer(WorkDir)
   else
     LWorkDir := Pointer(GetCurrentDir);
-  if CreateProcess(nil, PChar('"' + Executable + '" ' + CommandLine), nil, nil,
-    True, NORMAL_PRIORITY_CLASS, nil, LWorkDir, StartupInfo, ProcessInfo) then
+  if CreateProcessU('"' + Executable + '" ' + CommandLine, True,
+    NORMAL_PRIORITY_CLASS, nil, LWorkDir, StartupInfo, ProcessInfo) then
   begin
     CloseHandleEx(ProcessInfo.hThread);
     CloseHandleEx(hstdinr);

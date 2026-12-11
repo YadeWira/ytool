@@ -5,6 +5,7 @@ unit Utils;
 interface
 
 uses
+  WinArgs, // ParamStr keeps accents and ñ on Windows (0.9.9n)
   Threading, Cleanup, SynCommons, lz4lib, ZSTDLib, fphttpclient,
 {$IFDEF MSWINDOWS}
   Windows,
@@ -649,6 +650,16 @@ function GetUsedSystemMemory: Int64;
 function GetTotalSystemMemory: Int64;
 
 function FileSize(const AFileName: string): Int64;
+{$IFDEF MSWINDOWS}
+// 0.9.9n: CreateProcess with the command line and folder in UTF-8, as every
+// name here is (see WinArgs): the ANSI one turned an accent or ñ in a path
+// (srep.exe's folder, a temporary file under C:\Users\Sebastián) into
+// another name. StartupInfo is the ANSI record: the wide one has the same
+// layout, and its strings are not used here.
+function CreateProcessU(const CmdLine: String; Inherit: BOOL; Flags: DWORD;
+  Env: Pointer; WorkDir: PChar; var SI: TStartupInfo;
+  var PI: TProcessInformation): BOOL;
+{$ENDIF}
 function GetFileList(const APath: TArray<string>; SubDir: Boolean = True)
   : TArray<string>;
 procedure FileReadBuffer(Handle: THandle; var Buffer; Count: NativeInt);
@@ -1017,12 +1028,17 @@ end;
 
 function GetModuleName: string;
 {$IFDEF MSWINDOWS}
+// 0.9.9n: the wide one, in UTF-8 like every name here (see WinArgs): the
+// ANSI one gave "?" for an accent or ñ in ytool's folder, and the plugins
+// next to it were not found
 var
-  szFileName: array [0 .. MAX_PATH] of char;
+  szFileName: array [0 .. 32767] of WideChar;
+  N: DWORD;
+  W: UnicodeString;
 begin
-  FillChar(szFileName, sizeof(szFileName), #0);
-  GetModuleFileName(hInstance, szFileName, MAX_PATH);
-  Result := szFileName;
+  N := GetModuleFileNameW(hInstance, @szFileName[0], Length(szFileName));
+  SetString(W, PWideChar(@szFileName[0]), N);
+  Result := UTF8Encode(W);
 end;
 {$ELSE}
 begin
@@ -2825,8 +2841,8 @@ begin
     LWorkDir := Pointer(FWorkDir)
   else
     LWorkDir := Pointer(GetCurrentDir);
-  if CreateProcess(nil, PChar('"' + FExecutable + '" ' + FCommandLine), nil,
-    nil, True, 0, EnvPtr, LWorkDir, StartupInfo, FProcessInfo) then
+  if CreateProcessU('"' + FExecutable + '" ' + FCommandLine, True, 0, EnvPtr,
+    LWorkDir, StartupInfo, FProcessInfo) then
   begin
     CloseHandleEx(FProcessInfo.hThread);
     CloseHandleEx(FStdinr);
@@ -5429,12 +5445,34 @@ end;
 {$ENDIF}
 
 {$IFDEF MSWINDOWS}
+function CreateProcessU(const CmdLine: String; Inherit: BOOL; Flags: DWORD;
+  Env: Pointer; WorkDir: PChar; var SI: TStartupInfo;
+  var PI: TProcessInformation): BOOL;
+var
+  C, D: UnicodeString;
+  PD: PWideChar;
+begin
+  // CreateProcessW may write into the command line: a copy of its own
+  C := UnicodeString(CmdLine);
+  UniqueString(C);
+  PD := nil;
+  if WorkDir <> nil then
+  begin
+    D := UnicodeString(String(WorkDir));
+    PD := PWideChar(D);
+  end;
+  Result := CreateProcessW(nil, PWideChar(C), nil, nil, Inherit, Flags, Env,
+    PD, PStartupInfoW(@SI)^, PI);
+end;
+
 function FileSize(const AFileName: string): Int64;
 var
   AttributeData: TWin32FileAttributeData;
 begin
-  if GetFileAttributesEx(PChar(AFileName), GetFileExInfoStandard, @AttributeData)
-  then
+  // 0.9.9n: the wide one (the ANSI one read a UTF-8 name as another, and a
+  // file in a folder with an ñ was 0 bytes long)
+  if GetFileAttributesExW(PWideChar(UnicodeString(AFileName)),
+    GetFileExInfoStandard, @AttributeData) then
   begin
     Int64Rec(Result).Lo := AttributeData.nFileSizeLow;
     Int64Rec(Result).Hi := AttributeData.nFileSizeHigh;
@@ -5585,8 +5623,8 @@ begin
     LWorkDir := Pointer(WorkDir)
   else
     LWorkDir := Pointer(GetCurrentDir);
-  if CreateProcess(nil, PChar('"' + Executable + '" ' + CommandLine), nil, nil,
-    False, 0, nil, LWorkDir, StartupInfo, ProcessInfo) then
+  if CreateProcessU('"' + Executable + '" ' + CommandLine, False, 0, nil,
+    LWorkDir, StartupInfo, ProcessInfo) then
   begin
     CloseHandleEx(ProcessInfo.hThread);
     WaitForSingleObject(ProcessInfo.hProcess, INFINITE);
@@ -5625,8 +5663,8 @@ begin
     LWorkDir := Pointer(WorkDir)
   else
     LWorkDir := Pointer(GetCurrentDir);
-  if CreateProcess(nil, PChar('"' + Executable + '" ' + CommandLine), nil, nil,
-    True, 0, nil, LWorkDir, StartupInfo, ProcessInfo) then
+  if CreateProcessU('"' + Executable + '" ' + CommandLine, True, 0, nil,
+    LWorkDir, StartupInfo, ProcessInfo) then
   begin
     CloseHandleEx(ProcessInfo.hThread);
     CloseHandleEx(hstdinr);
@@ -5678,8 +5716,8 @@ begin
     LWorkDir := Pointer(WorkDir)
   else
     LWorkDir := Pointer(GetCurrentDir);
-  if CreateProcess(nil, PChar('"' + Executable + '" ' + CommandLine), nil, nil,
-    True, 0, nil, LWorkDir, StartupInfo, ProcessInfo) then
+  if CreateProcessU('"' + Executable + '" ' + CommandLine, True, 0, nil,
+    LWorkDir, StartupInfo, ProcessInfo) then
   begin
     CloseHandleEx(ProcessInfo.hThread);
     CloseHandleEx(hstdinr);
@@ -5736,8 +5774,8 @@ begin
     LWorkDir := Pointer(WorkDir)
   else
     LWorkDir := Pointer(GetCurrentDir);
-  if CreateProcess(nil, PChar('"' + Executable + '" ' + CommandLine), nil, nil,
-    True, 0, nil, LWorkDir, StartupInfo, ProcessInfo) then
+  if CreateProcessU('"' + Executable + '" ' + CommandLine, True, 0, nil,
+    LWorkDir, StartupInfo, ProcessInfo) then
   begin
     CloseHandleEx(ProcessInfo.hThread);
     CloseHandleEx(hstdoutw);
@@ -5807,8 +5845,8 @@ begin
     LWorkDir := Pointer(WorkDir)
   else
     LWorkDir := Pointer(GetCurrentDir);
-  if CreateProcess(nil, PChar('"' + Executable + '" ' + CommandLine), nil, nil,
-    True, 0, nil, LWorkDir, StartupInfo, ProcessInfo) then
+  if CreateProcessU('"' + Executable + '" ' + CommandLine, True, 0, nil,
+    LWorkDir, StartupInfo, ProcessInfo) then
   begin
     CloseHandleEx(ProcessInfo.hThread);
     CloseHandleEx(hstdinr);
@@ -5886,8 +5924,8 @@ begin
     LWorkDir := Pointer(WorkDir)
   else
     LWorkDir := Pointer(GetCurrentDir);
-  if CreateProcess(nil, PChar('"' + Executable + '" ' + CommandLine), nil, nil,
-    True, 0, nil, LWorkDir, StartupInfo, ProcessInfo) then
+  if CreateProcessU('"' + Executable + '" ' + CommandLine, True, 0, nil,
+    LWorkDir, StartupInfo, ProcessInfo) then
   begin
     CloseHandleEx(ProcessInfo.hThread);
     CloseHandleEx(hstdinr);

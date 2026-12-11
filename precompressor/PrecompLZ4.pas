@@ -3,6 +3,7 @@ unit PrecompLZ4;
 interface
 
 uses
+  WinArgs, // ParamStr keeps accents and ñ on Windows (0.9.9n)
   LZ4DLL,
   lz4,
   lz4legacy,

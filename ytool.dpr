@@ -40,6 +40,7 @@ uses
 {$ENDIF}
   StdErrGuard in 'common\StdErrGuard.pas', // a closed stderr becomes the null device (FreeArc)
   SysUtils,
+  WinArgs in 'compat\WinArgs.pas', // ParamStr keeps accents and ñ on Windows (0.9.9n)
   StrUtils,
   Classes,
   Types,

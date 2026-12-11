@@ -209,8 +209,8 @@ begin
       StartupInfo.hStdOutput := hstdoutw;
       StartupInfo.hStdError := 0;
       ZeroMemory(@ProcessInfo, SizeOf(ProcessInfo));
-      if CreateProcess(nil, PChar('"' + FExecutable + '" ' + FCommandLine), nil,
-        nil, True, NORMAL_PRIORITY_CLASS, nil, PChar(FWorkDir), StartupInfo,
+      if CreateProcessU('"' + FExecutable + '" ' + FCommandLine, True,
+        NORMAL_PRIORITY_CLASS, nil, PChar(FWorkDir), StartupInfo,
         ProcessInfo) then
       begin
         CloseHandleEx(ProcessInfo.hThread);
