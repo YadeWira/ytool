@@ -25,23 +25,26 @@ procedure RunAnalyze(const InputPath: String; const Flags: TArray<String>);
 
 implementation
 
-{$IFDEF MSWINDOWS}
-uses
-  Windows;
-{$ELSE}
+{$IFNDEF MSWINDOWS}
 uses
   BaseUnix, Unix;
+{$ENDIF}
+
+{$IFDEF MSWINDOWS}
+// declared here: the Windows unit would hide SysUtils' DeleteFile/FindClose
+function GetDiskFreeSpaceExW(Dir: PWideChar; Avail, Total, Free: PQWord)
+  : LongBool; stdcall; external 'kernel32.dll';
 {$ENDIF}
 
 // 0.9.9p: free bytes where Path is, -1 if not known
 function FreeBytes(const Path: String): Int64;
 {$IFDEF MSWINDOWS}
 var
-  Avail, Total, Free: ULARGE_INTEGER;
+  Avail, Total, Free: QWord;
 begin
   if GetDiskFreeSpaceExW(PWideChar(UnicodeString(Path)), @Avail, @Total, @Free)
   then
-    Result := Int64(Avail.QuadPart)
+    Result := Int64(Avail)
   else
     Result := -1;
 end;
