@@ -3311,11 +3311,10 @@ end;
 // zpaq-std 2.22.2 or later takes -mem<MiB>: fewer threads than -t when they
 // would not fit (same bytes). ytool gives it 70% of the free memory; in 32
 // bits zpaq-std shares ytool's address space, so no more than 1.5 GB.
-// Decoding (DThreads > 0): 2.22.2 decodes the first block alone with -mem
-// before it starts the others, which doubled the time when there were fewer
-// blocks than threads (300 MB, -zsp36 -t16: 52 s, 28 s without), so it is
-// passed only when each thread would get under 1 GB (the default blocks take
-// up to 832 MB a thread at -zsp5).
+// Decoding (DThreads > 0) only from 2.22.3: 2.22.2 decoded the first block
+// alone with -mem before it started the others, which doubled the time when
+// there were fewer blocks than threads (300 MB, -zsp36 -t16: 52 s, 28 s
+// without); 2.22.3 reads that block's header instead.
 function ZspMemArg(DThreads: Integer): String;
 var
   Free: Int64;
@@ -3330,7 +3329,7 @@ begin
   {$IFDEF CPU32}
   Free := Min(Free, 1536);
   {$ENDIF}
-  if (DThreads > 0) and (Free div DThreads >= 1024) then
+  if (DThreads > 0) and (ZpaqStdVer < 2022003) and (Free div DThreads >= 1024) then
     exit;
   Result := Format(' -mem%d', [EnsureRange(Free, 64, 9999999)]);
 end;
