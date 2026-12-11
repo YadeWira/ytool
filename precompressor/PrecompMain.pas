@@ -157,6 +157,7 @@ procedure DecChunk(Input, Output: TStream; Index, Depth: Integer); forward;
 procedure SrepCheckVersion; forward;
 procedure OsrepCheckVersion; forward;
 function ZpaqStdHasProgress: Boolean; forward;
+function ZspMemArg(DThreads: Integer = 0): String; forward;
 
 var
   SrepVer: Integer = -1;   // srep 4.01 = 401, once SrepCheckVersion read it
@@ -1320,6 +1321,8 @@ begin
       // 2.22.1: its progress, for the final stage's bar (same bytes)
       if ZpaqStdHasProgress then
         ZSPARGS := ZSPARGS + ' -progress';
+      // 2.22.2: its own count of the threads that fit (the note above stays)
+      ZSPARGS := ZSPARGS + ZspMemArg;
       COMPRESS := 3;
     end
     else if (COMPRESS = 1) and (EXTCOMP <> '') then
@@ -3280,24 +3283,56 @@ begin
   end;
 end;
 
-// zpaq-std 2.22.1 or later: it takes -progress
-function ZpaqStdHasProgress: Boolean;
+// zpaq-std's version as 2022001 for 2.22.1 (0 if unknown)
+function ZpaqStdVer: Integer;
 var
   W: TArray<String>;
-  I, V: Integer;
+  I: Integer;
   S: String;
 begin
-  Result := False;
+  Result := 0;
   for S in ZpaqStdVersion.Split([' ', '(', ')', ',']) do
   begin
     W := S.Split(['.']);
     if (Length(W) <> 3) or (StrToIntDef(W[0], -1) < 0) then
       continue;
-    V := 0;
     for I := 0 to 2 do
-      V := V * 1000 + StrToIntDef(W[I], 0);
-    exit(V >= 2022001);
+      Result := Result * 1000 + StrToIntDef(W[I], 0);
+    exit;
   end;
+end;
+
+// zpaq-std 2.22.1 or later: it takes -progress
+function ZpaqStdHasProgress: Boolean;
+begin
+  Result := ZpaqStdVer >= 2022001;
+end;
+
+// zpaq-std 2.22.2 or later takes -mem<MiB>: fewer threads than -t when they
+// would not fit (same bytes). ytool gives it 70% of the free memory; in 32
+// bits zpaq-std shares ytool's address space, so no more than 1.5 GB.
+// Decoding (DThreads > 0): 2.22.2 decodes the first block alone with -mem
+// before it starts the others, which doubled the time when there were fewer
+// blocks than threads (300 MB, -zsp36 -t16: 52 s, 28 s without), so it is
+// passed only when each thread would get under 1 GB (the default blocks take
+// up to 832 MB a thread at -zsp5).
+function ZspMemArg(DThreads: Integer): String;
+var
+  Free: Int64;
+begin
+  Result := '';
+  if ZpaqStdVer < 2022002 then
+    exit;
+  Free := GetFreeSystemMemory;
+  if Free <= 0 then
+    exit;
+  Free := Free * 7 div 10 shr 20;
+  {$IFDEF CPU32}
+  Free := Min(Free, 1536);
+  {$ENDIF}
+  if (DThreads > 0) and (Free div DThreads >= 1024) then
+    exit;
+  Result := Format(' -mem%d', [EnsureRange(Free, 64, 9999999)]);
 end;
 
 // "OSREP:  45 %  3.2 s" or "OSREP: 123 -> 100 bytes (...)": not a failure
@@ -5820,7 +5855,7 @@ begin
         raise Exception.CreateFmt('this file was compressed with -zsp (zpaq-std), ' +
           'whose library %s is not next to ytool', [ZPAQSTD_LIB]);
       LInput := TProcessStream.Create(ZPAQSTD_EXE,
-        Format('d -t%d', [Options.DThreads]), GetCurrentDir, Input);
+        Format('d -t%d', [Options.DThreads]) + ZspMemArg(Options.DThreads), GetCurrentDir, Input);
       TProcessStream(LInput).Execute;
     end
     else

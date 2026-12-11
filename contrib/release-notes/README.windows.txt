@@ -10,7 +10,7 @@ ytool.exe            el programa (precomp, decode, extract, erase, execute, find
                      (-mzstd), fast-lzma2 1.2.0 (compresion final, -l#), FLAC (-mflac),
                      WavPack (-mwavpack), PJA 0.9.15 (JPEG, JPEG-LS, JPEG 2000: -mpja),
                      y las DLL de preflate (-mpreflate, -mpng), brunsli (-mbrunsli) y
-                     zpaq-std 2.22.1 sin bzip3 (compresion final -zsp), comprimidas:
+                     zpaq-std 2.22.2 sin bzip3 (compresion final -zsp), comprimidas:
                      al usarlas las escribe en un temporal que borra al salir
 ytool-gui.exe        una ventana para ytool: empaquetar, desempaquetar, analizar y las
                      herramientas; en inglés, español, portugués o ruso

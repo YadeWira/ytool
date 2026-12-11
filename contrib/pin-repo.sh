@@ -361,19 +361,20 @@ TC
 # 2.22.0 against 2.21.0 (Linux, Windows 10 and 7; full and -plugins builds).
 # 2.22.1 adds -progress (the final stage's bar, 0.9.9m); without it the same
 # bytes and API as 2.22.0.
-ZPAQSTD_VER="2.22.1"
+# 2.22.2 adds -mem<MiB> (threads by memory, c and d; same bytes).
+ZPAQSTD_VER="2.22.2"
 fetch_zpaqstd() {
   local plat="$1" dest="$2" lic="$3" var="${4:-}" sha sfx=""
   [ "$var" = nobzip3 ] && sfx="-nobzip3"
   case "$plat$sfx" in
-    linux-x64)           sha=e76fd8a7e2f108826a607f9f0b84919c7113fd0213b6e6ada657dec87abfe694 ;;
-    linux-x86)           sha=73819b7b194c5c7cebfc15a7d3000d258939a793ec321f539842ed4006d1e77d ;;
-    windows-x64)         sha=17c2560041f24c2dacd74eac3bfa7948f56d7606809bab97d852457ee0324c89 ;;
-    windows-x86)         sha=a08cd32a4d48d58a930a78592a36d979c72b882380d7eec856560a5966f44cef ;;
-    linux-x64-nobzip3)   sha=fc506b766f0d1c0466f28a074f0224ff3954c644c2667cae54c8dda13359efa7 ;;
-    linux-x86-nobzip3)   sha=9b3e6cd8993bc05e05b157db3ca551dadf82a83cbe537247c3953df4003e4349 ;;
-    windows-x64-nobzip3) sha=dd8ae87ca572f90615985a4922c43f062fa17861fc6d6e0c4df552afaed103f4 ;;
-    windows-x86-nobzip3) sha=4426a289dae466439695752cb9d5a74c495496d45fab99e5836ede06d2312299 ;;
+    linux-x64)           sha=b37233df3fdb0510db9c2fb9585032351737a18d582b789cffb2ec733832e448 ;;
+    linux-x86)           sha=ea409f4fa201e14b785e39af30dfe9abfa1c0021775fe0e2559cf85e2cccc3a7 ;;
+    windows-x64)         sha=2a8f8ad02b1f551ea6548ae592bafb0dd65b1c05f82120da428ceae668c5a5b0 ;;
+    windows-x86)         sha=fdd801773edc395df1a7619aa363b5afde3fe077f66b4dd47d5322524e1e1b61 ;;
+    linux-x64-nobzip3)   sha=ccc32d113893bc356d2a2737949be0f96e448d45eec864536f5ada88ac5019e3 ;;
+    linux-x86-nobzip3)   sha=09b15d8a2251edccd980a02689a487186b4059616cf52e9dcd2c3ea1a712894f ;;
+    windows-x64-nobzip3) sha=f3dfdee673ea8949c739553ec5d0b570836c2e31c830e2d608e736a18ea5bc82 ;;
+    windows-x86-nobzip3) sha=6e9b91f76d97f071ef2e6478ca56c82735c6b060abe72ec8660514b240d981db ;;
     *) echo "   (zpaq-std: unknown platform $plat$sfx)"; return 1 ;;
   esac
   local name="zpaq-std-v${ZPAQSTD_VER}-${plat}-lib${sfx}"
