@@ -3463,7 +3463,7 @@ begin
 end;
 
 // Encode command line, after the executable. Input is '-' (stdin) or a
-// quoted path; output is stdout. srep: -m<N>f, -sp, -temp= (stdin only).
+// file's whole name (quoted here); output is stdout. srep: -m<N>f, -sp, -temp= (stdin only).
 // OSREP: its default method (-m6) unless -osp names one, --seed from -seed.
 function DDEncodeArgs(Index, Threads: Integer; const Input: String): String;
 begin
@@ -3478,7 +3478,8 @@ begin
     // osrep 0.0.18 runs -m6 on up to 8 threads; more barely changes the time
     // and costs memory (measured by osrep on 1 GB of ytool's output)
     // 0.9.9m: -v2, its progress on stderr (TDDErrStream), for ytool's line
-    Result := Result + ' -v2 -t' + Min(Threads, 8).ToString + ' ' + Input + ' -';
+    Result := Result + ' -v2 -t' + Min(Threads, 8).ToString + ' ' +
+      IfThen(Input = '-', '-', '"' + Input + '"') + ' -';
   end
   else
   begin
@@ -3486,10 +3487,18 @@ begin
     // -temp= one per worker, in this run's own directory (SrepDir):
     // future-LZ re-reads its input, so compressing from stdin keeps a copy,
     // named srep-data.tmp in the working directory unless told otherwise.
+    // 0.9.9n: names relative to SrepDir, where srep starts (the library
+    // makes them whole again, SrepLibDLL): srep is a C program and takes its
+    // arguments in the ANSI code page, and "salida 日本\ytool_..-dd.tmp" or,
+    // for the library, any accent was a file it could not open. Relative to
+    // SrepDir they are plain ASCII: "..\ytool_..-dd.tmp", "srep0.tmp".
     if Input = '-' then
-      Result := Result + ' "-temp=' + SrepDir + 'srep' + Index.ToString +
-        '.tmp"';
-    Result := Result + ' -t' + Threads.ToString + ' ' + Input + ' -';
+      Result := Result + ' "-temp=srep' + Index.ToString + '.tmp"';
+    if Input = '-' then
+      Result := Result + ' -t' + Threads.ToString + ' - -'
+    else
+      Result := Result + ' -t' + Threads.ToString + ' "' +
+        ExtractRelativePath(SrepDir, Input) + '" -';
   end;
 end;
 
@@ -4111,7 +4120,7 @@ begin
           // S is relative to the user's directory; srep starts in SrepDir.
           SrepProc := TProcessStream.Create(ExpandPath(PluginsPath + DDExe,
             True), DDEncodeArgs(Index, Max(1, Length(Tasks) div
-            AtomicIncrement(OsrepActive)), '"' + ExpandFileName(S) + '"'),
+            AtomicIncrement(OsrepActive)), ExpandFileName(S)),
             SrepDir, nil, Output, ErrStream, SrepSeedEnv);
           try
             try

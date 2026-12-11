@@ -16,6 +16,9 @@ uses
 {$IFDEF UNIX}
   BaseUnix,
 {$ENDIF}
+{$IFDEF MSWINDOWS}
+  Windows,
+{$ENDIF}
   SysUtils;
 
 var
@@ -52,11 +55,91 @@ begin
       exit(True);
 end;
 
+{$IFDEF MSWINDOWS}
+// S in the ANSI code page, the one srep (a C program) reads its arguments
+// in, or False when a character of S is not in it.
+function ToAnsi(const S: String; out A: RawByteString): Boolean;
+var
+  W: UnicodeString;
+  N: Integer;
+  Lossy: BOOL;
+begin
+  W := UnicodeString(S);
+  A := '';
+  Result := True;
+  if W = '' then
+    exit;
+  Lossy := False;
+  N := WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, PWideChar(W),
+    Length(W), nil, 0, nil, @Lossy);
+  SetLength(A, N);
+  if N > 0 then
+    WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, PWideChar(W), Length(W),
+      PAnsiChar(A), N, nil, @Lossy);
+  Result := (N > 0) and not Lossy;
+end;
+
+function Ascii(const S: String): Boolean;
+var
+  I: Integer;
+begin
+  for I := 1 to Length(S) do
+    if Ord(S[I]) > 127 then
+      exit(False);
+  Result := True;
+end;
+
+// 0.9.9n: a file name srep can open. The library runs in ytool's process, so
+// a name is whole (WorkDir + what the program got relative to it); srep
+// reads it in the ANSI code page: an accent or ñ from ytool's UTF-8, or any
+// character outside that code page, was a file it could not open. In order:
+// the ANSI code page (accents, ñ), relative to the current folder when that
+// is plain ASCII, the folder's short 8.3 name (when the volume keeps them).
+function AnsiPath(const Path: String): RawByteString;
+var
+  Rel, Dir: String;
+  Buf: array [0 .. 32767] of WideChar;
+  N: DWORD;
+  Short: UnicodeString;
+begin
+  if ToAnsi(Path, Result) then
+    exit;
+  Rel := ExtractRelativePath(IncludeTrailingPathDelimiter(GetCurrentDir),
+    Path);
+  if Ascii(Rel) and (Rel <> '') and (Rel[1] <> PathDelim) and
+    (Pos(':', Rel) = 0) then
+    exit(RawByteString(Rel));
+  Dir := ExtractFileDir(Path);
+  N := GetShortPathNameW(PWideChar(UnicodeString(Dir)), @Buf[0], Length(Buf));
+  if (N > 0) and (N < DWORD(Length(Buf))) then
+  begin
+    SetString(Short, PWideChar(@Buf[0]), N);
+    if ToAnsi(UTF8Encode(Short) + PathDelim + ExtractFileName(Path), Result)
+    then
+      exit;
+  end;
+  // srep says it cannot open it
+  ToAnsi(Path, Result);
+end;
+{$ENDIF}
+
+function IsAbsolutePath(const P: String): Boolean;
+begin
+{$IFDEF MSWINDOWS}
+  Result := ((Length(P) >= 2) and (P[2] = ':')) or P.StartsWith('\') or
+    P.StartsWith('/');
+{$ELSE}
+  Result := P.StartsWith('/');
+{$ENDIF}
+end;
+
 function Run(const CommandLine, WorkDir: String;
   const Environment: TStringArray; InH, OutH, ErrH: THandle): Integer;
 var
   Args: TArray<String>;
-  Ansi: TArray<AnsiString>;
+  // RawByteString: bytes in the ANSI code page stay as they are (an
+  // AnsiString would turn them back into UTF-8)
+  Ansi: TArray<RawByteString>;
   Argv: TArray<PAnsiChar>;
   Dir, S: String;
   I, N: Integer;
@@ -84,11 +167,33 @@ begin
     if (IndexStr('-d', Args) >= 0) and not HasArg(Args, '-temp=') then
       Insert('-temp=' + Dir + 'srep-lib-data' + N.ToString + '.tmp', Args, 1);
   end;
+  // 0.9.9n: the program got its files relative to WorkDir, where it
+  // started (PrecompMain, DDEncodeArgs): here they are made whole again
+  if WorkDir <> '' then
+    for I := 1 to High(Args) do
+      if (Args[I] <> '-') and not Args[I].StartsWith('-') and
+        not IsAbsolutePath(Args[I]) then
+        Args[I] := ExpandFileName(Dir + Args[I])
+      else if Args[I].StartsWith('-temp=') and
+        not IsAbsolutePath(Args[I].Substring(6)) then
+        Args[I] := '-temp=' + ExpandFileName(Dir + Args[I].Substring(6));
   SetLength(Ansi, Length(Args));
   SetLength(Argv, Length(Args) + 1);
   for I := Low(Args) to High(Args) do
   begin
-    Ansi[I] := AnsiString(Args[I]);
+{$IFDEF MSWINDOWS}
+    if Ascii(Args[I]) then
+      Ansi[I] := RawByteString(Args[I])
+    else if (Args[I] <> '-') and not Args[I].StartsWith('-') then
+      Ansi[I] := AnsiPath(Args[I])
+    else if Pos('=', Args[I]) > 0 then
+      Ansi[I] := RawByteString(Copy(Args[I], 1, Pos('=', Args[I]))) +
+        AnsiPath(Copy(Args[I], Pos('=', Args[I]) + 1, MaxInt))
+    else
+      ToAnsi(Args[I], Ansi[I]);
+{$ELSE}
+    Ansi[I] := RawByteString(Args[I]);
+{$ENDIF}
     Argv[I] := PAnsiChar(Ansi[I]);
   end;
   Argv[Length(Args)] := nil;
