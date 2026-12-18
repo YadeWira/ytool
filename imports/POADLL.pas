@@ -3,16 +3,18 @@ unit POADLL;
 // 0.9.9r: POA (github.com/YadeWira/POA, MIT), the recompressor of Ogg
 // Vorbis, for -mfsb: its two calls for Vorbis packets without Ogg
 // (poa_vorbis_compress / poa_vorbis_decompress, pas/lib/poa.h), which take
-// the sounds of FMOD's FSB5 banks. Loaded from next to ytool (libpoa.so,
-// poa.dll); each call runs in one thread and keeps its own model (about
-// 90 MB), so ytool's threads may call it at once.
+// the sounds of FMOD's FSB5 banks. Each call runs in one thread and keeps
+// its own model (about 90 MB), so ytool's threads may call it at once.
+// The full build carries POA 0.1.0's library inside (EmbeddedLib, resource
+// YPOA, contrib/build-embedded.sh), loaded the first time a sound needs it;
+// ytool-plugins loads it from next to ytool (libpoa.so, poa.dll).
 
 interface
 
 uses
   InitCode,
   Utils, LibImport,
-  SysUtils;
+  SysUtils{$IFNDEF YTOOL_PLUGINS}, EmbeddedLib{$ENDIF};
 
 const
 {$IFDEF MSWINDOWS}
@@ -33,25 +35,52 @@ var
     count: PNativeUInt; max_size: NativeUInt; threads: Integer): Integer cdecl;
   poa_free: procedure(p: Pointer)cdecl;
 
+  // the library is there (in the full build: inside, not loaded yet)
   DLLLoaded: Boolean = False;
+
+// loads the library inside the first time (safe from several threads); true
+// when its calls can be made
+function Bind: Boolean;
 
 implementation
 
 var
   Lib: TLibImport;
+{$IFNDEF YTOOL_PLUGINS}
+  E: TEmbeddedLib;
+{$ENDIF}
+  Bound: Boolean = False;
+
+procedure Take(L: TLibImport);
+begin
+  @poa_vorbis_compress := L.GetProcAddr('poa_vorbis_compress');
+  @poa_vorbis_decompress := L.GetProcAddr('poa_vorbis_decompress');
+  @poa_free := L.GetProcAddr('poa_free');
+  Bound := Assigned(poa_vorbis_compress) and
+    Assigned(poa_vorbis_decompress) and Assigned(poa_free);
+end;
+
+function Bind: Boolean;
+begin
+{$IFNDEF YTOOL_PLUGINS}
+  if not Bound and E.Ensure then
+    Take(E.Lib);
+{$ENDIF}
+  Result := Bound;
+end;
 
 procedure Init;
 begin
   Lib := TLibImport.Create;
+{$IFDEF YTOOL_PLUGINS}
   Lib.LoadLib(ExpandPath(PluginsPath + POA_LIB, True));
   if Lib.Loaded then
-  begin
-    @poa_vorbis_compress := Lib.GetProcAddr('poa_vorbis_compress');
-    @poa_vorbis_decompress := Lib.GetProcAddr('poa_vorbis_decompress');
-    @poa_free := Lib.GetProcAddr('poa_free');
-    DLLLoaded := Assigned(poa_vorbis_compress) and
-      Assigned(poa_vorbis_decompress) and Assigned(poa_free);
-  end;
+    Take(Lib);
+  DLLLoaded := Bound;
+{$ELSE}
+  E := TEmbeddedLib.Create('YPOA');
+  DLLLoaded := E.Present;
+{$ENDIF}
 end;
 
 initialization
@@ -61,5 +90,8 @@ Init;
 finalization
 
 Lib.Free;
+{$IFNDEF YTOOL_PLUGINS}
+E.Free;
+{$ENDIF}
 
 end.

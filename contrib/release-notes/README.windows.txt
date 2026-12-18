@@ -9,19 +9,21 @@ ytool.exe            el programa (precomp, decode, extract, erase, execute, find
                      lzlib 1.16 (-mlzip), zstd 1.6.0
                      (-mzstd), fast-lzma2 1.2.0 (compresion final, -l#), FLAC (-mflac),
                      WavPack (-mwavpack), PJA 0.9.18 (JPEG, JPEG-LS, JPEG 2000: -mpja),
-                     y las DLL de preflate (-mpreflate, -mpng), brunsli (-mbrunsli) y
-                     zpaq-std 2.23.0 sin bzip3 (compresion final -zsp), comprimidas:
+                     y las DLL de preflate (-mpreflate, -mpng), brunsli (-mbrunsli),
+                     zpaq-std 2.23.0 sin bzip3 (compresion final -zsp) y POA 0.1.0
+                     (-mfsb: bancos de sonido de FMOD con Vorbis), comprimidas:
                      al usarlas las escribe en un temporal que borra al salir
 ytool-gui.exe        una ventana para ytool: empaquetar, desempaquetar, analizar y las
                      herramientas; en inglés, español, portugués o ruso
 zpaqstd-*.txt        las licencias de zpaq-std, que va dentro de ytool.exe
+poa-LICENSES.txt     las licencias de POA, que va dentro de ytool.exe
 
 Sin una DLL, su codec no hace nada: guarda los streams tal cual, sin error.
-Las DLL solo importan DLL del sistema (KERNEL32, msvcrt, y user32/oleaut32 en pja.dll).
+Las DLL solo importan DLL del sistema (KERNEL32, msvcrt, y user32/oleaut32 en pja.dll y poa.dll).
 
 El paquete ytool-windows-*-plugins es el mismo ytool con FLAC, WavPack, PJA, preflate,
-brunsli y zpaq-std aparte, como libFLAC_dynamic.dll, wavpackdll.dll, pja.dll,
-preflate_dll.dll, brunsli.dll y zpaqstd.dll (la normal, con bzip3) junto a ytool.exe. Los dos leen y escriben los
+brunsli, zpaq-std y POA aparte, como libFLAC_dynamic.dll, wavpackdll.dll, pja.dll,
+preflate_dll.dll, brunsli.dll, zpaqstd.dll (la normal, con bzip3) y poa.dll junto a ytool.exe. Los dos leen y escriben los
 mismos .ytp.
 
 x86 y x64 escriben los mismos bytes (con -t1): un .ytp hecho en una se decodifica en la otra.

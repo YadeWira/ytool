@@ -398,3 +398,41 @@ fetch_zpaqstd() {
     rm -f "$CSRC/$asset"; echo "   (zpaq-std: descarga fallida o SHA-256 distinto)"; return 1
   fi
 }
+
+# fetch_poa <platform> <dest library> <dest folder for its licences>
+# POA's library (github.com/YadeWira/POA, MIT; -mfsb, 0.9.9r), from its
+# release, SHA-256 checked. Its licences (POA's and those of what it carries:
+# PPA, PJA, libopus BSD, libdeflate MIT, zopfli Apache 2.0) go into one
+# file, poa-LICENSES.txt. platform: linux-x64 linux-x86 windows-x64 windows-x86.
+POA_VER="0.1.0"
+fetch_poa() {
+  local plat="$1" dest="$2" lic="$3" sha pp ext
+  case "$plat" in
+    linux-x64)   pp=linux-x86_64; ext=tar.gz; sha=29a439c82ffc0b5395dd4ff4cb96ee8968830b31010e69c10235d89701e226ef ;;
+    linux-x86)   pp=linux-x86;    ext=tar.gz; sha=a1f6f1bd69320dc7d29ad06b4ae00d2dab3bb37379383997d445df3b7488341e ;;
+    windows-x64) pp=windows-x64;  ext=zip;    sha=c004f2d9feb77850ddc8da66f22b7544baa33f7795bd738052085869cfffed64 ;;
+    windows-x86) pp=windows-x86;  ext=zip;    sha=0da8080310fe6e220104c6b4041bd0cd9698aea2444fb77be4aabc1a786e226b ;;
+    *) echo "   (POA: unknown platform $plat)"; return 1 ;;
+  esac
+  local name="poa-${POA_VER}-lib-$pp" asset d="$CSRC/poa-lib-$plat"
+  asset="$name.$ext"
+  echo "==> POA ${POA_VER} ($(basename "$dest"))"
+  if { [ -f "$CSRC/$asset" ] && echo "$sha  $CSRC/$asset" | sha256sum -c --status; } \
+     || { curl -sfL -o "$CSRC/$asset" \
+            "https://github.com/YadeWira/POA/releases/download/v${POA_VER}/$asset" \
+          && echo "$sha  $CSRC/$asset" | sha256sum -c --status; }; then
+    rm -rf "$d" && mkdir -p "$d" || return 1
+    if [ "$ext" = zip ]; then ( cd "$d" && unzip -q -o "$CSRC/$asset" ) || return 1
+    else tar xzf "$CSRC/$asset" -C "$d" || return 1; fi
+    local src="$d/$name" f
+    cp "$src"/poa.so "$dest" 2>/dev/null || cp "$src"/poa.dll "$dest" || return 1
+    { for f in LICENSE NOTICE LICENSE-PPA NOTICE-PPA LICENSE-PJA NOTICE-PJA \
+               LICENSE-libopus LICENSE-libdeflate LICENSE-zopfli; do
+        [ -f "$src/$f" ] || continue
+        printf '==== %s (POA %s) ====\n\n' "$f" "$POA_VER"; cat "$src/$f"; printf '\n'
+      done; } > "$lic/poa-LICENSES.txt"
+    echo "   OK -> $(basename "$dest")"
+  else
+    rm -f "$CSRC/$asset"; echo "   (POA: descarga fallida o SHA-256 distinto)"; return 1
+  fi
+}

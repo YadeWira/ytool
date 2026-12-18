@@ -137,6 +137,8 @@ fi
 
 # zpaq-std, the -zsp final compressor (0.9.9g; contrib/pin-repo.sh)
 fetch_zpaqstd "linux-$ARCH" "$OUT/libzpaqstd.so" "$OUT" || true
+# POA, -mfsb's Vorbis (0.9.9r; contrib/pin-repo.sh)
+fetch_poa "linux-$ARCH" "$OUT/libpoa.so" "$OUT" || true
 
 # ── preflate (improves the zlib codec: reconstructs deflate from any encoder) ─
 echo "==> preflate (libpreflate.so)"

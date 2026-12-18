@@ -73,15 +73,17 @@ trap 'rm -rf "$STAGE"' EXIT
 # (LGPL; build-embedded.sh), whose licences come from contrib/embedded/<target>/;
 # next to ytool-plugins, the normal library with its own licences
 LINUX_FILES="ytool"
-LINUX_FILES_PLUGINS="$LINUX_FILES libzpaqstd.so zpaqstd-LICENSE.txt zpaqstd-THIRD-PARTY-LICENSES.txt libbrunsli.so libpreflate.so libpja.so libFLAC.so libwavpack.so"
-ZPAQSTD_LICENCES="zpaqstd-LICENSE.txt zpaqstd-THIRD-PARTY-LICENSES.txt"
+LINUX_FILES_PLUGINS="$LINUX_FILES libzpaqstd.so zpaqstd-LICENSE.txt zpaqstd-THIRD-PARTY-LICENSES.txt libpoa.so poa-LICENSES.txt libbrunsli.so libpreflate.so libpja.so libFLAC.so libwavpack.so"
+# POA (-mfsb, 0.9.9r): the same, inside the full variant and next to
+# ytool-plugins; its licences in poa-LICENSES.txt
+ZPAQSTD_LICENCES="zpaqstd-LICENSE.txt zpaqstd-THIRD-PARTY-LICENSES.txt poa-LICENSES.txt"
 # ytool-gui (0.9.9g, contrib/build-gui.sh): x64 only (there is no i386 LCL
 # here); it goes in every package of an arch where it was built
 LINUX_OPTIONAL="ytool-gui"
 # Programas que viajan junto a ytool.exe en los zips (OSREP para -ddo, MIT)
 WIN_EXES=""   # 0.9.9f: OSREP is built into ytool (imports/OsrepLib.pas)
 WIN_DLLS=""
-WIN_DLLS_PLUGINS="$WIN_DLLS zpaqstd brunsli preflate_dll pja libFLAC_dynamic wavpackdll"
+WIN_DLLS_PLUGINS="$WIN_DLLS zpaqstd poa brunsli preflate_dll pja libFLAC_dynamic wavpackdll"
 
 # DLLs del sistema que Windows trae de fabrica. Cualquier otra cosa en la tabla
 # de imports es una dependencia que el usuario no tiene.
@@ -204,6 +206,7 @@ package_linux() { # arch dir [plugins]
   smoke preflate 20_zlib_streams.bin
   smokem flac    60_wav_pcm.bin
   smokem wavpack 60_wav_pcm.bin
+  smoke fsb     80_fsb.bin
   # -ddo con el OSREP interno (0.9.9f, sin el programa osrep): ida y vuelta, y que haya corrido (una
   # etapa mas en el resumen de tamanos que sin -ddo)
   if [ -f "$CORPUS/23_dup_streams.bin" ]; then
@@ -343,6 +346,7 @@ for spec in "x64:" "x86:-x86"; do
   fi
   cp "$lic/zpaqstd-LICENSE.txt" "$lic/zpaqstd-THIRD-PARTY-LICENSES.txt" "$D/" \
     || die "faltan las licencias de zpaq-std en $lic"
+  cp "$lic/poa-LICENSES.txt" "$D/" || die "faltan las licencias de POA en $lic"
   for d in $dlls; do
     if   [ -f "$ROOT/${d}${sfx}.dll" ]; then cp "$ROOT/${d}${sfx}.dll" "$D/${d}.dll"
     elif [ -z "$sfx" ] && [ -f "$ROOT/${d}.dll" ]; then cp "$ROOT/${d}.dll" "$D/${d}.dll"

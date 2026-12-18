@@ -10,6 +10,8 @@
 #   release (pin-repo.sh: fetch_zpaqstd ... nobzip3). Its licences stay next
 #   to the resource as zpaqstd-LICENSE.txt and zpaqstd-THIRD-PARTY-LICENSES.txt:
 #   they go in the full packages (package-release.sh).
+# - POA's library (-mfsb, 0.9.9r), from its release (pin-repo.sh: fetch_poa);
+#   its licences stay next to the resource as poa-LICENSES.txt.
 # A library that is not there is left out (CI builds no plugins): ytool then
 # says that codec is missing.
 set -euo pipefail
@@ -44,6 +46,12 @@ if fetch_zpaqstd "$ZP" "$ZT/zpaqstd.lib" "$O" nobzip3 >/dev/null; then
 else
   echo "   (no libzpaqstd without bzip3: embedded.res without zpaq-std)" >&2
   rm -f "$O"/zpaqstd-*.txt
+fi
+if fetch_poa "$ZP" "$ZT/poa.lib" "$O" >/dev/null; then
+  add YPOA "$ZT/poa.lib" poa.zst
+else
+  echo "   (no POA library: embedded.res without POA)" >&2
+  rm -f "$O"/poa-LICENSES.txt
 fi
 if [ -z "$RC" ]; then
   printf 'none' > "$O/none.bin"

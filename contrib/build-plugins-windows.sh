@@ -155,6 +155,8 @@ fi
 
 # zpaq-std, the -zsp final compressor (0.9.9g; contrib/pin-repo.sh)
 fetch_zpaqstd windows-x64 "$ROOT/zpaqstd.dll" "$ROOT" || true
+# POA, -mfsb's Vorbis (0.9.9r; contrib/pin-repo.sh)
+fetch_poa windows-x64 "$ROOT/poa.dll" "$ROOT" || true
 
 # ── preflate (improves the zlib codec: reconstructs deflate from any encoder) ─
 echo "==> preflate (preflate_dll.dll)"

@@ -1398,7 +1398,8 @@ begin
         end;
       end;
     FSB_CODEC:
-      if FsbPackets(OldInput, StreamInfo^.OldSize, FSizes, FPackets, TailAt) then
+      if POADLL.Bind and
+        FsbPackets(OldInput, StreamInfo^.OldSize, FSizes, FPackets, TailAt) then
       begin
         // POA checks its .poa before it gives it: decoded back, the same
         // packets. POA_E_NOT_TAKEN (a setup it does not know, or not
@@ -1531,7 +1532,7 @@ begin
         // [u32 size of the .poa][the .poa][the bytes after the packets]
         Res := 0;
         PoaLen := PCardinal(Input)^;
-        if (StreamInfo.NewSize >= 4) and
+        if POADLL.Bind and (StreamInfo.NewSize >= 4) and
           (Int64(PoaLen) <= Int64(StreamInfo.NewSize) - 4) then
         begin
           PjaOut := nil;
