@@ -63,6 +63,10 @@ trap 'rm -rf "$WORK"' EXIT
 METHODS=("" "-mzlib" "-mzlib+zstd" "-mzlib -dd" "-mzlib -dd1" "-mzlib -rzstd" \
   "-mzlib -rxor" "-mzlib -raes" "-mzlib -rrc4" "-mlzo1x" "-mwavpack" "-mflac" \
   "-mpng" "-mpreflate" "-mlz4f" "-mzstd" "-mpja" "-mbrunsli" "-mlzma" "-mlibdeflate" "-mlzip" "-munity")
+# "-mfsb" (0.9.9r) runs on 80_fsb.bin, an FSB5 bank of three Vorbis sounds made
+# with ffmpeg's libvorbis (gen_corpus.py: make_fsb), through POA's library,
+# libpoa.so next to ytool; without it the method is left out.
+[ -f libpoa.so ] && METHODS+=("-mfsb")
 
 fail=0; pass=0; err=0; dead=0
 echo "== ytool regression =="
@@ -165,6 +169,8 @@ CODEC_EXPECT="
 64_jpeg2000.bin|-mpja|2
 25_libdeflate.bin|-mlibdeflate|4
 26_lzip.bin|-mlzip|4
+"
+[ -f libpoa.so ] && CODEC_EXPECT="${CODEC_EXPECT}80_fsb.bin|-mfsb|3
 "
 
 # Escape valvula para la UNICA configuracion donde no tener codecs es

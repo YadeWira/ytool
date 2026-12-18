@@ -219,6 +219,65 @@ def _lz4f_compress_with(path, data, level, block_size_id, content_checksum):
     return out.raw[:n]
 
 
+def make_fsb():
+    """An FMOD FSB5 bank of Vorbis sounds for -mfsb (0.9.9r): three sounds
+    (stereo 44.1 kHz tone, mono 22.05 kHz pink noise, stereo 48 kHz tone)
+    encoded by ffmpeg's libvorbis, laid out as FMOD does (each packet after
+    its u16 size, the sound padded to 32 bytes, the setup header named by its
+    CRC32 only), inside some bytes of a .bank around it. None without ffmpeg
+    or libvorbis."""
+    def ogg_packets(data):
+        pk, cur, p = [], b'', 0
+        while p < len(data):
+            if data[p:p + 4] != b'OggS':
+                return None
+            ns = data[p + 26]
+            q = p + 27 + ns
+            for sz in data[p + 27:p + 27 + ns]:
+                cur += data[q:q + sz]
+                q += sz
+                if sz < 255:
+                    pk.append(cur)
+                    cur = b''
+            p = q
+        return pk
+
+    def vorbis(src, ch, rate, secs, qual):
+        cmd = ['ffmpeg', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
+               '-i', src, '-t', str(secs), '-ac', str(ch), '-ar', str(rate),
+               '-c:a', 'libvorbis', '-q:a', str(qual), '-fflags', '+bitexact',
+               '-flags:a', '+bitexact', '-f', 'ogg', '-']
+        try:
+            r = subprocess.run(cmd, capture_output=True, check=True)
+        except (OSError, subprocess.CalledProcessError):
+            return None
+        return ogg_packets(r.stdout)
+
+    rates = [4000, 8000, 11000, 11025, 16000, 22050, 24000, 32000, 44100,
+             48000, 96000]
+    sounds = []
+    for src, ch, rate, secs, qual in (
+            ('sine=frequency=440:sample_rate=44100', 2, 44100, 3, 4),
+            ('anoisesrc=color=pink:seed=7:sample_rate=22050', 1, 22050, 2, 2),
+            ('sine=frequency=1000:sample_rate=48000', 2, 48000, 1, 6)):
+        pk = vorbis(src, ch, rate, secs, qual)
+        if not pk or len(pk) < 4:
+            return None
+        sounds.append((ch, rate, pk))
+    shdr, data = b'', b''
+    for ch, rate, pk in sounds:
+        body = b''.join(struct.pack('<H', len(x)) + x for x in pk[3:])
+        body += b'\0' * (-len(body) % 32)
+        v = (1 | (rates.index(rate) << 1) | ({1: 0, 2: 1}[ch] << 5) |
+             ((len(data) // 32) << 7) | (1000 << 34))
+        chunk = struct.pack('<I', zlib.crc32(pk[2]) & 0xFFFFFFFF) + b'\0' * 4
+        shdr += struct.pack('<QI', v, (len(chunk) << 1) | (11 << 25)) + chunk
+        data += body
+    fsb = (b'FSB5' + struct.pack('<6I', 1, len(sounds), len(shdr), 0,
+                                 len(data), 15) + b'\0' * 32 + shdr + data)
+    return b'RIFF\0\0\0\0FEV FMT ' + rng_bytes(100, SEED) + fsb + rng_bytes(77, SEED + 1)
+
+
 def make_unity(seed, at_end):
     """A Unity asset bundle (UnityFS) for -munity: 8 blocks of 128 KB, lz4
     (type 2) and lz4hc level 9 (type 3) in turn, one stored block (type 0),
@@ -637,6 +696,13 @@ def main():
         else:
             print('aviso: no hay liblz4 del sistema, se omite ' + nm +
                   ' (sin cobertura de -munity)', file=sys.stderr)
+
+    fsb = make_fsb()
+    if fsb is not None:
+        write(d, '80_fsb.bin', fsb)
+    else:
+        print('aviso: no hay ffmpeg con libvorbis, se omite 80_fsb.bin'
+              ' (sin cobertura de -mfsb)', file=sys.stderr)
 
     zf = make_zstd_frames(SEED)
     if zf is not None:

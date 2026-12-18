@@ -5,7 +5,7 @@ unit PrecompMedia;
 interface
 
 uses
-  BrunsliDLL, FLACDLL, PJADLL, WavPackDLL,
+  BrunsliDLL, FLACDLL, PJADLL, POADLL, WavPackDLL,
   Utils,
   PrecompUtils,
   SysUtils, Classes, Math;
@@ -22,12 +22,14 @@ const
   // PJA's decoder), 3 was 'jojpeg' (no source or binary available anywhere),
   // 4 was 'packmp3' (PMPA, its successor, is not stable yet).
   MediaCodecs: array of PChar = ['flac', '', 'brunsli', '', '',
-    'wavpack', 'pja'];
-  CODEC_COUNT = 7;
+    'wavpack', 'pja', 'fsb'];
+  CODEC_COUNT = 8;
   FLAC_CODEC = 0;
   BRUNSLI_CODEC = 2;
   WAVPACK_CODEC = 5;
   PJA_CODEC = 6;
+  // 0.9.9r: the Vorbis sounds of FMOD's FSB5 banks, through POA
+  FSB_CODEC = 7;
 
 const
   FLAC_LEVEL = 5;
@@ -817,6 +819,170 @@ begin
     Result := PjaJP2Size(B, N);
 end;
 
+// -mfsb (0.9.9r): FMOD's FSB5 banks (inside .bank files and alone), Vorbis
+// only (mode 15). Each sound is its Vorbis packets, each after its size
+// (u16), then zeros up to the next sound; its setup header is not there,
+// only its CRC32, which POA knows from libvorbis. Each sound is a stream of
+// its own (ytool runs streams in parallel; a 361 MB bank of music in one
+// stream would take one thread for an hour): the channels and the rate go
+// in the stream's option (bits 3-10 and 11-30), the CRC32 in its resource.
+// Sounds past this chunk become future streams, which Scan2 takes as they
+// are when their chunk comes, as -munity's blocks do. The stream becomes
+// [u32 size of the .poa][the .poa][the bytes after the packets].
+// Format: header, version (0: 4 more bytes), count, sample headers' size,
+// names' size, data's size, mode; 60 or 64 bytes. A sample header: u64
+// (bit 0 chunks follow, bits 1-4 rate index, 5-6 channels 1/2/6/8, 7-33 the
+// data's offset / 32), then chunks: u32 (bit 0 another follows, 1-24 size,
+// 25-31 type: 1 channels, 2 rate, 11 Vorbis: its CRC32 first).
+const
+  FSB5_SIGN = $35425346;
+  FSB_RATES: array [0 .. 10] of Cardinal = (4000, 8000, 11000, 11025, 16000,
+    22050, 24000, 32000, 44100, 48000, 96000);
+  FSB_MODE_VORBIS = 15;
+
+function FsbScan(Instance: Integer; Input: PByte; Pos, SizeEx: NativeInt;
+  Add: _PrecompAdd; Funcs: PPrecompFuncs): NativeInt;
+type
+  TSnd = record
+    Off: Int64;
+    Ch, Rate, Crc: Cardinal;
+    HasCrc: Boolean;
+  end;
+var
+  Ver, NS, SHS, NTS, DS, Mode, I, C, CSz, CTy: Cardinal;
+  Hdr, Q, QEnd, Data0, Next: Int64;
+  V: UInt64;
+  More: Boolean;
+  Snd: array of TSnd;
+  SI: _StrInfo1;
+  Len: Int64;
+begin
+  Result := 0;
+  if SizeEx - Pos < 64 then
+    exit;
+  Ver := PCardinal(Input + Pos + 4)^;
+  NS := PCardinal(Input + Pos + 8)^;
+  SHS := PCardinal(Input + Pos + 12)^;
+  NTS := PCardinal(Input + Pos + 16)^;
+  DS := PCardinal(Input + Pos + 20)^;
+  Mode := PCardinal(Input + Pos + 24)^;
+  if (Ver > 1) or (Mode <> FSB_MODE_VORBIS) or (NS = 0) or (NS > 1000000) or
+    (Int64(SHS) < Int64(NS) * 8) or (SHS > 64 shl 20) or (NTS > 64 shl 20)
+  then
+    exit;
+  if Ver = 1 then
+    Hdr := Pos + 60
+  else
+    Hdr := Pos + 64;
+  QEnd := Hdr + SHS;
+  if QEnd > SizeEx then
+    exit;
+  Data0 := QEnd + NTS;
+  SetLength(Snd, NS);
+  Q := Hdr;
+  for I := 0 to NS - 1 do
+  begin
+    if Q + 8 > QEnd then
+      exit;
+    V := PUInt64(Input + Q)^;
+    Inc(Q, 8);
+    More := V and 1 <> 0;
+    if (V shr 1) and 15 > High(FSB_RATES) then
+      exit;
+    Snd[I].Rate := FSB_RATES[(V shr 1) and 15];
+    case (V shr 5) and 3 of
+      0: Snd[I].Ch := 1;
+      1: Snd[I].Ch := 2;
+      2: Snd[I].Ch := 6;
+    else
+      Snd[I].Ch := 8;
+    end;
+    Snd[I].Off := Int64((V shr 7) and $7FFFFFF) * 32;
+    Snd[I].HasCrc := False;
+    while More do
+    begin
+      if Q + 4 > QEnd then
+        exit;
+      C := PCardinal(Input + Q)^;
+      Inc(Q, 4);
+      More := C and 1 <> 0;
+      CSz := (C shr 1) and $FFFFFF;
+      CTy := (C shr 25) and $7F;
+      if Q + CSz > QEnd then
+        exit;
+      case CTy of
+        1: if CSz >= 1 then Snd[I].Ch := Input[Q];
+        2: if CSz >= 4 then Snd[I].Rate := PCardinal(Input + Q)^;
+        11: if CSz >= 4 then
+          begin
+            Snd[I].Crc := PCardinal(Input + Q)^;
+            Snd[I].HasCrc := True;
+          end;
+      end;
+      Inc(Q, CSz);
+    end;
+    // in order, inside the data
+    if (Snd[I].Off >= DS) or ((I > 0) and (Snd[I].Off < Snd[I - 1].Off)) then
+      exit;
+  end;
+  if Snd[0].Off <> 0 then
+    exit;
+  Result := Data0 + DS - Pos;
+  for I := 0 to NS - 1 do
+  begin
+    if I + 1 < NS then
+      Next := Snd[I + 1].Off
+    else
+      Next := DS;
+    Len := Next - Snd[I].Off;
+    if not Snd[I].HasCrc or (Len < 16) or (Len > Integer.MaxValue div 2) or
+      not InRange(Snd[I].Ch, 1, 255) or not InRange(Snd[I].Rate, 1, $FFFFF) then
+      continue;
+    FillChar(SI, SizeOf(SI), 0);
+    SI.Position := Data0 + Snd[I].Off;
+    SI.OldSize := Len;
+    SI.NewSize := Len;
+    SI.Resource := Integer(Snd[I].Crc);
+    SI.Option := 0;
+    SetBits(SI.Option, FSB_CODEC, 0, 3);
+    SetBits(SI.Option, Snd[I].Ch, 3, 8);
+    SetBits(SI.Option, Snd[I].Rate, 11, 20);
+    SI.Status := TStreamStatus.None;
+    Funcs^.LogScan1(MediaCodecs[FSB_CODEC], SI.Position, SI.OldSize, -1);
+    Add(Instance, @SI, nil, nil);
+  end;
+end;
+
+// the packets of one sound: their sizes, and where the zeros after them
+// begin; false when a size runs past the sound
+function FsbPackets(Input: PByte; Size: NativeInt; out Sizes: TArray<Cardinal>;
+  out Packets: TBytes; out TailAt: NativeInt): Boolean;
+var
+  P, N: NativeInt;
+  L: Cardinal;
+begin
+  Result := False;
+  SetLength(Sizes, 0);
+  SetLength(Packets, Size);
+  P := 0;
+  N := 0;
+  while P + 2 <= Size do
+  begin
+    L := PWord(Input + P)^;
+    if L = 0 then
+      break;
+    if P + 2 + L > Size then
+      exit;
+    Move((Input + P + 2)^, Packets[N], L);
+    Inc(N, L);
+    Insert(L, Sizes, Length(Sizes));
+    Inc(P, 2 + L);
+  end;
+  SetLength(Packets, N);
+  TailAt := P;
+  Result := Length(Sizes) > 0;
+end;
+
 function BrunsliWriter(cd: Pointer; data: Pointer; Size: NativeUInt)
   : Integer cdecl;
 begin
@@ -845,6 +1011,7 @@ begin
   CodecAvailable[PJA_CODEC] := PJADLL.DLLLoaded;
   CodecAvailable[BRUNSLI_CODEC] := BrunsliDLL.DLLLoaded;
   CodecAvailable[WAVPACK_CODEC] := WavPackDLL.DLLLoaded;
+  CodecAvailable[FSB_CODEC] := POADLL.DLLLoaded;
   X := 0;
   while Funcs^.GetCodec(Command, X, False) <> '' do
   begin
@@ -863,7 +1030,10 @@ begin
       CodecEnabled[BRUNSLI_CODEC] := True
     else if (CompareText(S, MediaCodecs[WAVPACK_CODEC]) = 0) and
       WavPackDLL.DLLLoaded then
-      CodecEnabled[WAVPACK_CODEC] := True;
+      CodecEnabled[WAVPACK_CODEC] := True
+    else if (CompareText(S, MediaCodecs[FSB_CODEC]) = 0) and POADLL.DLLLoaded
+    then
+      CodecEnabled[FSB_CODEC] := True;
     Inc(X);
   end;
   if CodecAvailable[WAVPACK_CODEC] then
@@ -953,6 +1123,12 @@ begin
     begin
       SetBits(Option^, WAVPACK_CODEC, 0, 3);
       Result := True;
+    end
+    else if (CompareText(S, MediaCodecs[FSB_CODEC]) = 0) and POADLL.DLLLoaded
+    then
+    begin
+      SetBits(Option^, FSB_CODEC, 0, 3);
+      Result := True;
     end;
     Inc(I);
   end;
@@ -975,6 +1151,15 @@ begin
   Pos := 0;
   while Pos < Size do
   begin
+    if CodecEnabled[FSB_CODEC] and (PCardinal(Input + Pos)^ = FSB5_SIGN) then
+    begin
+      Y := FsbScan(Instance, Input, Pos, SizeEx, Add, Funcs);
+      if Y > 0 then
+      begin
+        Inc(Pos, Y);
+        continue;
+      end;
+    end;
     if (CodecEnabled[FLAC_CODEC] or CodecEnabled[WAVPACK_CODEC]) and
       (PCardinal(Input + Pos)^ = RIFF_SIGN) then
     begin
@@ -1114,6 +1299,9 @@ begin
         else
           Y := 0;
       end;
+    FSB_CODEC:
+      // a sound past FsbScan's chunk: as it is (Process reads it)
+      data_size := Y;
   else
     Y := 0;
   end;
@@ -1152,6 +1340,9 @@ var
   Res1, Res2: Integer;
   PjaOut: Pointer;
   PjaSize: NativeUInt;
+  FSizes: TArray<Cardinal>;
+  FPackets: TBytes;
+  TailAt: NativeInt;
 begin
   Result := False;
   X := GetBits(StreamInfo^.Option, 0, 3);
@@ -1206,6 +1397,33 @@ begin
           pja_free(PjaOut);
         end;
       end;
+    FSB_CODEC:
+      if FsbPackets(OldInput, StreamInfo^.OldSize, FSizes, FPackets, TailAt) then
+      begin
+        // POA checks its .poa before it gives it: decoded back, the same
+        // packets. POA_E_NOT_TAKEN (a setup it does not know, or not
+        // smaller) leaves the sound as it is.
+        PjaOut := nil;
+        PjaSize := 0;
+        if poa_vorbis_compress(GetBits(StreamInfo^.Option, 3, 8),
+          GetBits(StreamInfo^.Option, 11, 20), Cardinal(StreamInfo^.Resource),
+          nil, 0, 0, 0, @FPackets[0], @FSizes[0], Length(FSizes), @PjaOut,
+          @PjaSize, 1) = POA_OK then
+        try
+          Y := StreamInfo^.OldSize - TailAt;
+          if Int64(PjaSize) + 4 + Y < StreamInfo^.NewSize then
+          begin
+            PCardinal(NewInput)^ := PjaSize;
+            Move(PjaOut^, (PByte(NewInput) + 4)^, PjaSize);
+            Move((PByte(OldInput) + TailAt)^,
+              (PByte(NewInput) + 4 + PjaSize)^, Y);
+            StreamInfo^.NewSize := 4 + PjaSize + Y;
+            Result := True;
+          end;
+        finally
+          poa_free(PjaOut);
+        end;
+      end;
     BRUNSLI_CODEC:
       begin
         ctx := brunsli_alloc_JPEGData;
@@ -1244,6 +1462,10 @@ var
   Res1, Res2: Integer;
   PjaOut: Pointer;
   PjaSize: NativeUInt;
+  PkSizes: PCardinal;
+  PkCount, K: NativeUInt;
+  Src: PByte;
+  PoaLen: Cardinal;
 begin
   Result := False;
   X := GetBits(StreamInfo.Option, 0, 3);
@@ -1303,6 +1525,51 @@ begin
           pja_free(PjaOut);
         end;
         Res := PjaSize;
+      end;
+    FSB_CODEC:
+      begin
+        // [u32 size of the .poa][the .poa][the bytes after the packets]
+        Res := 0;
+        PoaLen := PCardinal(Input)^;
+        if (StreamInfo.NewSize >= 4) and
+          (Int64(PoaLen) <= Int64(StreamInfo.NewSize) - 4) then
+        begin
+          PjaOut := nil;
+          PkSizes := nil;
+          if poa_vorbis_decompress(PByte(Input) + 4, PoaLen, @PjaOut, @PjaSize,
+            @PkSizes, @PkCount, StreamInfo.OldSize, 1) = POA_OK then
+          try
+            Y := StreamInfo.NewSize - 4 - PoaLen;
+            if Int64(PjaSize) + 2 * Int64(PkCount) + Y = StreamInfo.OldSize then
+            begin
+              Buffer := Funcs^.Allocator(Instance, StreamInfo.OldSize);
+              Src := PjaOut;
+              J := 0;
+              Result := True;
+              for K := 0 to PkCount - 1 do
+              begin
+                if (PkSizes[K] = 0) or (PkSizes[K] > $FFFF) then
+                begin
+                  Result := False;
+                  break;
+                end;
+                PWord(Buffer + J)^ := PkSizes[K];
+                Move(Src^, (Buffer + J + 2)^, PkSizes[K]);
+                Inc(Src, PkSizes[K]);
+                Inc(J, 2 + PkSizes[K]);
+              end;
+              if Result then
+              begin
+                Move((PByte(Input) + 4 + PoaLen)^, (Buffer + J)^, Y);
+                Res := J + Y;
+                Output(Instance, Buffer, Res);
+              end;
+            end;
+          finally
+            poa_free(PjaOut);
+            poa_free(PkSizes);
+          end;
+        end;
       end;
     BRUNSLI_CODEC:
       begin

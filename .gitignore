@@ -74,4 +74,7 @@ contrib/embedded/
 .fpcout-gui*/
 /zpaqstd-*.txt
 /libzpaqstd.so
+/libpoa.so
+/poa.dll
+/poa-x86.dll
 /zpaqstd*.dll

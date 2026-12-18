@@ -33,7 +33,7 @@ implementation
 uses
   SysUtils, Utils, CliUI,
   ZLibDLL, PreflateDLL, LibDeflateDLL, LZlibDLL, LZ4DLL, LZODLL, ZSTDDLL, OodleDLL, FLACDLL,
-  WavPackDLL, BrunsliDLL, PJADLL, FLZMA2DLL, ZpaqStdLib;
+  WavPackDLL, BrunsliDLL, PJADLL, POADLL, FLZMA2DLL, ZpaqStdLib;
 
 const
   OPT_WIDTH = 20;
@@ -114,8 +114,8 @@ begin
   CodecRow('lzo', ['lzo1x', 'lzo1c', 'lzo2a'], [LZODLL.DLLLoaded,
     LZODLL.DLLLoaded, LZODLL.DLLLoaded]);
   CodecRow('lzma', ['lzma', 'lzip'], [True, LZlibDLL.DLLLoaded]);
-  CodecRow('audio', ['flac', 'wavpack'], [FLACDLL.DLLLoaded,
-    WavPackDLL.DLLLoaded]);
+  CodecRow('audio', ['flac', 'wavpack', 'fsb'], [FLACDLL.DLLLoaded,
+    WavPackDLL.DLLLoaded, POADLL.DLLLoaded]);
   CodecRow('Oodle', ['kraken', 'mermaid', 'selkie', 'hydra', 'leviathan',
     'lzna'], [OodleDLL.DLLLoaded, OodleDLL.DLLLoaded, OodleDLL.DLLLoaded,
     OodleDLL.DLLLoaded, OodleDLL.DLLLoaded, OodleDLL.DLLLoaded]);
