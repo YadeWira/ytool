@@ -552,15 +552,16 @@ end;
 // codecinfo lists them (2.21.0), with their levels and default; each one
 // measured through the embedded library (a .ytp made, decoded, compared).
 // Left out: bz2 (experimental), sylz/sylzec (plugins of zpaq-std's own).
+// 2.23.0 added lz6hc2 (levels 1-15, 9 by default).
 // bzip3 (LGPL) is only in the library ytool-plugins carries.
 function ZspAlgorithm(const Spec: String): String;
 const
-  Algos: array [0 .. 27] of String = ('zstd:1:22:3', 'brotli:0:11:11',
+  Algos: array [0 .. 28] of String = ('zstd:1:22:3', 'brotli:0:11:11',
     'lzma:0:9:6', 'flzma2:1:10:5', 'uflzma2:1:11:5', 'lz:0:9:6', 'bzip2:1:9:9',
     'deflate:0:12:6', 'lizard:10:49:17', 'lz5:1:15:9', 'lz5hc:1:15:9',
     'lz5f:1:15:9', 'snappy:1:2:2', 'lzfse:0:1:1', 'hs:0:2:1', 'bzip3:1:9:9',
     'bsc:1:10:3', 'lzh:1:4:4', 'ppmd:2:32:6', 'kanzi:1:9:2', 'lz6:1:13:7',
-    'lz6hc:0:15:0', 'zxc:1:7:3', 'lz4:1:12:9', 'lz4hc:1:12:9', 'lz4f:1:12:9',
+    'lz6hc:0:15:0', 'lz6hc2:1:15:9', 'zxc:1:7:3', 'lz4:1:12:9', 'lz4hc:1:12:9', 'lz4f:1:12:9',
     'lzav:0:1:1', '');
 var
   P, F: TArray<String>;
