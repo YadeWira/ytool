@@ -442,14 +442,14 @@ fetch_poa() {
 # release, SHA-256 checked. Its licences (PPA's and those of what it carries:
 # PJA MIT, libdeflate MIT, zopfli Apache 2.0) go into one file,
 # ppa-LICENSES.txt. platform: linux-x64 linux-x86 windows-x64 windows-x86.
-PPA_VER="0.9.0"
+PPA_VER="0.9.1"
 fetch_ppa() {
   local plat="$1" dest="$2" lic="$3" sha pp ext
   case "$plat" in
-    linux-x64)   pp=linux-x86_64; ext=tar.gz; sha=c4e3b6dced42144b881ee8f69ad343258c1330d7cb930f10067df2b29e08dd77 ;;
-    linux-x86)   pp=linux-x86;    ext=tar.gz; sha=d7b5c7f6af55ff38786b52d0db110693a81bc1f8e71650a791832e418a00211e ;;
-    windows-x64) pp=windows-x64;  ext=zip;    sha=3c28ba386dbb2a321fc599714ce2c262e9e0f71f1546b796f1d5fc066bbb1840 ;;
-    windows-x86) pp=windows-x86;  ext=zip;    sha=a682d5a0f4a8ca3565e560b331a281208cbe8d33bd2fcefe3f10298f68b9de3e ;;
+    linux-x64)   pp=linux-x86_64; ext=tar.gz; sha=8cc08e0f04d81ed43b7ef53fb5bdc2923243a756732d9b32601faabd2ff3b6cd ;;
+    linux-x86)   pp=linux-x86;    ext=tar.gz; sha=23100bf653fb3f7583ada7c1a982cd919d36b245a3e5a02b48c0108b050fe06b ;;
+    windows-x64) pp=windows-x64;  ext=zip;    sha=b5eb9ac388d4ae46314daec166c043d285b5642677a1cd0044b86d7cd39a3e1e ;;
+    windows-x86) pp=windows-x86;  ext=zip;    sha=f29f5a98736f3ea2f5af994bd903d8b5d38d60e76ac799a64297e1f73121095a ;;
     *) echo "   (PPA: unknown platform $plat)"; return 1 ;;
   esac
   local name="ppa-${PPA_VER}-lib-$pp" asset d="$CSRC/ppa-lib-$plat"

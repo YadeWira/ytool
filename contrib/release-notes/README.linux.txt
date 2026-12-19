@@ -7,7 +7,7 @@ ytool-gui    una ventana para ytool (solo x64; necesita GTK2): empaquetar, desem
              analizar y las herramientas; en inglés, español, portugués o ruso
 zpaqstd-*.txt  las licencias de zpaq-std 2.23.0, que va dentro (la compresion final -zsp)
 poa-LICENSES.txt  las licencias de POA 0.3.0, que va dentro (-mfsb)
-ppa-LICENSES.txt  las licencias de PPA 0.9.0, que va dentro (-mppa)
+ppa-LICENSES.txt  las licencias de PPA 0.9.1, que va dentro (-mppa)
 
 Van dentro de ytool: plzo (LZO 2.10 reescrito, MIT: -mlzo1x, -mlzo1c, -mlzo2a), zlib
 1.4 (-mzlib, -mpng), lz4 1.11.1, 1.10.0 y 1.7.5 (-mlz4*, -munity), libdeflate 1.27
@@ -16,7 +16,7 @@ compresion final, -l#), FLAC (-mflac), WavPack (-mwavpack), PJA 0.9.18 (JPEG,
 JPEG-LS y JPEG 2000, -mpja), y comprimidas dentro del programa las bibliotecas de
 preflate (-mpreflate, -mpng), brunsli (-mbrunsli), zpaq-std 2.23.0 sin bzip3 (la
 compresion final -zsp) POA 0.3.0 (-mfsb: bancos de sonido de FMOD con Vorbis)
-y PPA 0.9.0 (-mppa: PNG, APNG, MNG y JNG),
+y PPA 0.9.1 (-mppa: PNG, APNG, MNG y JNG),
 que carga de memoria al usarlas.
 
 El paquete ytool-linux-*-plugins es el mismo ytool con FLAC, WavPack, PJA, preflate,
