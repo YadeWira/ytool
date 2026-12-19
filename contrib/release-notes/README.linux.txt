@@ -6,7 +6,7 @@ ytool        el programa (precomp, decode, extract, erase, execute, find, replac
 ytool-gui    una ventana para ytool (solo x64; necesita GTK2): empaquetar, desempaquetar,
              analizar y las herramientas; en inglés, español, portugués o ruso
 zpaqstd-*.txt  las licencias de zpaq-std 2.23.0, que va dentro (la compresion final -zsp)
-poa-LICENSES.txt  las licencias de POA 0.2.1, que va dentro (-mfsb)
+poa-LICENSES.txt  las licencias de POA 0.3.0, que va dentro (-mfsb)
 ppa-LICENSES.txt  las licencias de PPA 0.9.0, que va dentro (-mppa)
 
 Van dentro de ytool: plzo (LZO 2.10 reescrito, MIT: -mlzo1x, -mlzo1c, -mlzo2a), zlib
@@ -15,7 +15,7 @@ Van dentro de ytool: plzo (LZO 2.10 reescrito, MIT: -mlzo1x, -mlzo1c, -mlzo2a), 
 compresion final, -l#), FLAC (-mflac), WavPack (-mwavpack), PJA 0.9.18 (JPEG,
 JPEG-LS y JPEG 2000, -mpja), y comprimidas dentro del programa las bibliotecas de
 preflate (-mpreflate, -mpng), brunsli (-mbrunsli), zpaq-std 2.23.0 sin bzip3 (la
-compresion final -zsp) POA 0.2.1 (-mfsb: bancos de sonido de FMOD con Vorbis)
+compresion final -zsp) POA 0.3.0 (-mfsb: bancos de sonido de FMOD con Vorbis)
 y PPA 0.9.0 (-mppa: PNG, APNG, MNG y JNG),
 que carga de memoria al usarlas.
 

@@ -5,7 +5,7 @@ unit POADLL;
 // (poa_vorbis_compress / poa_vorbis_decompress, pas/lib/poa.h), which take
 // the sounds of FMOD's FSB5 banks. Each call runs in one thread and keeps
 // its own model (about 90 MB), so ytool's threads may call it at once.
-// The full build carries POA 0.2.1's library inside (EmbeddedLib, resource
+// The full build carries POA 0.3.0's library inside (EmbeddedLib, resource
 // YPOA, contrib/build-embedded.sh), loaded the first time a sound needs it;
 // ytool-plugins loads it from next to ytool (libpoa.so, poa.dll).
 

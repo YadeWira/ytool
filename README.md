@@ -69,7 +69,7 @@ summary. Redirected to a file or a pipe they print only the summary, as plain te
 | raw LZMA | `lzma` | LZMA SDK 26.06 |
 | lzip (`.lz`, plzip, tarlz) | `lzip` | [lzlib](https://www.nongnu.org/lzip/lzlib.html) 1.16 (rebuilds lzip 1.22-1.26) |
 | WAV | `flac`, `wavpack` | libFLAC, WavPack |
-| FMOD sound banks (FSB5, Vorbis) | `fsb` | [POA](https://github.com/YadeWira/POA) 0.2.1 (inside the full build, next to ytool-plugins); slow: about 75 KB/s a thread |
+| FMOD sound banks (FSB5, Vorbis) | `fsb` | [POA](https://github.com/YadeWira/POA) 0.3.0 (inside the full build, next to ytool-plugins); slow: about 75 KB/s a thread |
 | Oodle | `kraken`, `mermaid`, … | proprietary: bring your own `oo2core` |
 | duplicates | `-dd` | in memory; `-srep[:m#:…]` uses srep, not included ¹; `-osrep[:m#:…]` uses OSREP, included ² |
 | final stage | `-l#` | fast-lzma2 1.2.0 ([ultra-fast-lzma2](https://github.com/YadeWira/ultra-fast-lzma2)) |
