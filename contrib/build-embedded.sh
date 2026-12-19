@@ -12,6 +12,7 @@
 #   they go in the full packages (package-release.sh).
 # - POA's library (-mfsb, 0.9.9r), from its release (pin-repo.sh: fetch_poa);
 #   its licences stay next to the resource as poa-LICENSES.txt.
+# - PPA's library (-mppa, 0.9.9s), the same way (fetch_ppa, ppa-LICENSES.txt).
 # A library that is not there is left out (CI builds no plugins): ytool then
 # says that codec is missing.
 set -euo pipefail
@@ -52,6 +53,12 @@ if fetch_poa "$ZP" "$ZT/poa.lib" "$O" >/dev/null; then
 else
   echo "   (no POA library: embedded.res without POA)" >&2
   rm -f "$O"/poa-LICENSES.txt
+fi
+if fetch_ppa "$ZP" "$ZT/ppa.lib" "$O" >/dev/null; then
+  add YPPA "$ZT/ppa.lib" ppa.zst
+else
+  echo "   (no PPA library: embedded.res without PPA)" >&2
+  rm -f "$O"/ppa-LICENSES.txt
 fi
 if [ -z "$RC" ]; then
   printf 'none' > "$O/none.bin"

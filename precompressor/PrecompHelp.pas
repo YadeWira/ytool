@@ -35,7 +35,7 @@ implementation
 uses
   SysUtils, Utils, CliUI,
   ZLibDLL, PreflateDLL, LibDeflateDLL, LZlibDLL, LZ4DLL, LZODLL, ZSTDDLL, OodleDLL, FLACDLL,
-  WavPackDLL, BrunsliDLL, PJADLL, POADLL, FLZMA2DLL, ZpaqStdLib;
+  WavPackDLL, BrunsliDLL, PJADLL, POADLL, PPADLL, FLZMA2DLL, ZpaqStdLib;
 
 const
   OPT_WIDTH = 20;
@@ -109,6 +109,7 @@ begin
     ZLibDLL.DLLLoaded or PreflateDLL.DLLLoaded]);
   CodecRow('JPEG', ['pja', 'brunsli'], [PJADLL.DLLLoaded,
     BrunsliDLL.DLLLoaded]);
+  CodecRow('PNG', ['ppa'], [PPADLL.DLLLoaded]);
   CodecRow('lz4', ['lz4', 'lz4hc', 'lz4f'], [LZ4DLL.DLLLoaded,
     LZ4DLL.DLLLoaded, LZ4DLL.DLLLoaded]);
   CodecRow('Unity', ['unity'], [LZ4DLL.DLLLoaded]);
@@ -223,6 +224,9 @@ begin
   Add('preflate', 'deflate', PreflateDLL.DLLLoaded,
     {$IFDEF MSWINDOWS}'preflate_dll.dll'{$ELSE}'libpreflate.so'{$ENDIF});
   Add('png', 'deflate', ZLibDLL.DLLLoaded or PreflateDLL.DLLLoaded);
+  // 0.9.9s: PNG, APNG, MNG and JNG through PPA: competes with png/preflate
+  Add('ppa', 'deflate', PPADLL.DLLLoaded,
+    {$IFDEF MSWINDOWS}'ppa.dll'{$ELSE}'libppa.so'{$ENDIF});
   Add('pja', 'jpeg', PJADLL.DLLLoaded,
     {$IFDEF MSWINDOWS}'pja.dll'{$ELSE}'libpja.so'{$ENDIF});
   Add('brunsli', 'jpeg', BrunsliDLL.DLLLoaded,

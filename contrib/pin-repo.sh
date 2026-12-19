@@ -436,3 +436,41 @@ fetch_poa() {
     rm -f "$CSRC/$asset"; echo "   (POA: descarga fallida o SHA-256 distinto)"; return 1
   fi
 }
+
+# fetch_ppa <platform> <dest library> <dest folder for its licences>
+# PPA's library (github.com/YadeWira/PPA, MIT; -mppa, 0.9.9s), from its
+# release, SHA-256 checked. Its licences (PPA's and those of what it carries:
+# PJA MIT, libdeflate MIT, zopfli Apache 2.0) go into one file,
+# ppa-LICENSES.txt. platform: linux-x64 linux-x86 windows-x64 windows-x86.
+PPA_VER="0.9.0"
+fetch_ppa() {
+  local plat="$1" dest="$2" lic="$3" sha pp ext
+  case "$plat" in
+    linux-x64)   pp=linux-x86_64; ext=tar.gz; sha=c4e3b6dced42144b881ee8f69ad343258c1330d7cb930f10067df2b29e08dd77 ;;
+    linux-x86)   pp=linux-x86;    ext=tar.gz; sha=d7b5c7f6af55ff38786b52d0db110693a81bc1f8e71650a791832e418a00211e ;;
+    windows-x64) pp=windows-x64;  ext=zip;    sha=3c28ba386dbb2a321fc599714ce2c262e9e0f71f1546b796f1d5fc066bbb1840 ;;
+    windows-x86) pp=windows-x86;  ext=zip;    sha=a682d5a0f4a8ca3565e560b331a281208cbe8d33bd2fcefe3f10298f68b9de3e ;;
+    *) echo "   (PPA: unknown platform $plat)"; return 1 ;;
+  esac
+  local name="ppa-${PPA_VER}-lib-$pp" asset d="$CSRC/ppa-lib-$plat"
+  asset="$name.$ext"
+  echo "==> PPA ${PPA_VER} ($(basename "$dest"))"
+  if { [ -f "$CSRC/$asset" ] && echo "$sha  $CSRC/$asset" | sha256sum -c --status; } \
+     || { curl -sfL -o "$CSRC/$asset" \
+            "https://github.com/YadeWira/PPA/releases/download/v${PPA_VER}/$asset" \
+          && echo "$sha  $CSRC/$asset" | sha256sum -c --status; }; then
+    rm -rf "$d" && mkdir -p "$d" || return 1
+    if [ "$ext" = zip ]; then ( cd "$d" && unzip -q -o "$CSRC/$asset" ) || return 1
+    else tar xzf "$CSRC/$asset" -C "$d" || return 1; fi
+    local src="$d/$name" f
+    cp "$src"/ppa.so "$dest" 2>/dev/null || cp "$src"/ppa.dll "$dest" || return 1
+    { for f in LICENSE NOTICE LICENSE-PPA NOTICE-PPA LICENSE-PJA NOTICE-PJA \
+               LICENSE-libopus LICENSE-libdeflate LICENSE-zopfli; do
+        [ -f "$src/$f" ] || continue
+        printf '==== %s (PPA %s) ====\n\n' "$f" "$PPA_VER"; cat "$src/$f"; printf '\n'
+      done; } > "$lic/ppa-LICENSES.txt"
+    echo "   OK -> $(basename "$dest")"
+  else
+    rm -f "$CSRC/$asset"; echo "   (PPA: descarga fallida o SHA-256 distinto)"; return 1
+  fi
+}

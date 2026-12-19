@@ -19,7 +19,7 @@ type
     sPackIn, sSaveAs, sBrowse, sFolder,
     sDetect, sDetectHint,
     sGrpDeflate, sGrpJpeg, sGrpZstd, sGrpLzma, sGrpLzo, sGrpWav,
-    sHZlib, sHPreflate, sHLibdeflate, sHPng, sHPja, sHBrunsli, sHZstd, sHLz4,
+    sHZlib, sHPreflate, sHLibdeflate, sHPng, sHPpa, sHPja, sHBrunsli, sHZstd, sHLz4,
     sHLz4hc, sHLz4f, sHUnity, sHLzma, sHLzip, sHLzo1x, sHLzo1c, sHLzo2a, sHFlac, sHWavpack, sHFsb,
     sNoLibrary,
     sRepeated,
@@ -112,6 +112,11 @@ const
     ('libdeflate''s own deflate', 'el deflate de libdeflate', 'o deflate da libdeflate', 'deflate от libdeflate'),
     // sHPng
     ('PNG images', 'imágenes PNG', 'imagens PNG', 'изображения PNG'),
+    // sHPpa
+    ('PNG, APNG, MNG, JNG through PPA: half the size of png, slow',
+     'PNG, APNG, MNG y JNG con PPA: la mitad que png, lento',
+     'PNG, APNG, MNG e JNG com o PPA: metade do png, lento',
+     'PNG, APNG, MNG, JNG через PPA: вдвое меньше png, медленно'),
     // sHPja
     ('smallest (PJA)', 'el más chico (PJA)', 'o menor (PJA)', 'самый компактный (PJA)'),
     // sHBrunsli

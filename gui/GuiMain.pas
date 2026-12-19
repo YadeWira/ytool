@@ -233,11 +233,11 @@ const
   // codec groups: what kind of data, and the codecs for it (ytool help precomp)
   GroupTitles: array[0..5] of TStr = (sGrpDeflate, sGrpJpeg, sGrpZstd, sGrpLzma, sGrpLzo, sGrpWav);
   GroupCodecs: array[0..5] of string = (
-    'zlib preflate libdeflate png', 'pja brunsli', 'zstd lz4 lz4hc lz4f unity',
+    'zlib preflate libdeflate png ppa', 'pja brunsli', 'zstd lz4 lz4hc lz4f unity',
     'lzma lzip', 'lzo1x lzo1c lzo2a', 'flac wavpack fsb');
   // a tooltip per codec, in the order of GroupCodecs
-  CodecHints: array[0..18] of TStr = (sHZlib, sHPreflate, sHLibdeflate, sHPng,
-    sHPja, sHBrunsli, sHZstd, sHLz4, sHLz4hc, sHLz4f, sHUnity, sHLzma, sHLzip,
+  CodecHints: array[0..19] of TStr = (sHZlib, sHPreflate, sHLibdeflate, sHPng,
+    sHPpa, sHPja, sHBrunsli, sHZstd, sHLz4, sHLz4hc, sHLz4f, sHUnity, sHLzma, sHLzip,
     sHLzo1x, sHLzo1c, sHLzo2a, sHFlac, sHWavpack, sHFsb);
   // zpaq-std's algorithms for -zsp:ma: name:lowest:highest:default level
   // (as ZspAlgorithm in PrecompMain)

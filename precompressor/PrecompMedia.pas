@@ -5,7 +5,7 @@ unit PrecompMedia;
 interface
 
 uses
-  BrunsliDLL, FLACDLL, PJADLL, POADLL, WavPackDLL,
+  BrunsliDLL, FLACDLL, PJADLL, POADLL, PPADLL, WavPackDLL,
   Utils,
   PrecompUtils,
   SysUtils, Classes, Math;
@@ -21,7 +21,9 @@ const
   // which has a new number on purpose: an old packJPG stream must not reach
   // PJA's decoder), 3 was 'jojpeg' (no source or binary available anywhere),
   // 4 was 'packmp3' (PMPA, its successor, is not stable yet).
-  MediaCodecs: array of PChar = ['flac', '', 'brunsli', '', '',
+  // 0.9.9s: 3 is 'ppa'. jojpeg never wrote a stream in any ytool (it had no
+  // library to run with), and the 3 bits of the option are all taken.
+  MediaCodecs: array of PChar = ['flac', '', 'brunsli', 'ppa', '',
     'wavpack', 'pja', 'fsb'];
   CODEC_COUNT = 8;
   FLAC_CODEC = 0;
@@ -30,6 +32,8 @@ const
   PJA_CODEC = 6;
   // 0.9.9r: the Vorbis sounds of FMOD's FSB5 banks, through POA
   FSB_CODEC = 7;
+  // 0.9.9s: the PNG family (PNG, APNG, MNG, JNG), whole files, through PPA
+  PPA_CODEC = 3;
 
 const
   FLAC_LEVEL = 5;
@@ -68,6 +72,7 @@ var
   wvenc: array of TWvEncCD;
   wvdec: array of TWvDecCD;
   FlacLevel: Integer = FLAC_LEVEL;
+  PpaLevel: Integer = PPA_LEVEL_DEFAULT;
   CodecAvailable, CodecEnabled: TArray<Boolean>;
   RestoreOut: TArray<_PrecompOutput>;
   RestoreSize: TArray<Integer>;
@@ -840,6 +845,49 @@ const
     22050, 24000, 32000, 44100, 48000, 96000);
   FSB_MODE_VORBIS = 15;
 
+// 0.9.9s: the length of a PNG, APNG or JNG (to IEND) or MNG (to MEND: an MNG
+// has an IEND in each of its images) at B, by walking its chunks: 4 bytes of
+// length (big endian), 4 of type (letters), the data, 4 of CRC. 0 if it is
+// not one, or it does not end within N. PPA checks the CRCs itself.
+function PpaCandidateSize(B: PByte; N: NativeInt): NativeInt;
+const
+  SigTail: array [0 .. 6] of Byte = ($4E, $47, $0D, $0A, $1A, $0A, 0);
+var
+  P: NativeInt;
+  Len: Cardinal;
+  T: array [0 .. 3] of Byte;
+  EndType: Cardinal;
+  I: Integer;
+begin
+  Result := 0;
+  if (N < 8 + 12) or not((B[0] = $89) and (B[1] = $50) or (B[0] = $8A) and
+    (B[1] = $4D) or (B[0] = $8B) and (B[1] = $4A)) then
+    exit;
+  for I := 0 to 5 do
+    if B[2 + I] <> SigTail[I] then
+      exit;
+  if B[0] = $8A then
+    EndType := $4D454E44 // MEND
+  else
+    EndType := $49454E44; // IEND
+  P := 8;
+  while P + 12 <= N do
+  begin
+    Len := PjaBE32(B + P);
+    if Len > $7FFFFFFF then
+      exit;
+    Move(B[P + 4], T, 4);
+    for I := 0 to 3 do
+      if not(Chr(T[I]) in ['A' .. 'Z', 'a' .. 'z']) then
+        exit;
+    if Int64(P) + 12 + Len > N then
+      exit;
+    Inc(P, 12 + NativeInt(Len));
+    if PjaBE32(PByte(@T[0])) = EndType then
+      exit(P);
+  end;
+end;
+
 function FsbScan(Instance: Integer; Input: PByte; Pos, SizeEx: NativeInt;
   Add: _PrecompAdd; Funcs: PPrecompFuncs): NativeInt;
 type
@@ -1012,6 +1060,7 @@ begin
   CodecAvailable[BRUNSLI_CODEC] := BrunsliDLL.DLLLoaded;
   CodecAvailable[WAVPACK_CODEC] := WavPackDLL.DLLLoaded;
   CodecAvailable[FSB_CODEC] := POADLL.DLLLoaded;
+  CodecAvailable[PPA_CODEC] := PPADLL.DLLLoaded;
   X := 0;
   while Funcs^.GetCodec(Command, X, False) <> '' do
   begin
@@ -1033,7 +1082,16 @@ begin
       CodecEnabled[WAVPACK_CODEC] := True
     else if (CompareText(S, MediaCodecs[FSB_CODEC]) = 0) and POADLL.DLLLoaded
     then
-      CodecEnabled[FSB_CODEC] := True;
+      CodecEnabled[FSB_CODEC] := True
+    else if (CompareText(S, MediaCodecs[PPA_CODEC]) = 0) and PPADLL.DLLLoaded
+    then
+    begin
+      CodecEnabled[PPA_CODEC] := True;
+      // -mppa:l1 to l5: PPA's levels (not stored: every level reads back)
+      if Funcs^.GetParam(Command, X, 'l') <> '' then
+        PpaLevel := EnsureRange(StrToIntDef(Funcs^.GetParam(Command, X, 'l'),
+          PPA_LEVEL_DEFAULT), 1, 5);
+    end;
     Inc(X);
   end;
   if CodecAvailable[WAVPACK_CODEC] then
@@ -1129,6 +1187,12 @@ begin
     begin
       SetBits(Option^, FSB_CODEC, 0, 3);
       Result := True;
+    end
+    else if (CompareText(S, MediaCodecs[PPA_CODEC]) = 0) and PPADLL.DLLLoaded
+    then
+    begin
+      SetBits(Option^, PPA_CODEC, 0, 3);
+      Result := True;
     end;
     Inc(I);
   end;
@@ -1200,6 +1264,25 @@ begin
         SI.Status := TStreamStatus.None;
         Funcs^.LogScan1(MediaCodecs[GetBits(SI.Option, 0, 3)], SI.Position,
           SI.OldSize, -1);
+        Add(Instance, @SI, nil, nil);
+        Inc(Pos, SI.OldSize);
+        continue;
+      end;
+    end;
+    if CodecEnabled[PPA_CODEC] and (PWord(Input + Pos + 2)^ = $474E) then
+    begin
+      Y := PpaCandidateSize(Input + Pos, SizeEx - Pos);
+      if Y > 0 then
+      begin
+        Output(Instance, Input + Pos, Y);
+        SI.Position := Pos;
+        SI.OldSize := Y;
+        SI.NewSize := Y;
+        SI.Resource := 0;
+        SI.Option := 0;
+        SetBits(SI.Option, PPA_CODEC, 0, 3);
+        SI.Status := TStreamStatus.None;
+        Funcs^.LogScan1(MediaCodecs[PPA_CODEC], SI.Position, SI.OldSize, -1);
         Add(Instance, @SI, nil, nil);
         Inc(Pos, SI.OldSize);
         continue;
@@ -1291,6 +1374,11 @@ begin
       begin
         Y := PjaCandidateSize(Input, Y);
         data_size := Y; // what the code below copies out
+      end;
+    PPA_CODEC:
+      begin
+        Y := PpaCandidateSize(Input, Y);
+        data_size := Y;
       end;
     BRUNSLI_CODEC:
       begin
@@ -1396,6 +1484,26 @@ begin
         finally
           pja_free(PjaOut);
         end;
+      end;
+    PPA_CODEC:
+      begin
+        // one thread per image (ytool runs streams in parallel); PPA decodes
+        // its result and compares it before PPA_OK; PPA_E_NOT_TAKEN (not one
+        // it takes, or no smaller) leaves the stream raw
+        PjaOut := nil;
+        PjaSize := 0;
+        if PPADLL.Bind and (ppa_compress_level(OldInput, StreamInfo^.OldSize,
+          @PjaOut, @PjaSize, 1, PpaLevel) = PPA_OK) then
+          try
+            if PjaSize < NativeUInt(StreamInfo^.NewSize) then
+            begin
+              Move(PjaOut^, NewInput^, PjaSize);
+              StreamInfo^.NewSize := PjaSize;
+              Result := True;
+            end;
+          finally
+            ppa_free(PjaOut);
+          end;
       end;
     FSB_CODEC:
       if POADLL.Bind and
@@ -1525,6 +1633,22 @@ begin
         finally
           pja_free(PjaOut);
         end;
+        Res := PjaSize;
+      end;
+    PPA_CODEC:
+      begin
+        // max_size: the original's size; PPA also checks its size and hash
+        PjaOut := nil;
+        PjaSize := 0;
+        if PPADLL.Bind and (ppa_decompress(Input, StreamInfo.NewSize, @PjaOut,
+          @PjaSize, StreamInfo.OldSize, 1) = PPA_OK) then
+          try
+            Result := PjaSize = NativeUInt(StreamInfo.OldSize);
+            if Result then
+              Output(Instance, PjaOut, PjaSize);
+          finally
+            ppa_free(PjaOut);
+          end;
         Res := PjaSize;
       end;
     FSB_CODEC:

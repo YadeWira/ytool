@@ -139,6 +139,8 @@ fi
 fetch_zpaqstd "linux-$ARCH" "$OUT/libzpaqstd.so" "$OUT" || true
 # POA, -mfsb's Vorbis (0.9.9r; contrib/pin-repo.sh)
 fetch_poa "linux-$ARCH" "$OUT/libpoa.so" "$OUT" || true
+# PPA, -mppa (0.9.9s)
+fetch_ppa "linux-$ARCH" "$OUT/libppa.so" "$OUT" || true
 
 # ── preflate (improves the zlib codec: reconstructs deflate from any encoder) ─
 echo "==> preflate (libpreflate.so)"

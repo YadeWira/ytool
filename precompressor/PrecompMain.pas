@@ -382,7 +382,8 @@ end;
 // A codec not listed (INI, DLL and EXE plugins) takes whatever it is given.
 // Keep in step with each codec's Init and Parse.
 const
-  CodecOptionSpecs: array [0 .. 22] of array [0 .. 1] of String = (
+  CodecOptionSpecs: array [0 .. 23] of array [0 .. 1] of String = (
+    ('ppa', 'l#'),
     ('zlib', 'l#w#'), ('libdeflate', 'l#'), ('preflate', ''), ('png', ''),
     ('lz4', 's$a#b#'), ('lz4hc', 'l#s$b#'), ('lz4f', 'l#s$d#b#'),
     ('lzo1x', 'v*l#s$'), ('lzo2a', 'v*s$'), ('lzo1c', 'v*s$'),

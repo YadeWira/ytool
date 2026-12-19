@@ -154,6 +154,8 @@ fi
 fetch_zpaqstd windows-x86 "$ROOT/zpaqstd-x86.dll" "$ROOT" || true
 # POA, -mfsb's Vorbis (0.9.9r; contrib/pin-repo.sh)
 fetch_poa windows-x86 "$ROOT/poa-x86.dll" "$ROOT" || true
+# PPA, -mppa (0.9.9s)
+fetch_ppa windows-x86 "$ROOT/ppa-x86.dll" "$ROOT" || true
 
 # ── preflate (improves the zlib codec: reconstructs deflate from any encoder) ─
 echo "==> preflate (preflate_dll-x86.dll)"

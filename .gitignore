@@ -78,3 +78,8 @@ contrib/embedded/
 /poa.dll
 /poa-x86.dll
 /zpaqstd*.dll
+/libppa.so
+/ppa.dll
+/ppa-x86.dll
+/ppa-LICENSES.txt
+/poa-LICENSES.txt

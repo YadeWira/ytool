@@ -58,7 +58,8 @@ summary. Redirected to a file or a pipe they print only the summary, as plain te
 | Streams | `-m` | Library |
 |---|---|---|
 | deflate (zlib, raw) | `zlib`, `libdeflate`, `preflate` | zlib (1.4 in the Windows builds), [libdeflate](https://github.com/ebiggers/libdeflate) 1.27, preflate |
-| PNG | `png` | zlib + preflate |
+| PNG | `png` | zlib + preflate (with `-d1` and `-mzlib` or `-mpreflate`) |
+| PNG, APNG, MNG, JNG | `ppa` | [PPA](https://github.com/YadeWira/PPA) 0.9.0 (inside the full build, next to ytool-plugins): models the pixels, half the size of `-mpng`; slow, about 0.8 MB/s a thread; `-mppa:l1` to `l5` |
 | JPEG, JPEG-LS, JPEG 2000 | `pja` | [PJA](https://github.com/YadeWira/PJA) 0.9.18 |
 | JPEG | `brunsli` | brunsli |
 | LZ4 frames / raw blocks | `lz4f` / `lz4`, `lz4hc` | lz4 1.11.1, then 1.10.0's fast mode and 1.7.5's lz4hc for data older lz4 wrote (raw blocks need their size: `-mlz4:s64kb`) |
@@ -76,14 +77,13 @@ summary. Redirected to a file or a pipe they print only the summary, as plain te
 
 ### Coming soon: the new pack family
 
-[PJA](https://github.com/YadeWira/PJA) is the first of a family of recompressors with the same rule (the
+[PJA](https://github.com/YadeWira/PJA), [POA](https://github.com/YadeWira/POA) (`-mfsb`) and [PPA](https://github.com/YadeWira/PPA) (`-mppa`) are the first of a family of recompressors with the same rule (the
 original comes back byte for byte, and nothing is written unless it verified). The others join ytool as
 each one reaches a stable release:
 
 | | Streams | Successor of |
 |---|---|---|
 | [PMPA](https://github.com/YadeWira/PMPA) | MPEG audio (MP1, MP2, MP3) | packMP3, packMP2 |
-| [PPA](https://github.com/YadeWira/PPA) | PNG, APNG, MNG, JNG | packPNG |
 | [PRA](https://github.com/YadeWira/PRA) | raster images (PNM, BMP, TIFF, PSD, HDR…) | packPNM |
 | [PAIA](https://github.com/YadeWira/PAIA) | animated images (GIF, WebP, FLI/FLC, ANI…) | — |
 | [POA](https://github.com/YadeWira/POA) | Ogg (Vorbis, Opus, FLAC, Speex, Theora) | — |

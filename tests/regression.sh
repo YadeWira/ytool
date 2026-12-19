@@ -67,6 +67,9 @@ METHODS=("" "-mzlib" "-mzlib+zstd" "-mzlib -dd" "-mzlib -dd1" "-mzlib -rzstd" \
 # with ffmpeg's libvorbis (gen_corpus.py: make_fsb), through POA's library,
 # libpoa.so next to ytool; without it the method is left out.
 [ -f libpoa.so ] && METHODS+=("-mfsb")
+# "-mppa" (0.9.9s): the PNG files through PPA's library, libppa.so next to
+# ytool; without it the method is left out.
+[ -f libppa.so ] && METHODS+=("-mppa")
 
 fail=0; pass=0; err=0; dead=0
 echo "== ytool regression =="
@@ -171,6 +174,9 @@ CODEC_EXPECT="
 26_lzip.bin|-mlzip|4
 "
 [ -f libpoa.so ] && CODEC_EXPECT="${CODEC_EXPECT}80_fsb.bin|-mfsb|3
+"
+# (61_png_min.bin, 1.8 KB, PPA leaves as it is: no smaller)
+[ -f libppa.so ] && CODEC_EXPECT="${CODEC_EXPECT}62_png_photo.bin|-mppa|1
 "
 
 # Escape valvula para la UNICA configuracion donde no tener codecs es
