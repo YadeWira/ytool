@@ -975,6 +975,10 @@ begin
   end;
   if Snd[0].Off <> 0 then
     exit;
+  // the scan's step is an Integer: a bank (as its header says) of 2 GB or
+  // more is not taken (0.9.9s: Y went negative and the scan stayed inside it)
+  if Data0 + DS - Pos > High(Integer) then
+    exit;
   Result := Data0 + DS - Pos;
   for I := 0 to NS - 1 do
   begin
@@ -1665,7 +1669,8 @@ begin
             @PkSizes, @PkCount, StreamInfo.OldSize, 1) = POA_OK then
           try
             Y := StreamInfo.NewSize - 4 - PoaLen;
-            if Int64(PjaSize) + 2 * Int64(PkCount) + Y = StreamInfo.OldSize then
+            if (PkCount > 0) and (Int64(PjaSize) + 2 * Int64(PkCount) + Y =
+              StreamInfo.OldSize) then
             begin
               Buffer := Funcs^.Allocator(Instance, StreamInfo.OldSize);
               Src := PjaOut;
@@ -1673,7 +1678,9 @@ begin
               Result := True;
               for K := 0 to PkCount - 1 do
               begin
-                if (PkSizes[K] = 0) or (PkSizes[K] > $FFFF) then
+                // each size as POA says, and all of them within its output
+                if (PkSizes[K] = 0) or (PkSizes[K] > $FFFF) or
+                  (Src + PkSizes[K] > PByte(PjaOut) + PjaSize) then
                 begin
                   Result := False;
                   break;

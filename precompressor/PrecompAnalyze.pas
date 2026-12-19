@@ -468,11 +468,11 @@ end;
 // and 'zlib' give 'png+preflate+zlib', -d1 once. NoSlow: leave out a slow
 // Mode 0 (fast): no slow codec; 1 (balanced): a slow one only if it gains
 // 5% or more; 2 (max): all of them.
-procedure Combine(const Trials: TTrials; const Idx: array of Integer;
+procedure Combine(const Trials: TTrials; const Idx, Alt: array of Integer;
   const Base: TTrial; Mode: Integer; out M: String;
   out X: TArray<String>);
 var
-  I, J: Integer;
+  I, J, K: Integer;
   Parts: TStringList;
   P: TArray<String>;
 begin
@@ -481,10 +481,16 @@ begin
   Parts := TStringList.Create;
   try
     for I := Low(Idx) to High(Idx) do
-      with Trials[Idx[I]] do
+    begin
+      K := Idx[I];
+      // balanced: a slow best codec that gains under 5% gives way to the
+      // group's quick one (Alt), if that one is not slow too
+      if (Mode = 1) and IsSlow(Trials[K], Base) and
+        (Base.OutSize - Trials[K].OutSize < Base.OutSize div 20) then
+        K := Alt[I];
+      with Trials[K] do
       begin
-        if IsSlow(Trials[Idx[I]], Base) and ((Mode = 0) or ((Mode = 1) and
-          (Base.OutSize - OutSize < Base.OutSize div 20))) then
+        if IsSlow(Trials[K], Base) and (Mode < 2) then
           continue;
         P := Method.Split(['+']);
         for J := Low(P) to High(P) do
@@ -494,6 +500,7 @@ begin
           if IndexStr(Extra[J], X) < 0 then
             Insert(Extra[J], X, Length(X));
       end;
+    end;
     for I := 0 to Parts.Count - 1 do
       M := M + IfThen(M <> '', '+', '') + Parts[I];
   finally
@@ -573,6 +580,16 @@ begin
       if (Result < 0) or (F[I].OutSize < F[Result].OutSize -
         F[Result].OutSize div 1000) then
         Result := I;
+end;
+
+function HasTrial(const F: TTrials; const Prefix: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := Low(F) to High(F) do
+    if F[I].Name.StartsWith(Prefix) then
+      exit(True);
 end;
 
 // One of the combinations shown: the picked fast and balanced, and max.
@@ -891,14 +908,14 @@ begin
     // to do than they save), then the quick codecs
     Insert(NewTrial('fast ', '', [FastFinal]), Final, Length(Final));
     Final[High(Final)].OwnFinal := True;
-    Combine(Trials, FastIdx, Base, 0, M, X);
+    Combine(Trials, FastIdx, FastIdx, Base, 0, M, X);
     if M <> '' then
     begin
       Insert(NewTrial('fast', M, X + [FastFinal]), Final, Length(Final));
       Final[High(Final)].OwnFinal := True;
     end;
     // balanced: each final stage, without and with -dd
-    Combine(Trials, BestIdx, Base, 1, M, X);
+    Combine(Trials, BestIdx, FastIdx, Base, 1, M, X);
     if M <> '' then
       for S in BalFinals do
       begin
@@ -909,7 +926,7 @@ begin
         Final[High(Final)].OwnFinal := True;
       end;
     // max: every codec, OSREP, each final stage
-    Combine(Trials, BestIdx, Base, 2, M, X);
+    Combine(Trials, BestIdx, FastIdx, Base, 2, M, X);
     for S in MaxFinals do
     begin
       Insert(NewTrial('max', M, X + ['-osrep', S]), Final, Length(Final));
@@ -933,15 +950,13 @@ begin
           AllRestored := AllRestored and Restored;
         end;
     WriteLine('');
+    // the recommendation: balanced, else fast, else max (each checked above)
     if Bal >= 0 then
       Main := Bal
+    else if Fst >= 0 then
+      Main := Fst
     else
-    begin
-      Main := -1;
-      for I := Low(Final) to High(Final) do
-        if Final[I].Ok and (Main < 0) then
-          Main := I;
-    end;
+      Main := Mx;
     if Main < 0 then
       raise Exception.Create('precomp failed on every combination: ' +
         Trim(String(Final[0].Log)));
@@ -974,6 +989,13 @@ begin
           WriteLine(UIDim('  ' + UIPad('', 10) + Estimate(Final[I], RealSize,
             InSize)));
       end;
+    // 0.9.9s: a combination none of whose trials ran is said, not left out
+    if Fst < 0 then
+      WriteLine('  ' + UIPad('fast', 10) + UIRed('failed'));
+    if (Bal < 0) and (Main <> Bal) and HasTrial(Final, 'balanced') then
+      WriteLine('  ' + UIPad('balanced', 10) + UIRed('failed'));
+    if Mx < 0 then
+      WriteLine('  ' + UIPad('max', 10) + UIRed('failed'));
     WriteLine(UIDim('  fast: the quick codecs and ' + FastFinal +
       '; balanced: the best codecs, -dd if it helps, and ' +
       String.Join(' or ', BalFinals) + '; max: all of them, slow ones too, ' +

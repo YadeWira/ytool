@@ -51,6 +51,7 @@ var
   E: TEmbeddedLib;
 {$ENDIF}
   Bound: Boolean = False;
+  BindLock: TRTLCriticalSection;
 
 procedure Take(L: TLibImport);
 begin
@@ -64,8 +65,18 @@ end;
 function Bind: Boolean;
 begin
 {$IFNDEF YTOOL_PLUGINS}
-  if not Bound and E.Ensure then
-    Take(E.Lib);
+  // 0.9.9s: under a lock, so a thread that sees Bound sees the pointers
+  // Take set (harmless on x86 before, not on a weaker memory order)
+  if not Bound then
+  begin
+    EnterCriticalSection(BindLock);
+    try
+      if not Bound and E.Ensure then
+        Take(E.Lib);
+    finally
+      LeaveCriticalSection(BindLock);
+    end;
+  end;
 {$ENDIF}
   Result := Bound;
 end;
@@ -86,11 +97,13 @@ end;
 
 initialization
 
+InitCriticalSection(BindLock);
 Init;
 
 finalization
 
 Lib.Free;
+DoneCriticalSection(BindLock);
 {$IFNDEF YTOOL_PLUGINS}
 E.Free;
 {$ENDIF}
