@@ -404,14 +404,14 @@ fetch_zpaqstd() {
 # release, SHA-256 checked. Its licences (POA's and those of what it carries:
 # PPA, PJA, libopus BSD, libdeflate MIT, zopfli Apache 2.0) go into one
 # file, poa-LICENSES.txt. platform: linux-x64 linux-x86 windows-x64 windows-x86.
-POA_VER="0.1.0"
+POA_VER="0.2.0"
 fetch_poa() {
   local plat="$1" dest="$2" lic="$3" sha pp ext
   case "$plat" in
-    linux-x64)   pp=linux-x86_64; ext=tar.gz; sha=29a439c82ffc0b5395dd4ff4cb96ee8968830b31010e69c10235d89701e226ef ;;
-    linux-x86)   pp=linux-x86;    ext=tar.gz; sha=a1f6f1bd69320dc7d29ad06b4ae00d2dab3bb37379383997d445df3b7488341e ;;
-    windows-x64) pp=windows-x64;  ext=zip;    sha=c004f2d9feb77850ddc8da66f22b7544baa33f7795bd738052085869cfffed64 ;;
-    windows-x86) pp=windows-x86;  ext=zip;    sha=0da8080310fe6e220104c6b4041bd0cd9698aea2444fb77be4aabc1a786e226b ;;
+    linux-x64)   pp=linux-x86_64; ext=tar.gz; sha=1971d043adcf5683f386227ab5b1de5cba43450bb9d99f79e28bb1c43e0c866e ;;
+    linux-x86)   pp=linux-x86;    ext=tar.gz; sha=5598cfedbe17974f34c7ce562130189bb3afcf3eb3d0b0eb7ba6340096f1fbc3 ;;
+    windows-x64) pp=windows-x64;  ext=zip;    sha=5ffb582a19302615bc1a827acdc0c0ded01cc530ec4ab0aafe8a5e6c2efb185d ;;
+    windows-x86) pp=windows-x86;  ext=zip;    sha=01e8b56d26441d5c8578ce1e3144c4d892b452f5820780c3066a0a4776f51726 ;;
     *) echo "   (POA: unknown platform $plat)"; return 1 ;;
   esac
   local name="poa-${POA_VER}-lib-$pp" asset d="$CSRC/poa-lib-$plat"
