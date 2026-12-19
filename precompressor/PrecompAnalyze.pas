@@ -70,7 +70,11 @@ type
   TTrial = record
     Name: String;              // what the report calls it
     Method: String;            // -m value, '' for none
+    Group: String;             // the codec's group (CodecTable)
     Extra: TArray<String>;     // more precomp options (-dd)
+    OwnFinal: Boolean;         // Extra has its final stage (-zsp..), not -l#
+    Restored: Boolean;         // its .ytp decoded back to the input
+    DecodeSeconds: Double;
     OutPath: String;
     Proc: TProcess;
     Log: AnsiString;
@@ -338,7 +342,8 @@ begin
     T.Proc.Parameters.Add('-m' + T.Method);
   for I := Low(T.Extra) to High(T.Extra) do
     T.Proc.Parameters.Add(T.Extra[I]);
-  T.Proc.Parameters.Add(LevelArg);
+  if not T.OwnFinal then
+    T.Proc.Parameters.Add(LevelArg);
   T.Proc.Parameters.Add(ThreadsArg);
   T.Proc.Parameters.Add(InputFile);
   T.Proc.Parameters.Add(T.OutPath);
@@ -441,6 +446,146 @@ begin
     UIPad(Change, 10) + Time);
 end;
 
+function CodecAvailable(const Codecs: TArray<TCodecInfo>;
+  const Name: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := Low(Codecs) to High(Codecs) do
+    if Codecs[I].Name = Name then
+      exit(Codecs[I].Available);
+end;
+
+// A trial that took far longer than no codec at all: POA, PJA, preflate on
+// some inputs. Balanced keeps it only when it gains 5% or more.
+function IsSlow(const T, Base: TTrial): Boolean;
+begin
+  Result := T.Seconds > 4 * Base.Seconds + 2;
+end;
+
+// The -m and options of the trials Idx points to, joined: 'png+preflate'
+// and 'zlib' give 'png+preflate+zlib', -d1 once. NoSlow: leave out a slow
+// Mode 0 (fast): no slow codec; 1 (balanced): a slow one only if it gains
+// 5% or more; 2 (max): all of them.
+procedure Combine(const Trials: TTrials; const Idx: array of Integer;
+  const Base: TTrial; Mode: Integer; out M: String;
+  out X: TArray<String>);
+var
+  I, J: Integer;
+  Parts: TStringList;
+  P: TArray<String>;
+begin
+  M := '';
+  X := nil;
+  Parts := TStringList.Create;
+  try
+    for I := Low(Idx) to High(Idx) do
+      with Trials[Idx[I]] do
+      begin
+        if IsSlow(Trials[Idx[I]], Base) and ((Mode = 0) or ((Mode = 1) and
+          (Base.OutSize - OutSize < Base.OutSize div 20))) then
+          continue;
+        P := Method.Split(['+']);
+        for J := Low(P) to High(P) do
+          if Parts.IndexOf(P[J]) < 0 then
+            Parts.Add(P[J]);
+        for J := Low(Extra) to High(Extra) do
+          if IndexStr(Extra[J], X) < 0 then
+            Insert(Extra[J], X, Length(X));
+      end;
+    for I := 0 to Parts.Count - 1 do
+      M := M + IfThen(M <> '', '+', '') + Parts[I];
+  finally
+    Parts.Free;
+  end;
+end;
+
+// What the user types for a trial.
+function Command(const T: TTrial): String;
+var
+  I: Integer;
+begin
+  Result := 'ytool precomp';
+  if T.Method <> '' then
+    Result := Result + ' -m' + T.Method;
+  for I := Low(T.Extra) to High(T.Extra) do
+    Result := Result + ' ' + T.Extra[I];
+  if not T.OwnFinal then
+    Result := Result + ' ' + LevelArg;
+  Result := Result + ' input output';
+end;
+
+// The size and time on the whole input, from the samples', rounded.
+function Estimate(const T: TTrial; RealSize, InSize: Int64): String;
+var
+  F: Double;
+  Secs: Int64;
+begin
+  F := RealSize / Max(InSize, 1);
+  Secs := Round(T.Seconds * F);
+  if Secs < 120 then
+    Result := Format('%d s', [Max(Secs, 1)])
+  else if Secs < 7200 then
+    Result := Format('%d min', [Round(Secs / 60)])
+  else
+    Result := Format('%.1f h', [Secs / 3600]);
+  Result := Format('on all of it, about %s and %s with %s', [UISize(Round(
+    T.OutSize * F)), Result, ThreadsArg]);
+end;
+
+// T's .ytp decodes to the trial input, byte for byte.
+function Decodes(const Ytp: String; Index: Integer; out Seconds: Double)
+  : Boolean;
+var
+  Restored: String;
+  T0: TDateTime;
+begin
+  T0 := Now;
+  Restored := WorkDir + 'restored' + Index.ToString + '.bin';
+  with TProcess.Create(nil) do
+    try
+      Executable := SelfExe;
+      Parameters.Add('decode');
+      Parameters.Add(ThreadsArg);
+      Parameters.Add(Ytp);
+      Parameters.Add(Restored);
+      Options := [poWaitOnExit, poNoConsole];
+      Execute;
+    finally
+      Free;
+    end;
+  Seconds := (Now - T0) * 86400;
+  Result := SameContent(InputFile, Restored);
+  DeleteFile(Restored);
+end;
+
+// Of the trials whose name starts with Prefix, the smallest; a later one
+// (with more work: -dd, codecs) only if it saves 0.1% or more. The first is
+// the plain one: the order they were added in.
+function Pick(const F: TTrials; const Prefix: String): Integer;
+var
+  I: Integer;
+begin
+  Result := -1;
+  for I := Low(F) to High(F) do
+    if F[I].Ok and F[I].Name.StartsWith(Prefix) then
+      if (Result < 0) or (F[I].OutSize < F[Result].OutSize -
+        F[Result].OutSize div 1000) then
+        Result := I;
+end;
+
+// One of the combinations shown: the picked fast and balanced, and max.
+function Kept(const T: TTrial; I, Bal, Fst, Mx: Integer): Boolean;
+begin
+  if T.Name.StartsWith('balanced') then
+    Result := I = Bal
+  else if T.Name.StartsWith('fast') then
+    Result := I = Fst
+  else
+    Result := I = Mx;
+end;
+
 procedure RunAnalyze(const InputPath: String; const Flags: TArray<String>);
 var
   Codecs: TArray<TCodecInfo>;
@@ -448,14 +593,19 @@ var
   Trials, Final: TTrials;
   Base: TTrial;
   Groups, Hints, Skipped, Silent, Unrebuilt: TStringList;
-  RealSize, InSize, BestSize, FreeRoom, Need: Int64;
-  I, J, Jobs, Threads, Best, Level: Integer;
+  RealSize, InSize, FreeRoom, Need: Int64;
+  I, J, Jobs, Threads, Level: Integer;
   Sampled, Verbose, IsFolder: Boolean;
   Folder: TDirInputStream;
   Src: TFileStream;
   FolderFiles: Integer;
-  S, Combo, Restored: String;
-  BestIdx: array of Integer;
+  S, M, FastFinal: String;
+  BalFinals, MaxFinals: TArray<String>;
+  X: TArray<String>;
+  BestIdx, FastIdx: array of Integer;
+  Gain: Int64;
+  Bal, Main, Fst, Mx: Integer;
+  AllRestored: Boolean;
 begin
   // 0.9.9n: a folder too ("analyze takes one file" in 0.9.9k to 0.9.9m)
   IsFolder := DirectoryExists(InputPath);
@@ -484,6 +634,16 @@ begin
   if S <> '' then
     Level := EnsureRange(StrToIntDef(Copy(S, 3, 2), DefaultLevel), 1, 10);
   LevelArg := '-l' + Level.ToString;
+  // 0.9.9s: with zpaq-std, the codecs are compared after -zsp unless -l# is
+  // given: after -l3 unpacked pixels or audio looked like a loss (30 PNGs:
+  // preflate +0.2% after -l3, -43% after -zsp), and a fast-lzma2 ranking
+  // chose codecs for a zpaq-std recommendation
+  // fast: fast-lzma2, which also decodes fast (zpaq-std decodes as slowly as
+  // it compresses); -l6 unless -l# is given (30 PNGs: 21.8 MB with -l6, 29.8
+  // with -l3, in about the same time)
+  FastFinal := IfThen(S = '', '-l6', LevelArg);
+  if (S = '') and ZspAvailable then
+    LevelArg := '-zsp';
   // Trials run side by side, each with its share of the CPUs.
   Jobs := EnsureRange(CPUCores div 4, 1, 8);
   ThreadsArg := FlagValue(Flags, '-t');
@@ -598,8 +758,16 @@ begin
         Skipped.Add(Codecs[I].Name);
         continue;
       end;
-      Insert(NewTrial(Codecs[I].Name, Codecs[I].Name, nil), Trials,
-        Length(Trials));
+      // 0.9.9s: -mpng alone only joins a PNG's IDAT chunks; its zlib stream
+      // is unpacked one level down (-d1) by zlib or preflate. Alone, png
+      // left every PNG as it was (30 PNGs: the same size as no codec).
+      if Codecs[I].Name = 'png' then
+        Insert(NewTrial('png', 'png+' + IfThen(CodecAvailable(Codecs,
+          'preflate'), 'preflate', 'zlib'), ['-d1']), Trials, Length(Trials))
+      else
+        Insert(NewTrial(Codecs[I].Name, Codecs[I].Name, nil), Trials,
+          Length(Trials));
+      Trials[High(Trials)].Group := Codecs[I].Group;
     end;
     RunTrials(Trials, Jobs, 'Trying codecs');
 
@@ -643,9 +811,7 @@ begin
         end;
         Row(Name, Format('%d / %d', [Processed, Found]), UISize(OutSize),
           Pct(OutSize, Base.OutSize), Format('%.1f s', [Seconds]));
-        for J := Low(Codecs) to High(Codecs) do
-          if Codecs[J].Name = Method then
-            S := Codecs[J].Group;
+        S := Group;
         // Found but not reproduced: brute force may find the settings.
         if (Found > Processed) and MatchStr(Method, ['zstd', 'lz4', 'lz4hc',
           'lz4f']) then
@@ -689,76 +855,141 @@ begin
       exit;
     end;
 
-    // The winners together, and with -dd.
-    Combo := '';
+    // 0.9.9s: three combinations instead of one, each measured and checked.
+    // fast: in each group the quickest codec that gains most of what the
+    // best one gains, no slow codec, the final stage asked for (-l#);
+    // balanced: the best of each group (a slow one only if it gains much),
+    // with -dd if it helps, and zpaq-std; max: every best codec, OSREP and
+    // zpaq-std with 64 MiB blocks.
+    SetLength(FastIdx, Groups.Count);
     for I := 0 to Groups.Count - 1 do
-      Combo := Combo + IfThen(Combo <> '', '+', '') +
-        Trials[BestIdx[I]].Method;
+    begin
+      FastIdx[I] := BestIdx[I];
+      Gain := Base.OutSize - Trials[BestIdx[I]].OutSize;
+      for J := 1 to High(Trials) do
+        if Trials[J].Ok and (Trials[J].Group = Groups[I]) and
+          (Trials[J].Processed > 0) and
+          (Base.OutSize - Trials[J].OutSize >= Gain * 7 div 10) and
+          (Trials[J].Seconds < Trials[FastIdx[I]].Seconds) then
+          FastIdx[I] := J;
+    end;
+    // 0.9.9s: the final stage is measured too: on TUNIC's samples -l6 left
+    // less than -zsp. Each candidate first in the order of preference
+    // (fast-lzma2 decodes faster); a later one is kept if it saves 0.1%.
+    if ZspAvailable then
+    begin
+      BalFinals := ['-l9', '-zsp'];
+      MaxFinals := ['-l10', '-zsp36'];
+    end
+    else
+    begin
+      BalFinals := ['-l9'];
+      MaxFinals := ['-l10'];
+    end;
     Final := nil;
-    if Groups.Count > 1 then
-      Insert(NewTrial(Combo, Combo, nil), Final, Length(Final));
-    Insert(NewTrial(Combo + ' -dd', Combo, ['-dd']), Final, Length(Final));
-    RunTrials(Final, Jobs, 'Trying the combination');
+    // fast: with no codec first (unpacked streams can leave fast-lzma2 more
+    // to do than they save), then the quick codecs
+    Insert(NewTrial('fast ', '', [FastFinal]), Final, Length(Final));
+    Final[High(Final)].OwnFinal := True;
+    Combine(Trials, FastIdx, Base, 0, M, X);
+    if M <> '' then
+    begin
+      Insert(NewTrial('fast', M, X + [FastFinal]), Final, Length(Final));
+      Final[High(Final)].OwnFinal := True;
+    end;
+    // balanced: each final stage, without and with -dd
+    Combine(Trials, BestIdx, Base, 1, M, X);
+    if M <> '' then
+      for S in BalFinals do
+      begin
+        Insert(NewTrial('balanced', M, X + [S]), Final, Length(Final));
+        Final[High(Final)].OwnFinal := True;
+        Insert(NewTrial('balanced -dd', M, X + ['-dd', S]), Final,
+          Length(Final));
+        Final[High(Final)].OwnFinal := True;
+      end;
+    // max: every codec, OSREP, each final stage
+    Combine(Trials, BestIdx, Base, 2, M, X);
+    for S in MaxFinals do
+    begin
+      Insert(NewTrial('max', M, X + ['-osrep', S]), Final, Length(Final));
+      Final[High(Final)].OwnFinal := True;
+    end;
+    // the most of them at once: each its share of the CPUs
+    RunTrials(Final, Min(Length(Final), Max(Jobs, 2)),
+      'Trying the combinations');
+    // balanced: -dd only if it saves 0.1% or more; fast: the codecs only
+    // if they save 0.1% or more
+    Bal := Pick(Final, 'balanced');
+    Fst := Pick(Final, 'fast');
+    Mx := Pick(Final, 'max');
+    // each one that is kept is checked: its .ytp decodes to the input
+    AllRestored := True;
     for I := Low(Final) to High(Final) do
       with Final[I] do
-        if Ok then
-          Row(Name, Format('%d / %d', [Processed, Found]), UISize(OutSize),
-            Pct(OutSize, Base.OutSize), Format('%.1f s', [Seconds]))
-        else
-          Row(Name, UIRed('failed'), '', '', '');
-
-    // The smallest of: the best single codec, the combination, with -dd.
-    Best := -1;
-    BestSize := Base.OutSize;
-    S := '';
-    for I := 0 to Groups.Count - 1 do
-      if Trials[BestIdx[I]].OutSize < BestSize then
-      begin
-        BestSize := Trials[BestIdx[I]].OutSize;
-        S := Trials[BestIdx[I]].Method;
-      end;
-    // a combination, or -dd, is worth it from 0.1% smaller on
-    for I := Low(Final) to High(Final) do
-      if Final[I].Ok and (Final[I].OutSize < BestSize - BestSize div 1000) then
-      begin
-        BestSize := Final[I].OutSize;
-        Best := I;
-      end;
-    if Best >= 0 then
-      S := Final[Best].Name;
-
-    // Checked before it is recommended: the trial's .ytp decodes to the
-    // input, byte for byte.
-    Restored := WorkDir + 'restored.bin';
-    if Best >= 0 then
-      Combo := Final[Best].OutPath
-    else
-      for I := 1 to High(Trials) do
-        if Trials[I].Method = S then
-          Combo := Trials[I].OutPath;
-    with TProcess.Create(nil) do
-      try
-        Executable := SelfExe;
-        Parameters.Add('decode');
-        Parameters.Add(ThreadsArg);
-        Parameters.Add(Combo);
-        Parameters.Add(Restored);
-        Options := [poWaitOnExit, poNoConsole];
-        Execute;
-      finally
-        Free;
-      end;
+        if Ok and Kept(Final[I], I, Bal, Fst, Mx) then
+        begin
+          Restored := Decodes(OutPath, I, DecodeSeconds);
+          AllRestored := AllRestored and Restored;
+        end;
     WriteLine('');
-    WriteLine(UIBold('Recommended: ') + UICyan('ytool precomp -m' + S + ' ' +
-      LevelArg + ' input output'));
-    WriteLine(Format('  %s instead of %s with no codec (%s)%s',
-      [UISize(BestSize), UISize(Base.OutSize), Pct(BestSize, Base.OutSize),
-      IfThen(Sampled, ', on the samples', '')]));
-    if SameContent(InputFile, Restored) then
-      WriteLine(UIGreen('  checked: it decodes back byte for byte'))
+    if Bal >= 0 then
+      Main := Bal
     else
-      WriteLine(UIRed('  its .ytp did not decode back to the input: ' +
-        'please report this ' + IfThen(IsFolder, 'folder', 'file')));
+    begin
+      Main := -1;
+      for I := Low(Final) to High(Final) do
+        if Final[I].Ok and (Main < 0) then
+          Main := I;
+    end;
+    if Main < 0 then
+      raise Exception.Create('precomp failed on every combination: ' +
+        Trim(String(Final[0].Log)));
+    WriteLine(UIBold('Recommended: ') + UICyan(Command(Final[Main])));
+    WriteLine(Format('  %s instead of %s with no codec and %s (%s), %.1f s, ' +
+      'decodes in %.1f s%s', [UISize(Final[Main].OutSize), UISize(Base.OutSize),
+      LevelArg, Pct(Final[Main].OutSize, Base.OutSize), Final[Main].Seconds,
+      Final[Main].DecodeSeconds, IfThen(Sampled, ' on the samples', '')]));
+    if Sampled then
+      WriteLine(UIDim('  ' + Estimate(Final[Main], RealSize, InSize)));
+    WriteLine('');
+    WriteLine(UIBold('Other combinations:'));
+    for I := Low(Final) to High(Final) do
+      with Final[I] do
+      begin
+        if (I = Main) or not Kept(Final[I], I, Bal, Fst, Mx) then
+          continue;
+        if not Ok then
+        begin
+          WriteLine('  ' + UIPad(Trim(Name), 10) + UIRed('failed'));
+          continue;
+        end;
+        if Command(Final[I]) = Command(Final[Main]) then
+          continue;
+        WriteLine('  ' + UIPad(Trim(Name), 10) + UICyan(Command(Final[I])));
+        WriteLine(Format('  %s%s (%s), %.1f s, decodes in %.1f s%s',
+          [UIPad('', 10), UISize(OutSize), Pct(OutSize, Base.OutSize), Seconds,
+          DecodeSeconds, IfThen(Sampled, ' on the samples', '')]));
+        if Sampled then
+          WriteLine(UIDim('  ' + UIPad('', 10) + Estimate(Final[I], RealSize,
+            InSize)));
+      end;
+    WriteLine(UIDim('  fast: the quick codecs and ' + FastFinal +
+      '; balanced: the best codecs, -dd if it helps, and ' +
+      String.Join(' or ', BalFinals) + '; max: all of them, slow ones too, ' +
+      '-osrep and ' + String.Join(' or ', MaxFinals) + ' (each the smaller)'));
+    if Sampled then
+      WriteLine(UIDim('  repeated data far apart (what -dd and -osrep find) ' +
+        'shows little in samples: on the whole input they can do better'));
+    if AllRestored then
+      WriteLine(UIGreen('  checked: each one decodes back byte for byte'))
+    else
+      for I := Low(Final) to High(Final) do
+        if Final[I].Ok and not Final[I].Restored and
+          Kept(Final[I], I, Bal, Fst, Mx) then
+          WriteLine(UIRed('  ' + Trim(Final[I].Name) + ': its .ytp did not decode ' +
+            'back to the input: please report this ' + IfThen(IsFolder,
+            'folder', 'file')));
     for I := 0 to Hints.Count - 1 do
       WriteLine(UIYellow('  hint: ') + Hints[I]);
   finally
@@ -787,9 +1018,15 @@ begin
   WriteLine('Usage: ytool analyze [options] input');
   WriteLine('');
   WriteLine('  Tries each codec on input, several at once, and compares what you');
-  WriteLine('  keep: the size after the final compressor (-l#) against no codec.');
-  WriteLine('  Then the best codec of each kind together, with and without -dd,');
-  WriteLine('  and recommends the smallest, after checking that it decodes back.');
+  WriteLine('  keep: the size after the final compressor (-zsp, or -l# if given)');
+  WriteLine('  against no codec. Then three combinations, each measured and');
+  WriteLine('  checked to decode back:');
+  WriteLine('    fast      the quick codecs and -l6 (fast-lzma2 also decodes fast)');
+  WriteLine('    balanced  the best codec of each kind, -dd if it helps, and -l9');
+  WriteLine('              or -zsp, the smaller (the one recommended)');
+  WriteLine('    max       all of them, slow ones too (fsb), -osrep, and -l10 or');
+  WriteLine('              -zsp36, the smaller');
+  WriteLine('  -mpng is tried as precomp needs it: -mpng+preflate -d1.');
   WriteLine('  Writes nothing. Over 64 MB: 8 pieces from all over the input.');
   WriteLine('  A folder is tried as precomp reads it: all its files, one after');
   WriteLine('  another.');
@@ -799,8 +1036,8 @@ begin
   WriteLine('  ytool analyze -mzlib+preflate+zstd -l9 -full game.pak');
   HelpSection('Options');
   HelpOption('-m<codecs>', 'only these codecs, joined with +');
-  HelpOption('-l#', 'final compressor level to compare with, 1-10',
-    DefaultLevel.ToString);
+  HelpOption('-l#', 'compare the codecs after -l# (1-10) instead of -zsp; ' +
+    'fast uses it too');
   HelpOption('-full', 'the whole file or folder, not samples');
   HelpOption('-t#', 'threads for each trial', 'a share of the CPUs');
   HelpOption('-v', 'also list the codecs that found no streams');

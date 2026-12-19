@@ -24,6 +24,8 @@ function CodecTable: TArray<TCodecInfo>;
 // '' when the codec works here (or is not one of the table's); else the
 // library it is missing. 0.9.9f: decode says so before it starts.
 function CodecMissingLib(const Name: string): string;
+// zpaq-std is there (-zsp; analyze's combinations use it)
+function ZspAvailable: Boolean;
 // One help line: an option, padded, and what it does.
 procedure HelpOption(const Opt, Text: string; const Default: string = '');
 procedure HelpSection(const Title: string);
@@ -248,6 +250,10 @@ begin
     {$IFDEF MSWINDOWS}'libFLAC_dynamic.dll'{$ELSE}'libFLAC'{$ENDIF});
   Add('wavpack', 'wav', WavPackDLL.DLLLoaded,
     {$IFDEF MSWINDOWS}'wavpackdll.dll'{$ELSE}'libwavpack.so.1'{$ENDIF});
+  // 0.9.9s: FMOD banks through POA (slow: analyze keeps it for its
+  // largest combination unless it gains much)
+  Add('fsb', 'fsb', POADLL.DLLLoaded,
+    {$IFDEF MSWINDOWS}'poa.dll'{$ELSE}'libpoa.so'{$ENDIF});
   Add('kraken', 'oodle', OodleDLL.DLLLoaded,
     {$IFDEF MSWINDOWS}'Oodle (oo2core)'{$ELSE}'Oodle (oo2core)'{$ENDIF});
   Add('mermaid', 'oodle', OodleDLL.DLLLoaded,
@@ -256,6 +262,11 @@ begin
     {$IFDEF MSWINDOWS}'Oodle (oo2core)'{$ELSE}'Oodle (oo2core)'{$ENDIF});
   Add('leviathan', 'oodle', OodleDLL.DLLLoaded,
     {$IFDEF MSWINDOWS}'Oodle (oo2core)'{$ELSE}'Oodle (oo2core)'{$ENDIF});
+end;
+
+function ZspAvailable: Boolean;
+begin
+  Result := ZpaqStdLib.Available;
 end;
 
 function CodecMissingLib(const Name: string): string;
