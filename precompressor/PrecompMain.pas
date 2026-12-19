@@ -398,9 +398,30 @@ const
 // existing file given as the output was lost. Checked here, before anything
 // is opened. Wira's rule: a method or option that is not known is skipped
 // with a warning; if no method is left, precomp stops.
+
+// The level range of the codecs whose levels are known (-m<codec>:l#).
+function LevelRange(const Codec: String; out Lo, Hi: Integer): Boolean;
+begin
+  Result := True;
+  if SameText(Codec, 'ppa') then
+  begin
+    Lo := 1;
+    Hi := 5;
+  end
+  else if SameText(Codec, 'flac') then
+  begin
+    Lo := 0;
+    Hi := 8;
+  end
+  // (zlib's l is level and memory level, l68; the others are left to the
+  // codec)
+  else
+    Result := False;
+end;
+
 function CheckMethods(const Method: String): String;
 var
-  I, X, K, N: Integer;
+  I, X, K, N, Lo, Hi: Integer;
   List: TStringDynArray;
   Head, Tail, Spec, V, Kept, Bad: String;
   Parts, Opts: TArray<String>;
@@ -468,7 +489,18 @@ begin
       V := Copy(Opts[I], 2, MaxInt);
       case Spec[K + 1] of
         '#':
-          OkValue := TryStrToInt(V, N);
+          begin
+            OkValue := TryStrToInt(V, N);
+            // 0.9.9s: a level out of the codec's range went on silently
+            // (-mppa:l9 ran as l5, testillo): said and skipped now
+            if OkValue and (LowerCase(Opts[I][1]) = 'l') and
+              LevelRange(Opts[0], Lo, Hi) and ((N < Lo) or (N > Hi)) then
+            begin
+              WriteLine(Format('warning: %s: level %d is out of %d-%d, ' +
+                'skipped', [Opts[0], N, Lo, Hi]));
+              continue;
+            end;
+          end;
         '$':
           try
             OkValue := (V <> '') and (ConvertToBytes(V) >= 0);
