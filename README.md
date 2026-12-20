@@ -21,7 +21,15 @@ Linux x64, Linux x86, Windows x64 and Windows x86 builds, with every codec libra
 ```bash
 ytool precomp -mzlib+zstd+pja input output.ytp   # find and unpack streams
 ytool decode output.ytp restored                 # the original, byte for byte
+ytool analyze input                              # which options to use for it
 ```
+
+**`analyze`** tries each codec on the input (a file or a folder; over 64 MB, 8 pieces from all over it)
+and compares what is left after the final stage. Then it measures three combinations and checks that each
+decodes back byte for byte: **fast** (the quick codecs and `-l6`), **balanced** (the best codec of each
+kind, `-dd` if it helps, and `-l9` or `-zsp`: the one it recommends) and **max** (all of them, slow ones
+too, `-osrep`, and `-l10` or `-zsp36`). It prints the command, size, time and decode time of each, and
+writes nothing. `-full` measures the whole input instead of pieces.
 
 Common options: `-m<codecs>` (joined with `+`), `-t#` threads, `-l#` final LZMA2 compression or
 `-zsp#` final zpaq-std compression (or one of its 27 algorithms: `-zsp:ma:zstd:19`), `-chunk<size>`
@@ -69,11 +77,11 @@ summary. Redirected to a file or a pipe they print only the summary, as plain te
 | raw LZMA | `lzma` | LZMA SDK 26.06 |
 | lzip (`.lz`, plzip, tarlz) | `lzip` | [lzlib](https://www.nongnu.org/lzip/lzlib.html) 1.16 (rebuilds lzip 1.22-1.26) |
 | WAV | `flac`, `wavpack` | libFLAC, WavPack |
-| FMOD sound banks (FSB5, Vorbis) | `fsb` | [POA](https://github.com/YadeWira/POA) 0.3.0 (inside the full build, next to ytool-plugins); slow: about 75 KB/s a thread |
+| FMOD sound banks (FSB5, Vorbis) | `fsb` | [POA](https://github.com/YadeWira/POA) 0.3.0 (inside the full build, next to ytool-plugins); slow: about 40-80 KB/s a core, compressing and decoding |
 | Oodle | `kraken`, `mermaid`, … | proprietary: bring your own `oo2core` |
 | duplicates | `-dd` | in memory; `-srep[:m#:…]` uses srep, not included ¹; `-osrep[:m#:…]` uses OSREP, included ² |
-| final stage | `-l#` | fast-lzma2 1.2.0 ([ultra-fast-lzma2](https://github.com/YadeWira/ultra-fast-lzma2)) |
-| final stage | `-zsp#` | [zpaq-std](https://github.com/YadeWira/zpaq-std) 2.23.0 (`libzpaqstd`; inside the full build without bzip3, next to ytool-plugins the normal one), levels 0-5 |
+| final stage | `-l#` | fast-lzma2 1.2.1 ([ultra-fast-lzma2](https://github.com/YadeWira/ultra-fast-lzma2)) |
+| final stage | `-zsp#` | [zpaq-std](https://github.com/YadeWira/zpaq-std) 2.24.0 (`libzpaqstd`; inside the full build without bzip3, next to ytool-plugins the normal one), levels 0-5 |
 
 ### Coming soon: the new pack family
 

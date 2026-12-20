@@ -24,7 +24,7 @@ mkdir -p "$CSRC"
 # puede mover; un SHA no. Ver contrib/pin-repo.sh para por que el pin tiene
 # que aplicarse tambien sobre un checkout que ya existe.
 PREFLATE_REF="609eefaa96ac6c51d7b1a3fb29e0ed94d0f3623e"
-FLZMA2_REF="756d1c9f0c5806873c6a4c9e59f270e3daf445c7"   # fast-lzma2-v1.2.0
+FLZMA2_REF="99ae5d53cf7191366b79e32458986b8ad766fec8"   # fast-lzma2-v1.2.1
 FLAC_REF="b430c3a58b64b70642ab5c72c36084dd4083d165"
 WAVPACK_REF="0a3e393c57cb835e24f47366894a045b84f02611"
 BRUNSLI_REF="c18b9625ef045b0b89ebb4439ae2339e2160df71"   # master 2026-09-10 (no newer tag than v0.1, 2019)

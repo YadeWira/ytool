@@ -160,7 +160,7 @@ echo "==> StaticLibs/lzlib.win32.x86.o"
 # i386 names carry a leading underscore, kept in front of the z16 prefix.
 echo "==> StaticLibs/zstd16.win32.x86.o"
 ZPFX_US=1 build_zstd16 "StaticLibs/zstd16.win32.x86.o" "$CC" i686-w64-mingw32-nm i686-w64-mingw32-objcopy || exit 1
-# fast-lzma2 1.2.0 built in (0.9.9g): see build-native-windows.sh.
+# fast-lzma2 1.2.1 (built in since 0.9.9g): see build-native-windows.sh.
 echo "==> StaticLibs/flzma2_*.win32.x86.o"
 ZPFX_US=1 build_flzma2 StaticLibs win32.x86 "$CC" i686-w64-mingw32-nm i686-w64-mingw32-objcopy - none || exit 1
 # libFLAC and WavPack built in (0.9.9g; the -plugins packages still load

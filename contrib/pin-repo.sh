@@ -229,14 +229,14 @@ prefix_globals() {
 }
 
 # build_flzma2 <outdir> <tag> <cc> <nm> <objcopy> <ld|-> <asm: none|sysv|ms> [cflags...]
-# fast-lzma2 1.2.0 (the -l# final stage; shipped as libfast-lzma2 until
+# fast-lzma2 1.2.1 (the -l# final stage; shipped as libfast-lzma2 until
 # 0.9.9f) for linking into ytool, every global prefixed yfl2_ (its xxhash.c
 # would meet xxHash's own names). One object per source: two of them include
 # radix_engine.h, so they do not build as one unit. With an ld, they are
 # merged into <outdir>/flzma2.<tag>.o; without ("-", mingw: ld -r breaks
 # relocations there) each stays <outdir>/flzma2_<name>.<tag>.o. asm: the
 # x86-64 LZMA decoder of its Makefile (sysv or ms calling convention).
-FLZMA2_REF="756d1c9f0c5806873c6a4c9e59f270e3daf445c7"   # fast-lzma2-v1.2.0
+FLZMA2_REF="99ae5d53cf7191366b79e32458986b8ad766fec8"   # fast-lzma2-v1.2.1
 build_flzma2() {
   local outdir="$1" tag="$2" cc="$3" nm="$4" objcopy="$5" ld="$6" asm="$7"; shift 7
   pin_repo https://github.com/YadeWira/ultra-fast-lzma2 "$CSRC/ultra-fast-lzma2" "$FLZMA2_REF" || return 1
@@ -366,19 +366,19 @@ TC
 # alone first (2.22.2 doubled the time with fewer blocks than threads).
 # 2.23.0 adds -ma:lz6hc2 and newer codecs (lz6, zxc write other bytes; the
 # levels and the rest the same as 2.22.3).
-ZPAQSTD_VER="2.23.0"
+ZPAQSTD_VER="2.24.0"
 fetch_zpaqstd() {
   local plat="$1" dest="$2" lic="$3" var="${4:-}" sha sfx=""
   [ "$var" = nobzip3 ] && sfx="-nobzip3"
   case "$plat$sfx" in
-    linux-x64)           sha=11bfc7f7afb676623b3ee0878d36c485208511fa0321dea473e7f4a01497399f ;;
-    linux-x86)           sha=7854cd07b0826c6c69d4277df6b6c39a950f66740dac23a1185e4c6b1c51c8e0 ;;
-    windows-x64)         sha=21186b2bc4e12291c00e70fedf8ed6326807a3ec277d2bc854ba1f8fe67d2b5c ;;
-    windows-x86)         sha=f6ec050bd2efdfbf80e538dabd880dfcb0fe5344be545284fb751fedef1a508c ;;
-    linux-x64-nobzip3)   sha=32dfe5329b222d749ee72ba506a4e46fe6ee8b5caeefe69359aa51de1c8cea40 ;;
-    linux-x86-nobzip3)   sha=08e2c121f6b085971bb49661fce30231abbc070ef0b3f7d6e7d45206f2f79787 ;;
-    windows-x64-nobzip3) sha=c4a7db640bc5f05074ea9480c7718637f624d07954633eac2cae456af5f1f0b2 ;;
-    windows-x86-nobzip3) sha=7bb08d23a3d5e43c3015486d8d57a1c7216aecad6b46489c72d2e5c660cc17ba ;;
+    linux-x64)           sha=f41db584e0517f5a2e0f887084fd99113eaa8472544a68ae868c7b9eb4e45adf ;;
+    linux-x86)           sha=4ec0024855adf7aa5a0a9d1d429dfb4467abd87e9262c20ffaec2151d1392993 ;;
+    windows-x64)         sha=c5e1e68c2e78ff931bad38c41e907bc1b2aebcf0444e430240b27634fa91b124 ;;
+    windows-x86)         sha=6479e1f6b7e8868fcf59a2e030d62245d69d25fd8a69ef83769f1bc1043cfe4e ;;
+    linux-x64-nobzip3)   sha=1bbb8aa580f02cc536029b02b46d7ae619d665e94bbe7170112dcf61d6848b01 ;;
+    linux-x86-nobzip3)   sha=39d5ace1ec2a4ef05201b57fdc3b571ed1e24e2694d5f103abb905ea9ef170db ;;
+    windows-x64-nobzip3) sha=03aed5c1bff2b8ea3b6c92162b3d9c003de4d93565c76f9a1c2b01782772150a ;;
+    windows-x86-nobzip3) sha=6476a99b1cb1fdb20bf1212f78627f4023497e1c45c2ebab7617308203cf066e ;;
     *) echo "   (zpaq-std: unknown platform $plat$sfx)"; return 1 ;;
   esac
   local name="zpaq-std-v${ZPAQSTD_VER}-${plat}-lib${sfx}"

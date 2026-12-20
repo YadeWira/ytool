@@ -130,7 +130,7 @@ gcc $M -c -O2 -fPIC -I "$CSRC/lzlib-$LZLIB_VER" -o "StaticLibs/lzlib.linux.$ARCH
 # (pin-repo.sh: build_zstd16).
 echo "==> StaticLibs/zstd16.linux.$ARCH.o"
 build_zstd16 "StaticLibs/zstd16.linux.$ARCH.o" gcc nm objcopy $M -fPIC -pthread || exit 1
-# fast-lzma2 1.2.0 built in (0.9.9g), the -l# final stage: every symbol
+# fast-lzma2 1.2.1 (built in since 0.9.9g), the -l# final stage: every symbol
 # yfl2_, one object (pin-repo.sh: build_flzma2); x86-64 with its asm decoder.
 echo "==> StaticLibs/flzma2.linux.$ARCH.o"
 if [ "$ARCH" = x64 ]; then
