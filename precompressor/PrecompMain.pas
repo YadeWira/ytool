@@ -458,7 +458,12 @@ begin
     begin
       if Bad = '' then
         Bad := Opts[0];
-      WriteLine(Format('warning: method ''%s'' not found, skipped', [Opts[0]]));
+      if PrecompEXE.MissingExe.Values[Opts[0]] <> '' then
+        WriteLine(Format('warning: method ''%s'': its program %s is not in ' +
+          'the plugin folder (%s), skipped', [Opts[0],
+          PrecompEXE.MissingExe.Values[Opts[0]], ExpandPath(PluginsPath, True)]))
+      else
+        WriteLine(Format('warning: method ''%s'' not found, skipped', [Opts[0]]));
       continue;
     end;
     Kept := Opts[0];

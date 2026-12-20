@@ -125,7 +125,8 @@ begin
   if Missing then
     WriteLine('  ' + UIYellow('*') +
       ' library not found next to ytool: that codec does nothing');
-  WriteLine('  Also plugins (.ini, .dll/.so, programs) from ytool''s folder, by name.');
+  WriteLine('  Also plugins (.ini, .dll on Windows, .so on Linux, programs) from ytool''s folder');
+  WriteLine('  or -bd<dir>, by name; how to write one: contrib/plugin-sdk, ytool plugin-test.');
 
   HelpSection('Scanning');
   HelpOption('-m<codecs>', 'codecs to use (-mzlib+zstd, -mzstd:l19); an unknown one is skipped with a warning');

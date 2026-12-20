@@ -51,6 +51,11 @@ the `ytool` next to it, so it does exactly what the command line does. See [gui/
 `ytool decode folder.ytp folder` rebuilds it. Links to a folder above, broken links, fifos and devices
 are skipped with a warning; a file that changes while ytool reads it is an error, not a wrong `.ytp`.
 
+**Plugins**: ytool reads plugins from its folder (or `-bd<dir>`): stream `.ini` files, program
+codecs in `ytool.ini`, and libraries (`.dll` on Windows, `.so` on Linux). How to write one, with a
+C header and examples: [contrib/plugin-sdk](contrib/plugin-sdk/README.md). `ytool plugin-test
+<plugin> <sample>` checks that a plugin gives the sample back byte for byte.
+
 **Stopping a run**: Ctrl+C (or SIGTERM, or Cancel in ytool-gui) stops it cleanly: the programs it
 started (srep, OSREP, plugins) stop, and its temporary files and the unfinished output are deleted;
 the exit code is 130. Temporary files are named `ytool_<pid>_...` and go next to the output (else the

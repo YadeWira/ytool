@@ -77,6 +77,8 @@ type
 
   TDLLStruct = record
     Lib: TLibImport;
+    FileName: String;
+    Warned: Boolean;
     Names: TArray<String>;
     Init: TPrecompInit;
     Free: TPrecompFree;
@@ -133,8 +135,15 @@ begin
       if not Used then
         Used := IndexText(ExternalMethods[X], CodecDLL[I].Names) >= 0;
     S := Command;
-    if (Used = False) or (CodecDLL[I].Init(PChar(S), Count, @PrecompFunctions)
-      = False) then
+    if Used and (CodecDLL[I].Init(PChar(S), Count, @PrecompFunctions) = False)
+    then
+    begin
+      // 0.9.9t: asked for, and its PrecompInit said no: said
+      WriteLine(Format('warning: plugin %s: PrecompInit refused "%s"; its ' +
+        'codecs are not used', [CodecDLL[I].FileName, S]));
+      Used := False;
+    end;
+    if not Used then
       Delete(CodecDLL, I, 1);
   end;
   Result := Length(CodecDLL) > 0;
@@ -148,6 +157,19 @@ begin
   begin
     if Assigned(CodecDLL[I].Free) then
       CodecDLL[I].Free(@PrecompFunctions);
+  end;
+end;
+
+// 0.9.9t: a plugin that raises (or crashes into an exception) in Scan2 or
+// Process leaves that stream as it is, with one warning per plugin; in
+// Restore it is an error that names the plugin.
+procedure PluginFailed(I: Integer; const Where: String; E: Exception);
+begin
+  if not CodecDLL[I].Warned then
+  begin
+    CodecDLL[I].Warned := True;
+    WriteLine(Format('warning: plugin %s failed in %s (%s): the stream is ' +
+      'kept as it is', [CodecDLL[I].FileName, Where, E.Message]));
   end;
 end;
 
@@ -186,7 +208,12 @@ begin
           @AddStream, @PrecompFunctions);
     except
       on E: Exception do
-        WriteLine(Format('DLL plugin #%d Scan1 failed: %s', [I, E.Message]));
+        begin
+        if not CodecDLL[I].Warned then
+          WriteLine(Format('warning: plugin %s failed in PrecompScan1: %s',
+            [CodecDLL[I].FileName, E.Message]));
+        CodecDLL[I].Warned := True;
+      end;
     end;
   end;
 end;
@@ -203,8 +230,16 @@ begin
   SI.Resource := StreamInfo^.Resource;
   SI.Option := LongRec(StreamInfo^.Option).Lo;
   if Assigned(CodecDLL[LongRec(StreamInfo^.Option).Hi].Scan2) then
-    Result := CodecDLL[LongRec(StreamInfo^.Option).Hi].Scan2(Instance, Input,
-      Size, @SI, TPrecompOutput(Output), @PrecompFunctions);
+    try
+      Result := CodecDLL[LongRec(StreamInfo^.Option).Hi].Scan2(Instance, Input,
+        Size, @SI, TPrecompOutput(Output), @PrecompFunctions);
+    except
+      on E: Exception do
+      begin
+        PluginFailed(LongRec(StreamInfo^.Option).Hi, 'PrecompScan2', E);
+        Result := False;
+      end;
+    end;
   if Result then
   begin
     StreamInfo^.OldSize := SI.OldSize;
@@ -225,8 +260,16 @@ begin
   SI.Resource := StreamInfo^.Resource;
   SI.Option := LongRec(StreamInfo^.Option).Lo;
   if Assigned(CodecDLL[LongRec(StreamInfo^.Option).Hi].Process) then
-    Result := CodecDLL[LongRec(StreamInfo^.Option).Hi].Process(Instance,
-      OldInput, NewInput, @SI, TPrecompOutput(Output), @PrecompFunctions);
+    try
+      Result := CodecDLL[LongRec(StreamInfo^.Option).Hi].Process(Instance,
+        OldInput, NewInput, @SI, TPrecompOutput(Output), @PrecompFunctions);
+    except
+      on E: Exception do
+      begin
+        PluginFailed(LongRec(StreamInfo^.Option).Hi, 'PrecompProcess', E);
+        Result := False;
+      end;
+    end;
   if Result then
   begin
     StreamInfo^.OldSize := SI.OldSize;
@@ -248,8 +291,14 @@ begin
   SI.Resource := StreamInfo.Resource;
   SI.Option := LongRec(StreamInfo.Option).Lo;
   if Assigned(CodecDLL[LongRec(StreamInfo.Option).Hi].Restore) then
-    Result := CodecDLL[LongRec(StreamInfo.Option).Hi].Restore(Instance, Input,
-      InputExt, SI, TPrecompOutput(Output), @PrecompFunctions);
+    try
+      Result := CodecDLL[LongRec(StreamInfo.Option).Hi].Restore(Instance, Input,
+        InputExt, SI, TPrecompOutput(Output), @PrecompFunctions);
+    except
+      on E: Exception do
+        raise Exception.CreateFmt('plugin %s failed in PrecompRestore: %s',
+          [CodecDLL[LongRec(StreamInfo.Option).Hi].FileName, E.Message]);
+    end;
 end;
 
 {$IFDEF MSWINDOWS}
@@ -368,18 +417,153 @@ begin
   end;
 end;
 {$ELSE}
-{ Linux: la enumeracion de exports por PE no aplica. Sin plugins .dll en Linux
-  (la init busca *.dll), estas devuelven lista vacia. TODO: soporte .so. }
-procedure ImageExportedFunctionNames(const ImageName: string;
-  NamesList: TStrings); overload;
+{ 0.9.9t: Linux reads the exported functions of an ELF shared object from
+  its .dynsym, without loading it (the libraries ytool itself uses sit in
+  the same folder: loading each to ask would run their constructors).
+  ELF32 and ELF64, little endian; a file that is not one gives no names. }
+procedure ElfExportedNames(const Data: TBytes; NamesList: TStrings);
+var
+  Is64: Boolean;
+  ShOff: Int64;
+  ShEntSize, ShNum, I, NameOff: Integer;
+  SecType, Link: Cardinal;
+  SymOff, SymSize, SymEnt, StrOff, StrSize, P: Int64;
+  Info: Byte;
+  Shndx: Word;
+  S: AnsiString;
+
+  function U16(O: Int64): Word;
+  begin
+    if O + 2 > Length(Data) then
+      exit(0);
+    Result := PWord(@Data[O])^;
+  end;
+  function U32(O: Int64): Cardinal;
+  begin
+    if O + 4 > Length(Data) then
+      exit(0);
+    Result := PCardinal(@Data[O])^;
+  end;
+  function U64(O: Int64): Int64;
+  begin
+    if O + 8 > Length(Data) then
+      exit(0);
+    Result := PInt64(@Data[O])^;
+  end;
+  function Sec(J: Integer; F32, F64: Integer; Wide: Boolean): Int64;
+  var
+    B: Int64;
+  begin
+    B := ShOff + Int64(J) * ShEntSize;
+    if Is64 then
+    begin
+      if Wide then
+        Result := U64(B + F64)
+      else
+        Result := U32(B + F64);
+    end
+    else
+      Result := U32(B + F32);
+  end;
+
 begin
   NamesList.Clear;
+  if (Length(Data) < 52) or (Data[0] <> $7F) or (Data[1] <> Ord('E')) or
+    (Data[2] <> Ord('L')) or (Data[3] <> Ord('F')) or (Data[5] <> 1) then
+    exit;
+  Is64 := Data[4] = 2;
+  if Is64 then
+  begin
+    ShOff := U64($28);
+    ShEntSize := U16($3A);
+    ShNum := U16($3C);
+  end
+  else
+  begin
+    ShOff := U32($20);
+    ShEntSize := U16($2E);
+    ShNum := U16($30);
+  end;
+  if (ShOff <= 0) or (ShEntSize = 0) or
+    (ShOff + Int64(ShNum) * ShEntSize > Length(Data)) then
+    exit;
+  for I := 0 to ShNum - 1 do
+  begin
+    SecType := U32(ShOff + Int64(I) * ShEntSize + 4);
+    if SecType <> 11 then // SHT_DYNSYM
+      continue;
+    SymOff := Sec(I, $10, $18, True);
+    SymSize := Sec(I, $14, $20, True);
+    Link := U32(ShOff + Int64(I) * ShEntSize + IfThen(Is64, $28, $18));
+    SymEnt := Sec(I, $24, $38, True);
+    if (Link >= Cardinal(ShNum)) or (SymEnt <= 0) then
+      exit;
+    StrOff := Sec(Link, $10, $18, True);
+    StrSize := Sec(Link, $14, $20, True);
+    if (SymOff + SymSize > Length(Data)) or (StrOff + StrSize > Length(Data))
+    then
+      exit;
+    P := SymOff;
+    while P + SymEnt <= SymOff + SymSize do
+    begin
+      NameOff := U32(P);
+      if Is64 then
+      begin
+        Info := Data[P + 4];
+        Shndx := U16(P + 6);
+      end
+      else
+      begin
+        Info := Data[P + 12];
+        Shndx := U16(P + 14);
+      end;
+      // defined (not SHN_UNDEF), a function, global or weak
+      if (Shndx <> 0) and ((Info and $F) = 2) and ((Info shr 4) in [1, 2]) and
+        (NameOff > 0) and (NameOff < StrSize) then
+      begin
+        S := PAnsiChar(@Data[StrOff + NameOff]);
+        NamesList.Add(String(S));
+      end;
+      Inc(P, SymEnt);
+    end;
+    exit;
+  end;
+end;
+
+procedure ImageExportedFunctionNames(const ImageName: string;
+  NamesList: TStrings); overload;
+var
+  F: TFileStream;
+  Data: TBytes;
+begin
+  NamesList.Clear;
+  try
+    F := TFileStream.Create(ImageName, fmOpenRead or fmShareDenyNone);
+    try
+      // a plugin is small; a huge file is not one (and is not read whole)
+      if F.Size > 256 * 1024 * 1024 then
+        exit;
+      SetLength(Data, F.Size);
+      if F.Size > 0 then
+        F.ReadBuffer(Data[0], F.Size);
+    finally
+      F.Free;
+    end;
+  except
+    exit;
+  end;
+  ElfExportedNames(Data, NamesList);
 end;
 
 procedure ImageExportedFunctionNames(const ImageName: TCustomMemoryStream;
   NamesList: TStrings); overload;
+var
+  Data: TBytes;
 begin
-  NamesList.Clear;
+  SetLength(Data, ImageName.Size);
+  if ImageName.Size > 0 then
+    Move(ImageName.Memory^, Data[0], ImageName.Size);
+  ElfExportedNames(Data, NamesList);
 end;
 {$ENDIF}
 
@@ -394,7 +578,10 @@ initialization
 
 FuncList := TStringList.Create;
 FuncList.Clear;
-DLLList := TDirectory.GetFiles(ExpandPath(PluginsPath, True), '*.dll',
+// 0.9.9t: shared objects on Linux too (the same API; see
+// contrib/plugin-sdk/ytool_plugin.h)
+DLLList := TDirectory.GetFiles(ExpandPath(PluginsPath, True),
+  {$IFDEF MSWINDOWS}'*.dll'{$ELSE}'*.so'{$ENDIF},
   TSearchOption.soTopDirectoryOnly);
 for I := Low(DLLList) to High(DLLList) do
 begin
@@ -405,6 +592,8 @@ begin
     X := Length(CodecDLL);
     SetLength(CodecDLL, Succ(X));
     CodecDLL[X].Lib := TLibImport.Create;
+    CodecDLL[X].FileName := ExtractFileName(DLLList[I]);
+    CodecDLL[X].Warned := False;
     CodecDLL[X].Lib.LoadLib(PChar(DLLList[I]));
     if CodecDLL[X].Lib.Loaded then
     begin
@@ -437,6 +626,10 @@ begin
     end
     else
     begin
+      // it exports the plugin API but does not load (wrong architecture, a
+      // missing library it needs): said, not skipped silently
+      WriteLine(Format('warning: plugin %s exports PrecompInit but does not ' +
+        'load: skipped', [ExtractFileName(DLLList[I])]));
       CodecDLL[X].Lib.Free;
       SetLength(CodecDLL, X);
     end;

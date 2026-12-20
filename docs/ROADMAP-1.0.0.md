@@ -273,6 +273,11 @@ Propuesta:
 4. **Un comando de prueba** (`ytool plugin-test <plugin> <muestra>`) que haga el ida y vuelta y diga
    si el plugin es reversible.
 
+Hecho en 0.9.9t: plugins `.so` en Linux, `ytool plugin-test`, el kit `contrib/plugin-sdk`
+(`ytool_plugin.h`, ejemplos de biblioteca, INI y programa) y avisos cuando un plugin no carga,
+rechaza su `PrecompInit`, falla en Scan2/Process/Restore o le falta su programa. Quedan el
+punto 1, el manifiesto único (2) y versionar la API (3).
+
 El punto 1 entra en 1.0.0. Los puntos 2 a 4 pueden ir en 1.0.0 o en 1.1, pero **antes de los plugins
 de juegos** (punto 6), que serían sus primeros usuarios.
 

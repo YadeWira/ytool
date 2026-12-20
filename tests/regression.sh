@@ -1064,6 +1064,40 @@ EOF
       p3_check "plugin INI modo $m: mismo .ytp a -t1 y -t4" $ok
     done
 
+    # 0.9.9t: plugin de biblioteca (.so) con el ejemplo del SDK, y
+    # plugin-test: bien (exit 0), y uno que restaura mal (exit 1).
+    PS="$P3/sdk"; mkdir -p "$PS/ok" "$PS/bad"
+    if gcc -O2 -shared -fPIC -o "$PS/ok/xorblk.so" "$ROOT/contrib/plugin-sdk/example/xorblk.c" 2>/dev/null \
+       && sed 's|Output(Instance, re, StreamInfo.OldSize);|re[9] ^= 1; Output(Instance, re, StreamInfo.OldSize);|' \
+            "$ROOT/contrib/plugin-sdk/example/xorblk.c" > "$PS/bad.c" \
+       && gcc -O2 -shared -fPIC -I "$ROOT/contrib/plugin-sdk/example" -o "$PS/bad/xorblk.so" "$PS/bad.c" 2>/dev/null; then
+      python3 -c "
+import os, struct, sys
+r = os.urandom
+out = bytearray(r(999))
+for k in range(5):
+    p = (b'plugin %d ' % k) * 300
+    out += b'XBK1' + struct.pack('<I', len(p)) + bytes(c ^ 0x5A for c in p) + r(77)
+open(sys.argv[1], 'wb').write(out)
+" "$PS/xb.bin"
+      for t in 1 4; do
+        rm -f "$PS/xb$t.ytp" "$PS/xb$t.out"
+        "$XTOOL" precomp -bd"$PS/ok" -mxorblk -t$t "$PS/xb.bin" "$PS/xb$t.ytp" > "$PS/xb$t.log" 2>&1
+        "$XTOOL" decode -bd"$PS/ok" -t$t "$PS/xb$t.ytp" "$PS/xb$t.out" > /dev/null 2>&1
+        ok=0; [ "$(p3_streams "$PS/xb$t.log")" = "Streams: 5 / 5" ] && cmp -s "$PS/xb.bin" "$PS/xb$t.out" && ok=1
+        p3_check "plugin .so (SDK xorblk) -t$t (5 / 5)" $ok
+      done
+      ok=0; "$XTOOL" plugin-test "$PS/ok/xorblk.so" "$PS/xb.bin" > /dev/null 2>&1 && ok=1
+      p3_check "plugin-test: el ejemplo del SDK da exit 0" $ok
+      ok=0
+      if ! "$XTOOL" plugin-test "$PS/bad/xorblk.so" "$PS/xb.bin" > "$PS/bad.log" 2>&1; then
+        grep -q "PrecompRestore did not write" "$PS/bad.log" && ok=1
+      fi
+      p3_check "plugin-test: uno que restaura mal da exit 1 y lo dice" $ok
+    else
+      echo "-- plugin .so: omitido, no compilo el ejemplo del SDK --"
+    fi
+
     # execute: mismo programa para ir y volver (xor). {filein}/{fileout} no le
     # pasa el nombre, asi que no escribe nada: el trozo tiene que quedar tal
     # cual, no vacio.

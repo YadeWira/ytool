@@ -93,6 +93,7 @@ uses
   PrecompLZMA in 'precompressor\PrecompLZMA.pas',
   PrecompLZIP in 'precompressor\PrecompLZIP.pas',
   PrecompAnalyze in 'precompressor\PrecompAnalyze.pas',
+  PrecompPluginTest in 'precompressor\PrecompPluginTest.pas',
   PrecompOodle in 'precompressor\PrecompOodle.pas',
   PrecompINI in 'precompressor\PrecompINI.pas',
   PrecompINIEx in 'precompressor\PrecompINIEx.pas',
@@ -124,6 +125,7 @@ const
   CommandExecute = 'execute';
   CommandDecode = 'decode';
   CommandAnalyze = 'analyze';
+  CommandPluginTest = 'plugin-test';
   YTOOL_VERSION = '0.9.9s';
 
 // 0.9.9d: a mistyped command ("analyce") printed the banner and exited 0
@@ -134,7 +136,8 @@ begin
     S.StartsWith(CommandGenerate, True) or S.StartsWith(CommandFind, True) or
     S.StartsWith(CommandErase, True) or S.StartsWith(CommandReplace, True) or
     S.StartsWith(CommandExtract, True) or S.StartsWith(CommandExecute, True) or
-    S.StartsWith(CommandDecode, True) or S.StartsWith(CommandAnalyze, True);
+    S.StartsWith(CommandDecode, True) or S.StartsWith(CommandAnalyze, True) or
+    S.StartsWith(CommandPluginTest, True);
 end;
 
 function EditDistance(const A, B: String): Integer;
@@ -168,6 +171,8 @@ begin
     Known := 'bdemopstTvz'
   else if Cmd.StartsWith(CommandAnalyze, True) then
     Known := 'flmtv'
+  else if Cmd.StartsWith(CommandPluginTest, True) then
+    Known := 'mt'
   else if Cmd.StartsWith(CommandGenerate, True) then
     Known := 'cmt'
   else if Cmd.StartsWith(CommandExtract, True) then
@@ -183,8 +188,8 @@ end;
 // the closest command within 2 edits, or ''
 function ClosestCommand(const S: String): String;
 const
-  Names: array [0 .. 8] of String = (CommandPrecomp, CommandDecode,
-    CommandAnalyze, CommandGenerate, CommandFind, CommandErase, CommandReplace,
+  Names: array [0 .. 9] of String = (CommandPrecomp, CommandDecode,
+    CommandAnalyze, CommandPluginTest, CommandGenerate, CommandFind, CommandErase, CommandReplace,
     CommandExtract, CommandExecute);
 var
   I, D, Best: Integer;
@@ -222,6 +227,7 @@ begin
   Cmd(CommandPrecomp, 'find compressed streams and unpack them into a .ytp file');
   Cmd(CommandDecode, 'rebuild the original from a .ytp file, byte for byte');
   Cmd(CommandAnalyze, 'try each codec on a file and recommend a -m combination');
+  Cmd(CommandPluginTest, 'check that a plugin gives a sample back byte for byte');
   Cmd(CommandGenerate, 'build a database of known streams, a codec for precomp');
   Cmd(CommandFind, 'find where some files sit inside a bigger one');
   Cmd(CommandExtract, 'copy out the files a map from find points to');
@@ -261,6 +267,8 @@ begin
     PrecompHelp.DecodePrintHelp
   else if Name.StartsWith(CommandAnalyze, True) then
     PrecompAnalyze.PrintHelp
+  else if Name.StartsWith(CommandPluginTest, True) then
+    PrecompPluginTest.PrintHelp
   else if Name.StartsWith(CommandGenerate, True) then
     DbgMain.PrintHelp
   else if Name.StartsWith(CommandFind, True) then
@@ -907,6 +915,12 @@ begin
         MissingFiles(PrecompAnalyze.PrintHelp)
       else
         PrecompAnalyze.RunAnalyze(ParamArg[1, 0], ParamArg[0]);
+    if ParamStr(1).StartsWith(CommandPluginTest, True) then
+      if Length(ParamArg[1]) < 2 then
+        MissingFiles(PrecompPluginTest.PrintHelp)
+      else
+        PrecompPluginTest.RunPluginTest(ParamArg[1, 0], ParamArg[1, 1],
+          ParamArg[0]);
     if ParamStr(1).StartsWith(CommandGenerate, True) then
       if Length(ParamArg[1]) < 3 then
         MissingFiles(DbgMain.PrintHelp)

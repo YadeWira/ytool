@@ -39,6 +39,9 @@ type
 
 var
   Codec: TPrecompressor;
+  // 0.9.9t: codecs of <ytool>.ini whose Decode program is not there, as
+  // "name=program": precomp says why, not only that the method is unknown
+  MissingExe: TStringList;
 
 implementation
 
@@ -849,6 +852,7 @@ initialization
 
 S1 := ExpandPath(PluginsPath, True) +
   ChangeFileExt(ExtractFileName(Utils.GetModuleName), '.ini');
+MissingExe := TStringList.Create;
 if FileExists(S1) then
 begin
   Ini := TMemIniFile.Create(S1);
@@ -857,6 +861,11 @@ begin
   for I := 0 to SL.Count - 1 do
   begin
     List := DecodeStr(SL[I], ',');
+    if not FileExists(ExpandPath(PluginsPath, True) +
+      GetCmdStr(Ini.ReadString(SL[I], 'Decode', ''), 0)) then
+      for K := Low(List) to High(List) do
+        MissingExe.Values[List[K]] :=
+          GetCmdStr(Ini.ReadString(SL[I], 'Decode', ''), 0);
     if FileExists(ExpandPath(PluginsPath, True) +
       GetCmdStr(Ini.ReadString(SL[I], 'Decode', ''), 0)) then
       for K := Low(List) to High(List) do
