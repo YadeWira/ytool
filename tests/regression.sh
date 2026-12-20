@@ -1315,7 +1315,7 @@ fi
 # --- archivos de referencia de versiones publicadas ---------------------------
 # tests/golden/<version>/*.ytp los hizo el binario PUBLICADO de esa version
 # (tests/golden/make.sh); cada build tiene que seguir decodificandolos byte por
-# byte (docs/ROADMAP-1.0.0.md, punto 4: la 1.0.0 cambia el formato y sigue
+# byte (docs/ROADMAP-2.0.0.md, punto 4: la 2.0.0 cambia el formato y sigue
 # leyendo los 0.9.9x). OSREP va dentro desde 0.9.9f; con
 # ALLOW_MISSING_CODECS=1, un codec que falta salta su archivo en vez de fallar.
 if [ -x "$XTOOL" ] && [ -d "$ROOT/tests/golden" ]; then

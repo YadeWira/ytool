@@ -11,7 +11,7 @@
 #
 # tests/regression.sh decodes every tests/golden/*/*.ytp with the ytool under test
 # and compares it with its original: a release must keep decoding what earlier
-# releases wrote (docs/ROADMAP-1.0.0.md, point 4). A case a version cannot make
+# releases wrote (docs/ROADMAP-2.0.0.md, point 4). A case a version cannot make
 # (a codec it did not have yet) is skipped and said so.
 set -u
 VER="$1"; BIN="$(cd "$2" && pwd)/ytool"; CORPUS="$(cd "$3" && pwd)"

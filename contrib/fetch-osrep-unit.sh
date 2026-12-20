@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Vendors OSREP's embeddable unit (github.com/YadeWira/omega-srep, MIT) into
 # contrib/osrep/: ytool links OSREP into its own binary (-ddo runs it in
-# process, docs/ROADMAP-1.0.0.md point 3) instead of starting the osrep program.
+# process, docs/ROADMAP-2.0.0.md point 3) instead of starting the osrep program.
 #
 #   bash contrib/fetch-osrep-unit.sh
 #

@@ -94,7 +94,7 @@ echo "==> lzmadelphi.linux.$ARCH.o"
 gcc $M -c -O2 -fPIC -I "$LZMA_SDK_C" \
   -o LZMADelphi/lzmadelphi.linux.$ARCH.o LZMADelphi/lzmadelphi.c
 
-# zlib built in (0.9.9f; docs/ROADMAP-1.0.0.md point 3): the deflate side of
+# zlib built in (0.9.9f; docs/ROADMAP-2.0.0.md point 3): the deflate side of
 # -mzlib/-mpng, which used the SYSTEM libz.so.1 on Linux (another zlib, e.g.
 # zlib-ng in compatibility mode, could write other bytes). Same commit as
 # Windows' zlib1.dll (build-plugins-windows.sh): v1.4, deflate output equal to

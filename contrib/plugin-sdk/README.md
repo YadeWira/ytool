@@ -106,6 +106,6 @@ if it is missing, `-m` says so.
 
 ## What is next
 
-ytool 1.0.0 will record in the `.ytp` which plugin (and which version) made
+ytool 2.0.0 will record in the `.ytp` which plugin (and which version) made
 it, so decode can say "this needs plugin X" before it starts, and will have
 one documented manifest instead of the two INI dialects.

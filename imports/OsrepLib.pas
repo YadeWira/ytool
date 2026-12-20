@@ -1,6 +1,6 @@
 unit OsrepLib;
 
-{ OSREP built into ytool (0.9.9f; docs/ROADMAP-1.0.0.md point 3).
+{ OSREP built into ytool (0.9.9f; docs/ROADMAP-2.0.0.md point 3).
 
   contrib/osrep holds OSREP's own embeddable unit (github.com/YadeWira/
   omega-srep, MIT; contrib/fetch-osrep-unit.sh). Its OsrepRunArgs runs one
