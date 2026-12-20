@@ -83,3 +83,4 @@ contrib/embedded/
 /ppa-x86.dll
 /ppa-LICENSES.txt
 /poa-LICENSES.txt
+__pycache__/
