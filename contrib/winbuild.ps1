@@ -38,6 +38,12 @@ if (-not $Plugins) {
   if (-not (Test-Path "$pjaOut\c\pjav7c.o") -or -not (Test-Path "$pjaSrc\pjapack.pas")) {
     Write-Error "faltan PJA (fuentes u objetos C): contrib/build-pja.sh win64.x64 c en Linux"; exit 1
   }
+  # the C objects must be of the PJA whose units are compiled here
+  $pjaRef = [regex]::Match((Get-Content -Raw contrib\build-pja.sh), 'PJA_REF="([0-9a-f]{40})"').Groups[1].Value
+  $objRef = if (Test-Path "$pjaOut\c.ref") { (Get-Content -Raw "$pjaOut\c.ref").Trim() } else { "" }
+  if (-not $pjaRef -or $objRef -ne $pjaRef) {
+    Write-Error "los objetos C de PJA son de otra version ('$objRef', no '$pjaRef'): contrib/build-pja.sh win64.x64 c en Linux"; exit 1
+  }
   New-Item -ItemType Directory -Force "$pjaOut\u" | Out-Null
   & $fpc -O3 -dPJA_FAST "-Fu$pjaSrc" "-Fi$pjaSrc" "-Fo$pjaOut\c" "-FU$pjaOut\u" contrib\pja\PjaBuiltin.pas *> "$pjaOut\fpc.log"
   if ($LASTEXITCODE -ne 0) { Get-Content "$pjaOut\fpc.log" | Select-String "Error|Fatal"; Write-Error "PJA no compilo"; exit 1 }

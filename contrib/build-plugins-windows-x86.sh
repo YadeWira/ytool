@@ -135,9 +135,9 @@ fi
 # The library is PJA's released build (FreePascal plus C), downloaded and
 # checked against the SHA-256 in that release's SHA256SUMS; the version is
 # spelled once.
-PJA_VER="0.9.19"
+PJA_VER="0.9.20"
 PJA_ASSET="pja-${PJA_VER}-lib-windows-x86.zip"
-PJA_SHA256="02d3679ae5b0f72d32234938f1467465f000f8e12e1f5014f5b4b03b829d628e"
+PJA_SHA256="425d49a063432162833624e1e4260894cd680f464b5fffe6fad81057ef134aba"
 echo "==> PJA (pja-x86.dll)"
 if curl -sfL -o "$CSRC/$PJA_ASSET" \
     "https://github.com/YadeWira/PJA/releases/download/v${PJA_VER}/$PJA_ASSET" \

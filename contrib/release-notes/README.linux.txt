@@ -13,7 +13,7 @@ pmpa-LICENSES.txt  las licencias de PMPA 0.9.1, que va dentro (-mpmpa)
 Van dentro de ytool: plzo (LZO 2.10 reescrito, MIT: -mlzo1x, -mlzo1c, -mlzo2a), zlib
 1.4 (-mzlib, -mpng), lz4 1.11.1, 1.10.0 y 1.7.5 (-mlz4*, -munity), libdeflate 1.27
 (-mlibdeflate), lzlib 1.16 (-mlzip), zstd 1.6.0 (-mzstd), fast-lzma2 1.2.1 (la
-compresion final, -l#), FLAC (-mflac), WavPack (-mwavpack), PJA 0.9.19 (JPEG,
+compresion final, -l#), FLAC (-mflac), WavPack (-mwavpack), PJA 0.9.20 (JPEG,
 JPEG-LS y JPEG 2000, -mpja), y comprimidas dentro del programa las bibliotecas de
 preflate (-mpreflate, -mpng), brunsli (-mbrunsli), zpaq-std 2.25.0 sin bzip3 (la
 compresion final -zsp) POA 0.3.0 (-mfsb: bancos de sonido de FMOD con Vorbis)

@@ -21,7 +21,7 @@ CSRC="$(pwd)/.csrc"
 . "$(pwd)/pin-repo.sh"
 T="${1:?usage: build-pja.sh <target> [c|units|all]}"
 WHAT="${2:-all}"
-PJA_REF="bb89f05098aea890106cd2864a8ed9d6ac1b0a8e"   # PJA v0.9.19 (pas/pjaembed.pas)
+PJA_REF="a83e71a4cc40cff6918cdd4f049185f736d07b3f"   # PJA v0.9.20 (pas/pjaembed.pas)
 pin_repo https://github.com/YadeWira/PJA "$CSRC/pja-src" "$PJA_REF" >/dev/null || exit 1
 P="$CSRC/pja-src/pas"
 case "$T" in   # FPC's names for the targets: $FPCTARGET in ytool's -Fu
@@ -39,8 +39,12 @@ case "$T" in
   *) echo "unknown target $T" >&2; exit 1 ;;
 esac
 if [ "$WHAT" != units ]; then
-  rm -rf "$O/c"; mkdir -p "$O/c"
+  rm -rf "$O/c" "$O/c.ref"; mkdir -p "$O/c"
   CC="$CC" sh "$P/build_c.sh" "$O/c" >/dev/null
+  # which PJA the objects are of: winbuild*.ps1 stops if it is not PJA_REF.
+  # 0.9.9u and 0.9.9v for Windows had 0.9.19's units with 0.9.18's objects:
+  # big photos stayed raw, and a .ytp with them made elsewhere did not decode
+  echo "$PJA_REF" > "$O/c.ref"
   echo "   OK -> pja/out/$FT/c ($(ls "$O/c" | wc -l) objects)"
 fi
 if [ "$WHAT" != c ]; then
