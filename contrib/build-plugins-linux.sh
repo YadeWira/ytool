@@ -141,6 +141,8 @@ fetch_zpaqstd "linux-$ARCH" "$OUT/libzpaqstd.so" "$OUT" || true
 fetch_poa "linux-$ARCH" "$OUT/libpoa.so" "$OUT" || true
 # PPA, -mppa (0.9.9s)
 fetch_ppa "linux-$ARCH" "$OUT/libppa.so" "$OUT" || true
+# PMPA, -mpmpa (0.9.9v)
+fetch_pmpa "linux-$ARCH" "$OUT/libpmpa.so" "$OUT" || true
 
 # ── preflate (improves the zlib codec: reconstructs deflate from any encoder) ─
 echo "==> preflate (libpreflate.so)"

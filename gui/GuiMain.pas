@@ -234,11 +234,11 @@ const
   GroupTitles: array[0..5] of TStr = (sGrpDeflate, sGrpJpeg, sGrpZstd, sGrpLzma, sGrpLzo, sGrpWav);
   GroupCodecs: array[0..5] of string = (
     'zlib preflate libdeflate png ppa', 'pja brunsli', 'zstd lz4 lz4hc lz4f unity',
-    'lzma lzip', 'lzo1x lzo1c lzo2a', 'flac wavpack fsb');
+    'lzma lzip', 'lzo1x lzo1c lzo2a', 'flac wavpack fsb pmpa');
   // a tooltip per codec, in the order of GroupCodecs
-  CodecHints: array[0..19] of TStr = (sHZlib, sHPreflate, sHLibdeflate, sHPng,
+  CodecHints: array[0..20] of TStr = (sHZlib, sHPreflate, sHLibdeflate, sHPng,
     sHPpa, sHPja, sHBrunsli, sHZstd, sHLz4, sHLz4hc, sHLz4f, sHUnity, sHLzma, sHLzip,
-    sHLzo1x, sHLzo1c, sHLzo2a, sHFlac, sHWavpack, sHFsb);
+    sHLzo1x, sHLzo1c, sHLzo2a, sHFlac, sHWavpack, sHFsb, sHPmpa);
   // zpaq-std's algorithms for -zsp:ma: name:lowest:highest:default level
   // (as ZspAlgorithm in PrecompMain)
   ZsAlgos: array[0..28] of string = ('zstd:1:22:3', 'brotli:0:11:11',

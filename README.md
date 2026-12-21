@@ -85,6 +85,7 @@ summary. Redirected to a file or a pipe they print only the summary, as plain te
 | raw LZMA | `lzma` | LZMA SDK 26.06 |
 | lzip (`.lz`, plzip, tarlz) | `lzip` | [lzlib](https://www.nongnu.org/lzip/lzlib.html) 1.16 (rebuilds lzip 1.22-1.26) |
 | WAV | `flac`, `wavpack` | libFLAC 1.5, WavPack 5.9 |
+| MPEG audio (MP3, MP2, MP1), with their tags and covers | `pmpa` | [PMPA](https://github.com/YadeWira/PMPA) 0.9.0 (inside the full build, next to ytool-plugins): about 17% smaller, the size of the `pmpa` program alone; about 0.8 MB/s a thread |
 | FMOD sound banks (FSB5, Vorbis) | `fsb` | [POA](https://github.com/YadeWira/POA) 0.3.0 (inside the full build, next to ytool-plugins); slow: about 40-80 KB/s a core, compressing and decoding |
 | Oodle | `kraken`, `mermaid`, … | proprietary: bring your own, next to ytool (`oo2core_9_win64.dll` on Windows, `liboo2corelinux64.so.9` or `liboo2core.so.9` on Linux x64) or with `-oodle<path>` |
 | duplicates | `-dd` | in memory; `-srep[:m#:…]` uses srep, not included ¹; `-osrep[:m#:…]` uses OSREP, included ² |
@@ -93,20 +94,19 @@ summary. Redirected to a file or a pipe they print only the summary, as plain te
 
 ### Coming soon: the new pack family
 
-[PJA](https://github.com/YadeWira/PJA), [POA](https://github.com/YadeWira/POA) (`-mfsb`) and [PPA](https://github.com/YadeWira/PPA) (`-mppa`) are the first of a family of recompressors with the same rule (the
+[PJA](https://github.com/YadeWira/PJA), [POA](https://github.com/YadeWira/POA) (`-mfsb`), [PPA](https://github.com/YadeWira/PPA) (`-mppa`) and [PMPA](https://github.com/YadeWira/PMPA) (`-mpmpa`) are the first of a family of recompressors with the same rule (the
 original comes back byte for byte, and nothing is written unless it verified). The others join ytool as
 each one reaches a stable release:
 
 | | Streams | Successor of |
 |---|---|---|
-| [PMPA](https://github.com/YadeWira/PMPA) | MPEG audio (MP1, MP2, MP3) | packMP3, packMP2 |
 | [PRA](https://github.com/YadeWira/PRA) | raster images (PNM, BMP, TIFF, PSD, HDR…) | packPNM |
 | [PAIA](https://github.com/YadeWira/PAIA) | animated images (GIF, WebP, FLI/FLC, ANI…) | — |
 | [POA](https://github.com/YadeWira/POA) | Ogg (Vorbis, Opus, FLAC, Speex, Theora) | — |
 | [PDA](https://github.com/YadeWira/PDA) | documents (PDF, Office, OpenDocument, EPUB, CHM…) | — |
 | [PEA](https://github.com/YadeWira/PEA) | executables (x86 and x64 code) | — |
 
-packJPG, packPNG and packMP3 were retired in 0.9.9a in favour of this family.
+packJPG, packPNG and packMP3 were retired in 0.9.9a in favour of this family (PMPA succeeds packMP3 and packMP2).
 
 ¹ SREP's sources are "All rights reserved", so ytool does not ship it. Put `srep64`/`srep.exe` next to
 ytool to use `-srep` ([personal builds](https://github.com/YadeWira/srep-builds), 3.94 or later:
@@ -127,7 +127,7 @@ with a slower encode.
 ## Differences from xtool 0.9.9
 
 - **Own container format.** ytool's files are not xtool's and the two do not read each other's.
-- **Missing:** the `mp3` scanner (until PMPA is stable), the `ogg`, `bink` and `wwise` scanners, `gdeflate`,
+- **Missing:** the `ogg`, `bink` and `wwise` scanners, `gdeflate`,
   `-cfgoodle`, and the brute mode (`-b`) for Oodle. `-cfgzlib:st<n>` (the deflate strategy), `-cfgzstd`
   (all 13 of 0.9.9's keys), `-cfglz4` (acceleration, block size, favorDecSpeed…), `-b` for lz4, lz4f and
   zstd (the same candidates and lines as 0.9.9, minutes faster), and zipcrypto are there. How 0.9.9's `-b` and `-cfg` work, read from its binary:

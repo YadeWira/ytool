@@ -159,6 +159,8 @@ fetch_zpaqstd windows-x64 "$ROOT/zpaqstd.dll" "$ROOT" || true
 fetch_poa windows-x64 "$ROOT/poa.dll" "$ROOT" || true
 # PPA, -mppa (0.9.9s)
 fetch_ppa windows-x64 "$ROOT/ppa.dll" "$ROOT" || true
+# PMPA, -mpmpa (0.9.9v)
+fetch_pmpa windows-x64 "$ROOT/pmpa.dll" "$ROOT" || true
 
 # ── preflate (improves the zlib codec: reconstructs deflate from any encoder) ─
 echo "==> preflate (preflate_dll.dll)"

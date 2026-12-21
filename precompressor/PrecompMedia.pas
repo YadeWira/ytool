@@ -5,7 +5,7 @@ unit PrecompMedia;
 interface
 
 uses
-  BrunsliDLL, FLACDLL, PJADLL, POADLL, PPADLL, WavPackDLL,
+  BrunsliDLL, FLACDLL, PJADLL, PMPADLL, POADLL, PPADLL, WavPackDLL,
   Utils,
   PrecompUtils,
   SysUtils, Classes, Math;
@@ -23,7 +23,10 @@ const
   // 4 was 'packmp3' (PMPA, its successor, is not stable yet).
   // 0.9.9s: 3 is 'ppa'. jojpeg never wrote a stream in any ytool (it had no
   // library to run with), and the 3 bits of the option are all taken.
-  MediaCodecs: array of PChar = ['flac', '', 'brunsli', 'ppa', '',
+  // 0.9.9v: 4 is 'pmpa', packMP3's successor. No ytool that reads XTP2 ever
+  // wrote a packMP3 stream (it went in 0.9.9a), and PMPA checks its own
+  // magic, size and hash besides.
+  MediaCodecs: array of PChar = ['flac', '', 'brunsli', 'ppa', 'pmpa',
     'wavpack', 'pja', 'fsb'];
   CODEC_COUNT = 8;
   FLAC_CODEC = 0;
@@ -34,6 +37,8 @@ const
   FSB_CODEC = 7;
   // 0.9.9s: the PNG family (PNG, APNG, MNG, JNG), whole files, through PPA
   PPA_CODEC = 3;
+  // 0.9.9v: MPEG audio (MP1, MP2, MP3, with their tags), through PMPA
+  PMPA_CODEC = 4;
 
 const
   FLAC_LEVEL = 5;
@@ -888,6 +893,130 @@ begin
   end;
 end;
 
+// 0.9.9v: the MPEG audio PMPA takes, found as its filter finds it (PMPA's
+// doc/LIBRARY.md): a run of at least 3 frames, each header valid (no
+// reserved field, not free format) and of the stream of the first (MPEG
+// version, layer, sample rate), each frame starting where the one before
+// ends and followed by another such header, a tag (TAG, ID3, APETAGEX) or
+// the end of the data; with the ID3v2 tag that ends where the run starts (up
+// to 64 KiB of zeros after it) and the 128-byte ID3v1 tag right after it.
+// B is an ID3v2 tag or a frame; the length of what goes to PMPA, or 0.
+const
+  MPA_MAX_RUN = 256 * 1024 * 1024; // PMPA's filter cuts runs there too
+  MPA_KBPS: array [0 .. 4, 0 .. 15] of Word = (
+    (0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448, 0),
+    (0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 0),
+    (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0),
+    (0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256, 0),
+    (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0));
+  MPA_RATE: array [0 .. 3, 0 .. 2] of Cardinal = ((11025, 12000, 8000), (0, 0,
+    0), (22050, 24000, 16000), (44100, 48000, 32000));
+
+// the length of the frame whose header is at B (4 bytes there), 0 if it is
+// not a valid one; Stream: its version, layer and sample rate bits
+function MpaFrame(B: PByte; out Stream: Cardinal): Cardinal;
+var
+  Ver, Layer, BrI, SrI, Pad, T: Cardinal;
+begin
+  Result := 0;
+  Stream := 0;
+  if (B[0] <> $FF) or (B[1] and $E0 <> $E0) then
+    exit;
+  Ver := (B[1] shr 3) and 3;
+  Layer := (B[1] shr 1) and 3;
+  BrI := B[2] shr 4;
+  SrI := (B[2] shr 2) and 3;
+  Pad := (B[2] shr 1) and 1;
+  if (Ver = 1) or (Layer = 0) or (BrI = 0) or (BrI = 15) or (SrI = 3) or
+    (B[3] and 3 = 2) then
+    exit;
+  // the table: V1 L1, V1 L2, V1 L3, V2 L1, V2 L2/L3
+  if Ver = 3 then
+    T := 3 - Layer
+  else if Layer = 3 then
+    T := 3
+  else
+    T := 4;
+  if Layer = 3 then
+    Result := (12 * 1000 * Cardinal(MPA_KBPS[T, BrI]) div MPA_RATE[Ver, SrI] +
+      Pad) * 4
+  else if (Layer = 1) and (Ver <> 3) then
+    Result := 72 * 1000 * Cardinal(MPA_KBPS[T, BrI]) div MPA_RATE[Ver, SrI] + Pad
+  else
+    Result := 144 * 1000 * Cardinal(MPA_KBPS[T, BrI]) div MPA_RATE[Ver, SrI] + Pad;
+  Stream := (B[1] and $1E) or (SrI shl 8);
+end;
+
+function MpaRun(B: PByte; N: NativeInt): NativeInt;
+var
+  P, L: NativeInt;
+  S0, S, Frames: Cardinal;
+begin
+  Result := 0;
+  if N < 4 then
+    exit;
+  L := MpaFrame(B, S0);
+  if L = 0 then
+    exit;
+  P := 0;
+  Frames := 0;
+  while (P + 4 <= N) and (P < MPA_MAX_RUN) do
+  begin
+    L := MpaFrame(B + P, S);
+    if (L = 0) or (S <> S0) or (P + L > N) then
+      break;
+    // what follows the frame: another of the stream, a tag, or the end
+    if P + L + 4 <= N then
+    begin
+      if not((MpaFrame(B + P + L, S) > 0) and (S = S0)) and
+        not CompareMem(B + P + L, PAnsiChar('TAG'), 3) and
+        not CompareMem(B + P + L, PAnsiChar('ID3'), 3) and
+        not((P + L + 8 <= N) and CompareMem(B + P + L, PAnsiChar('APETAGEX'), 8))
+      then
+        break;
+    end
+    else if P + L <> N then
+      break;
+    Inc(P, L);
+    Inc(Frames);
+  end;
+  if Frames < 3 then
+    exit;
+  // the ID3v1 tag right after it
+  if (P + 128 <= N) and CompareMem(B + P, PAnsiChar('TAG'), 3) then
+    Inc(P, 128);
+  Result := P;
+end;
+
+function MpaCandidateSize(B: PByte; N: NativeInt): NativeInt;
+var
+  P, Pad, R: NativeInt;
+  Sz: Cardinal;
+begin
+  Result := 0;
+  if N < 16 then
+    exit;
+  if B[0] = $FF then
+    exit(MpaRun(B, N));
+  // ID3v2: "ID3", version, flags, a syncsafe size (+ 10 with a footer)
+  if not CompareMem(B, PAnsiChar('ID3'), 3) or (B[3] = $FF) or (B[4] = $FF) or
+    ((B[6] or B[7] or B[8] or B[9]) and $80 <> 0) then
+    exit;
+  Sz := (Cardinal(B[6]) shl 21) or (Cardinal(B[7]) shl 14) or
+    (Cardinal(B[8]) shl 7) or B[9];
+  P := 10 + NativeInt(Sz);
+  if B[5] and $10 <> 0 then
+    Inc(P, 10);
+  Pad := 0;
+  while (P + Pad < N) and (Pad < 65536) and (B[P + Pad] = 0) do
+    Inc(Pad);
+  if P + Pad >= N then
+    exit;
+  R := MpaRun(B + P + Pad, N - P - Pad);
+  if R > 0 then
+    Result := P + Pad + R;
+end;
+
 function FsbScan(Instance: Integer; Input: PByte; Pos, SizeEx: NativeInt;
   Add: _PrecompAdd; Funcs: PPrecompFuncs): NativeInt;
 type
@@ -1065,6 +1194,7 @@ begin
   CodecAvailable[WAVPACK_CODEC] := WavPackDLL.DLLLoaded;
   CodecAvailable[FSB_CODEC] := POADLL.DLLLoaded;
   CodecAvailable[PPA_CODEC] := PPADLL.DLLLoaded;
+  CodecAvailable[PMPA_CODEC] := PMPADLL.DLLLoaded;
   X := 0;
   while Funcs^.GetCodec(Command, X, False) <> '' do
   begin
@@ -1095,7 +1225,10 @@ begin
       if Funcs^.GetParam(Command, X, 'l') <> '' then
         PpaLevel := EnsureRange(StrToIntDef(Funcs^.GetParam(Command, X, 'l'),
           PPA_LEVEL_DEFAULT), 1, 5);
-    end;
+    end
+    else if (CompareText(S, MediaCodecs[PMPA_CODEC]) = 0) and PMPADLL.DLLLoaded
+    then
+      CodecEnabled[PMPA_CODEC] := True;
     Inc(X);
   end;
   if CodecAvailable[WAVPACK_CODEC] then
@@ -1197,6 +1330,12 @@ begin
     begin
       SetBits(Option^, PPA_CODEC, 0, 3);
       Result := True;
+    end
+    else if (CompareText(S, MediaCodecs[PMPA_CODEC]) = 0) and PMPADLL.DLLLoaded
+    then
+    begin
+      SetBits(Option^, PMPA_CODEC, 0, 3);
+      Result := True;
     end;
     Inc(I);
   end;
@@ -1219,6 +1358,27 @@ begin
   Pos := 0;
   while Pos < Size do
   begin
+    // MPEG audio first: an ID3v2 tag's cover is part of the file PMPA takes
+    if CodecEnabled[PMPA_CODEC] and ((Input[Pos] = $FF) or (Input[Pos] = $49))
+    then
+    begin
+      Y := MpaCandidateSize(Input + Pos, SizeEx - Pos);
+      if Y > 0 then
+      begin
+        Output(Instance, Input + Pos, Y);
+        SI.Position := Pos;
+        SI.OldSize := Y;
+        SI.NewSize := Y;
+        SI.Resource := 0;
+        SI.Option := 0;
+        SetBits(SI.Option, PMPA_CODEC, 0, 3);
+        SI.Status := TStreamStatus.None;
+        Funcs^.LogScan1(MediaCodecs[PMPA_CODEC], SI.Position, SI.OldSize, -1);
+        Add(Instance, @SI, nil, nil);
+        Inc(Pos, SI.OldSize);
+        continue;
+      end;
+    end;
     if CodecEnabled[FSB_CODEC] and (PCardinal(Input + Pos)^ = FSB5_SIGN) then
     begin
       Y := FsbScan(Instance, Input, Pos, SizeEx, Add, Funcs);
@@ -1384,6 +1544,11 @@ begin
         Y := PpaCandidateSize(Input, Y);
         data_size := Y;
       end;
+    PMPA_CODEC:
+      begin
+        Y := MpaCandidateSize(Input, Y);
+        data_size := Y;
+      end;
     BRUNSLI_CODEC:
       begin
         if GetJPEGInfo(Input, Y, @data_size, @progressive) then
@@ -1507,6 +1672,26 @@ begin
             end;
           finally
             ppa_free(PjaOut);
+          end;
+      end;
+    PMPA_CODEC:
+      begin
+        // one thread per stream (ytool runs streams in parallel); PMPA
+        // decodes its result and compares it before PMPA_OK; PMPA_E_NOT_TAKEN
+        // (not one it takes, or no smaller) leaves the stream raw
+        PjaOut := nil;
+        PjaSize := 0;
+        if PMPADLL.Bind and (pmpa_compress(OldInput, StreamInfo^.OldSize,
+          @PjaOut, @PjaSize, 1) = PMPA_OK) then
+          try
+            if PjaSize < NativeUInt(StreamInfo^.NewSize) then
+            begin
+              Move(PjaOut^, NewInput^, PjaSize);
+              StreamInfo^.NewSize := PjaSize;
+              Result := True;
+            end;
+          finally
+            pmpa_free(PjaOut);
           end;
       end;
     FSB_CODEC:
@@ -1652,6 +1837,22 @@ begin
               Output(Instance, PjaOut, PjaSize);
           finally
             ppa_free(PjaOut);
+          end;
+        Res := PjaSize;
+      end;
+    PMPA_CODEC:
+      begin
+        // max_size: the original's size; PMPA also checks its size and hash
+        PjaOut := nil;
+        PjaSize := 0;
+        if PMPADLL.Bind and (pmpa_decompress(Input, StreamInfo.NewSize, @PjaOut,
+          @PjaSize, StreamInfo.OldSize, 1) = PMPA_OK) then
+          try
+            Result := PjaSize = NativeUInt(StreamInfo.OldSize);
+            if Result then
+              Output(Instance, PjaOut, PjaSize);
+          finally
+            pmpa_free(PjaOut);
           end;
         Res := PjaSize;
       end;

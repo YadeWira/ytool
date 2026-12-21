@@ -20,7 +20,7 @@ type
     sDetect, sDetectHint,
     sGrpDeflate, sGrpJpeg, sGrpZstd, sGrpLzma, sGrpLzo, sGrpWav,
     sHZlib, sHPreflate, sHLibdeflate, sHPng, sHPpa, sHPja, sHBrunsli, sHZstd, sHLz4,
-    sHLz4hc, sHLz4f, sHUnity, sHLzma, sHLzip, sHLzo1x, sHLzo1c, sHLzo2a, sHFlac, sHWavpack, sHFsb,
+    sHLz4hc, sHLz4f, sHUnity, sHLzma, sHLzip, sHLzo1x, sHLzo1c, sHLzo2a, sHFlac, sHWavpack, sHFsb, sHPmpa,
     sNoLibrary,
     sRepeated,
     sDepthHint, sOther, sOtherHint,
@@ -101,7 +101,7 @@ const
     // sGrpLzo
     ('LZO', 'LZO', 'LZO', 'LZO'),
     // sGrpWav
-    ('Audio (WAV, FMOD banks)', 'Audio (WAV, bancos de FMOD)', 'Áudio (WAV, bancos do FMOD)', 'Аудио (WAV, банки FMOD)'),
+    ('Audio (WAV, FMOD banks, MP3)', 'Audio (WAV, bancos de FMOD, MP3)', 'Áudio (WAV, bancos do FMOD, MP3)', 'Аудио (WAV, банки FMOD, MP3)'),
     // sHZlib
     ('fast, for most deflate', 'rápido, para casi todo deflate', 'rápido, para quase todo deflate',
      'быстрый, для большинства deflate'),
@@ -151,6 +151,11 @@ const
      'bancos de sonido de FMOD (FSB5, Vorbis), con POA: lento',
      'bancos de som do FMOD (FSB5, Vorbis), com o POA: lento',
      'звуковые банки FMOD (FSB5, Vorbis), через POA: медленно'),
+    // sHPmpa
+    ('MP3, MP2 and MP1, with their tags, through PMPA',
+     'MP3, MP2 y MP1, con sus etiquetas, con PMPA',
+     'MP3, MP2 e MP1, com as suas etiquetas, com o PMPA',
+     'MP3, MP2 и MP1 с тегами, через PMPA'),
     // sNoLibrary
     (' (its library is not next to ytool)', ' (su biblioteca no está junto a ytool)',
      ' (a biblioteca dele não está junto ao ytool)', ' (его библиотеки нет рядом с ytool)'),

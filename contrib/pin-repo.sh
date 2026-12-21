@@ -474,3 +474,41 @@ fetch_ppa() {
     rm -f "$CSRC/$asset"; echo "   (PPA: descarga fallida o SHA-256 distinto)"; return 1
   fi
 }
+
+# fetch_pmpa <platform> <dest library> <dest folder for its licences>
+# PMPA's library (github.com/YadeWira/PMPA, MIT; -mpmpa, 0.9.9v), from its
+# release, SHA-256 checked. Its licences (PMPA's and those of what it carries
+# for the covers: PJA, PPA, libdeflate, zlib-ng, zopfli) go into one file,
+# pmpa-LICENSES.txt. platform: linux-x64 linux-x86 windows-x64 windows-x86.
+PMPA_VER="0.9.0"
+fetch_pmpa() {
+  local plat="$1" dest="$2" lic="$3" sha pp ext
+  case "$plat" in
+    linux-x64)   pp=linux-x86_64; ext=tar.gz; sha=cf8cbc3687a2e461287fcba25d7cc21312d0a06761e6a9d5f0bbc835d2c49472 ;;
+    linux-x86)   pp=linux-x86;    ext=tar.gz; sha=053647dbcee6fb4d680b5cb9c0b53f9de00f92d4a47230a065b02e6284c11b58 ;;
+    windows-x64) pp=windows-x64;  ext=zip;    sha=551cafa159fd2a704d0ed2f11e17bb305c4fd9b1840799099c8adb907f37655d ;;
+    windows-x86) pp=windows-x86;  ext=zip;    sha=3bdf0bfb13fa4cfd830c7376c49c3c29b0de754540952b5e6bf6f5911e8737af ;;
+    *) echo "   (PMPA: unknown platform $plat)"; return 1 ;;
+  esac
+  local name="pmpa-${PMPA_VER}-lib-$pp" asset d="$CSRC/pmpa-lib-$plat"
+  asset="$name.$ext"
+  echo "==> PMPA ${PMPA_VER} ($(basename "$dest"))"
+  if { [ -f "$CSRC/$asset" ] && echo "$sha  $CSRC/$asset" | sha256sum -c --status; } \
+     || { curl -sfL -o "$CSRC/$asset" \
+            "https://github.com/YadeWira/PMPA/releases/download/v${PMPA_VER}/$asset" \
+          && echo "$sha  $CSRC/$asset" | sha256sum -c --status; }; then
+    rm -rf "$d" && mkdir -p "$d" || return 1
+    if [ "$ext" = zip ]; then ( cd "$d" && unzip -q -o "$CSRC/$asset" ) || return 1
+    else tar xzf "$CSRC/$asset" -C "$d" || return 1; fi
+    local src="$d/$name" f
+    cp "$src"/pmpa.so "$dest" 2>/dev/null || cp "$src"/pmpa.dll "$dest" || return 1
+    { for f in LICENSE NOTICE LICENSE-PPA NOTICE-PPA LICENSE-PJA NOTICE-PJA \
+               LICENSE-libdeflate LICENSE-zlib-ng LICENSE-zopfli; do
+        [ -f "$src/$f" ] || continue
+        printf '==== %s (PMPA %s) ====\n\n' "$f" "$PMPA_VER"; cat "$src/$f"; printf '\n'
+      done; } > "$lic/pmpa-LICENSES.txt"
+    echo "   OK -> $(basename "$dest")"
+  else
+    rm -f "$CSRC/$asset"; echo "   (PMPA: descarga fallida o SHA-256 distinto)"; return 1
+  fi
+}

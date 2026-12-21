@@ -70,6 +70,9 @@ METHODS=("" "-mzlib" "-mzlib+zstd" "-mzlib -dd" "-mzlib -dd1" "-mzlib -rzstd" \
 # "-mppa" (0.9.9s): the PNG files through PPA's library, libppa.so next to
 # ytool; without it the method is left out.
 [ -f libppa.so ] && METHODS+=("-mppa")
+# "-mpmpa" (0.9.9v): the MPEG audio through PMPA's library, libpmpa.so next to
+# ytool; without it the method is left out.
+[ -f libpmpa.so ] && METHODS+=("-mpmpa")
 
 fail=0; pass=0; err=0; dead=0
 echo "== ytool regression =="
@@ -177,6 +180,8 @@ CODEC_EXPECT="
 "
 # (61_png_min.bin, 1.8 KB, PPA leaves as it is: no smaller)
 [ -f libppa.so ] && CODEC_EXPECT="${CODEC_EXPECT}62_png_photo.bin|-mppa|1
+"
+[ -f libpmpa.so ] && CODEC_EXPECT="${CODEC_EXPECT}72_mp3_min.bin|-mpmpa|1
 "
 
 # Escape valvula para la UNICA configuracion donde no tener codecs es

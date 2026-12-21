@@ -82,5 +82,9 @@ contrib/embedded/
 /ppa.dll
 /ppa-x86.dll
 /ppa-LICENSES.txt
+/libpmpa.so
+/pmpa.dll
+/pmpa-x86.dll
+/pmpa-LICENSES.txt
 /poa-LICENSES.txt
 __pycache__/

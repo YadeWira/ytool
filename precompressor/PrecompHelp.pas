@@ -35,7 +35,7 @@ implementation
 uses
   SysUtils, Utils, CliUI,
   ZLibDLL, PreflateDLL, LibDeflateDLL, LZlibDLL, LZ4DLL, LZODLL, ZSTDDLL, OodleDLL, FLACDLL,
-  WavPackDLL, BrunsliDLL, PJADLL, POADLL, PPADLL, FLZMA2DLL, ZpaqStdLib;
+  WavPackDLL, BrunsliDLL, PJADLL, PMPADLL, POADLL, PPADLL, FLZMA2DLL, ZpaqStdLib;
 
 const
   OPT_WIDTH = 20;
@@ -117,8 +117,8 @@ begin
   CodecRow('lzo', ['lzo1x', 'lzo1c', 'lzo2a'], [LZODLL.DLLLoaded,
     LZODLL.DLLLoaded, LZODLL.DLLLoaded]);
   CodecRow('lzma', ['lzma', 'lzip'], [True, LZlibDLL.DLLLoaded]);
-  CodecRow('audio', ['flac', 'wavpack', 'fsb'], [FLACDLL.DLLLoaded,
-    WavPackDLL.DLLLoaded, POADLL.DLLLoaded]);
+  CodecRow('audio', ['flac', 'wavpack', 'fsb', 'pmpa'], [FLACDLL.DLLLoaded,
+    WavPackDLL.DLLLoaded, POADLL.DLLLoaded, PMPADLL.DLLLoaded]);
   CodecRow('Oodle', ['kraken', 'mermaid', 'selkie', 'hydra', 'leviathan',
     'lzna'], [OodleDLL.DLLLoaded, OodleDLL.DLLLoaded, OodleDLL.DLLLoaded,
     OodleDLL.DLLLoaded, OodleDLL.DLLLoaded, OodleDLL.DLLLoaded]);
@@ -259,6 +259,9 @@ begin
   // largest combination unless it gains much)
   Add('fsb', 'fsb', POADLL.DLLLoaded,
     {$IFDEF MSWINDOWS}'poa.dll'{$ELSE}'libpoa.so'{$ENDIF});
+  // 0.9.9v: MPEG audio (MP3, MP2, MP1) through PMPA
+  Add('pmpa', 'mpa', PMPADLL.DLLLoaded,
+    {$IFDEF MSWINDOWS}'pmpa.dll'{$ELSE}'libpmpa.so'{$ENDIF});
   Add('kraken', 'oodle', OodleDLL.DLLLoaded,
     {$IFDEF MSWINDOWS}'Oodle (oo2core_9' + OodleDLL.OODLELZ_ARCH + ')'{$ELSE}'Oodle (liboo2corelinux64.so.9)'{$ENDIF});
   Add('mermaid', 'oodle', OodleDLL.DLLLoaded,
