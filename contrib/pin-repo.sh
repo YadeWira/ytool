@@ -366,19 +366,19 @@ TC
 # alone first (2.22.2 doubled the time with fewer blocks than threads).
 # 2.23.0 adds -ma:lz6hc2 and newer codecs (lz6, zxc write other bytes; the
 # levels and the rest the same as 2.22.3).
-ZPAQSTD_VER="2.24.0"
+ZPAQSTD_VER="2.25.0"
 fetch_zpaqstd() {
   local plat="$1" dest="$2" lic="$3" var="${4:-}" sha sfx=""
   [ "$var" = nobzip3 ] && sfx="-nobzip3"
   case "$plat$sfx" in
-    linux-x64)           sha=f41db584e0517f5a2e0f887084fd99113eaa8472544a68ae868c7b9eb4e45adf ;;
-    linux-x86)           sha=4ec0024855adf7aa5a0a9d1d429dfb4467abd87e9262c20ffaec2151d1392993 ;;
-    windows-x64)         sha=c5e1e68c2e78ff931bad38c41e907bc1b2aebcf0444e430240b27634fa91b124 ;;
-    windows-x86)         sha=6479e1f6b7e8868fcf59a2e030d62245d69d25fd8a69ef83769f1bc1043cfe4e ;;
-    linux-x64-nobzip3)   sha=1bbb8aa580f02cc536029b02b46d7ae619d665e94bbe7170112dcf61d6848b01 ;;
-    linux-x86-nobzip3)   sha=39d5ace1ec2a4ef05201b57fdc3b571ed1e24e2694d5f103abb905ea9ef170db ;;
-    windows-x64-nobzip3) sha=03aed5c1bff2b8ea3b6c92162b3d9c003de4d93565c76f9a1c2b01782772150a ;;
-    windows-x86-nobzip3) sha=6476a99b1cb1fdb20bf1212f78627f4023497e1c45c2ebab7617308203cf066e ;;
+    linux-x64)           sha=2798bdde39285b098d12070ce71bb0eadb0d25324c9cadf977194c5a729c9b45 ;;
+    linux-x86)           sha=5545d6c3c7391d32b550c0b4685aa72b6f956e245c6829cbfa5b30d87b7536b1 ;;
+    windows-x64)         sha=22a9c6c5c2f03c90cd63c02fdccef36eef8508a9ae38ecfeff61b60243919b88 ;;
+    windows-x86)         sha=424df40fd0b09ca77df81e7c1880b86c72b1b8ebcc512d47173a16b36fcbb69b ;;
+    linux-x64-nobzip3)   sha=6492522021122a24c8391f5910ab23598946924d6b7d0900115cbf8b4543daed ;;
+    linux-x86-nobzip3)   sha=a32d14e8f4b36cbd2649450ea4bbbdee66ded64b2d908befdfff2d3f785e94e5 ;;
+    windows-x64-nobzip3) sha=294ef10f4b3b8dd8ea7d899782fe2bf01143243e2be39bf731a290c564e64a1a ;;
+    windows-x86-nobzip3) sha=0c4ca603b793cc48a803a45d93883e7ecbbafe94b1e3cec01bc490fb4d26f4b6 ;;
     *) echo "   (zpaq-std: unknown platform $plat$sfx)"; return 1 ;;
   esac
   local name="zpaq-std-v${ZPAQSTD_VER}-${plat}-lib${sfx}"
@@ -442,14 +442,14 @@ fetch_poa() {
 # release, SHA-256 checked. Its licences (PPA's and those of what it carries:
 # PJA MIT, libdeflate MIT, zopfli Apache 2.0) go into one file,
 # ppa-LICENSES.txt. platform: linux-x64 linux-x86 windows-x64 windows-x86.
-PPA_VER="0.9.1"
+PPA_VER="0.9.2"
 fetch_ppa() {
   local plat="$1" dest="$2" lic="$3" sha pp ext
   case "$plat" in
-    linux-x64)   pp=linux-x86_64; ext=tar.gz; sha=8cc08e0f04d81ed43b7ef53fb5bdc2923243a756732d9b32601faabd2ff3b6cd ;;
-    linux-x86)   pp=linux-x86;    ext=tar.gz; sha=23100bf653fb3f7583ada7c1a982cd919d36b245a3e5a02b48c0108b050fe06b ;;
-    windows-x64) pp=windows-x64;  ext=zip;    sha=b5eb9ac388d4ae46314daec166c043d285b5642677a1cd0044b86d7cd39a3e1e ;;
-    windows-x86) pp=windows-x86;  ext=zip;    sha=f29f5a98736f3ea2f5af994bd903d8b5d38d60e76ac799a64297e1f73121095a ;;
+    linux-x64)   pp=linux-x86_64; ext=tar.gz; sha=5ca71ab1a0a51f2e7ed659dce731aca39d1b63814e7b1fff4d91a4402e52ccb6 ;;
+    linux-x86)   pp=linux-x86;    ext=tar.gz; sha=b801b641da9ff0932ad6e1794f551af0e6c7cb327696d4dada42a268874da34f ;;
+    windows-x64) pp=windows-x64;  ext=zip;    sha=5a2b99f51d6856d92c85dc94a1ab785fe6377356ec2a39bcbb6821840eea5ad7 ;;
+    windows-x86) pp=windows-x86;  ext=zip;    sha=c72213b277ddbe43ecf82431d9af1ea655930fdbd74ab3b0ac082e06b9476348 ;;
     *) echo "   (PPA: unknown platform $plat)"; return 1 ;;
   esac
   local name="ppa-${PPA_VER}-lib-$pp" asset d="$CSRC/ppa-lib-$plat"

@@ -10,8 +10,8 @@ ytool.exe            el programa (precomp, decode, extract, erase, execute, find
                      (-mzstd), fast-lzma2 1.2.1 (compresion final, -l#), FLAC (-mflac),
                      WavPack (-mwavpack), PJA 0.9.19 (JPEG, JPEG-LS, JPEG 2000: -mpja),
                      y las DLL de preflate (-mpreflate, -mpng), brunsli (-mbrunsli),
-                     zpaq-std 2.24.0 sin bzip3 (compresion final -zsp) y POA 0.3.0
-                     (-mfsb: bancos de sonido de FMOD con Vorbis) y PPA 0.9.1
+                     zpaq-std 2.25.0 sin bzip3 (compresion final -zsp) y POA 0.3.0
+                     (-mfsb: bancos de sonido de FMOD con Vorbis) y PPA 0.9.2
                      (-mppa: PNG, APNG, MNG y JNG), comprimidas:
                      al usarlas las escribe en un temporal que borra al salir
 ytool-gui.exe        una ventana para ytool: empaquetar, desempaquetar, analizar y las

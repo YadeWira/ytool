@@ -72,7 +72,7 @@ summary. Redirected to a file or a pipe they print only the summary, as plain te
 |---|---|---|
 | deflate (zlib, raw) | `zlib`, `libdeflate`, `preflate` | zlib (1.4 in the Windows builds), [libdeflate](https://github.com/ebiggers/libdeflate) 1.27, preflate |
 | PNG | `png` | zlib + preflate (with `-d1` and `-mzlib` or `-mpreflate`) |
-| PNG, APNG, MNG, JNG | `ppa` | [PPA](https://github.com/YadeWira/PPA) 0.9.1 (inside the full build, next to ytool-plugins): models the pixels, half the size of `-mpng`; slow, about 0.8 MB/s a thread; `-mppa:l1` to `l5` |
+| PNG, APNG, MNG, JNG | `ppa` | [PPA](https://github.com/YadeWira/PPA) 0.9.2 (inside the full build, next to ytool-plugins): models the pixels, half the size of `-mpng`; slow, about 0.8 MB/s a thread; `-mppa:l1` to `l5` |
 | JPEG, JPEG-LS, JPEG 2000 | `pja` | [PJA](https://github.com/YadeWira/PJA) 0.9.19 |
 | JPEG | `brunsli` | brunsli |
 | LZ4 frames / raw blocks | `lz4f` / `lz4`, `lz4hc` | lz4 1.11.1, then 1.10.0's fast mode and 1.7.5's lz4hc for data older lz4 wrote (raw blocks need their size: `-mlz4:s64kb`) |
@@ -86,7 +86,7 @@ summary. Redirected to a file or a pipe they print only the summary, as plain te
 | Oodle | `kraken`, `mermaid`, … | proprietary: bring your own `oo2core` |
 | duplicates | `-dd` | in memory; `-srep[:m#:…]` uses srep, not included ¹; `-osrep[:m#:…]` uses OSREP, included ² |
 | final stage | `-l#` | fast-lzma2 1.2.1 ([ultra-fast-lzma2](https://github.com/YadeWira/ultra-fast-lzma2)) |
-| final stage | `-zsp#` | [zpaq-std](https://github.com/YadeWira/zpaq-std) 2.24.0 (`libzpaqstd`; inside the full build without bzip3, next to ytool-plugins the normal one), levels 0-5 |
+| final stage | `-zsp#` | [zpaq-std](https://github.com/YadeWira/zpaq-std) 2.25.0 (`libzpaqstd`; inside the full build without bzip3, next to ytool-plugins the normal one), levels 0-5 |
 
 ### Coming soon: the new pack family
 
