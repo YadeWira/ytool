@@ -36,6 +36,9 @@ srep NO viene incluido (SREP 3.93a es "All rights reserved"). -dd1..-dd5 lo usan
 pones srep64 junto a ytool (builds: https://github.com/YadeWira/srep-builds), o su
 libreria libsrep.so (3.97+), que se usa antes que el programa; sin ninguno,
 ytool avisa y usa la dedup en memoria (-dd). -ddo usa OSREP 0.0.23 (MIT), que va dentro de ytool: no hace falta el programa osrep.
+Oodle tampoco viene (es propietario): -mkraken, -mmermaid... la usan si pones
+liboo2corelinux64.so.9 (la que traen los juegos de Unreal) o liboo2core.so.9 junto a ytool
+(x64), o con -oodle<ruta>.
 
 Uso (todas las opciones: ./ytool help precomp):
   ./ytool precomp -mzlib+zstd+pja entrada salida.ytp

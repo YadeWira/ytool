@@ -260,13 +260,13 @@ begin
   Add('fsb', 'fsb', POADLL.DLLLoaded,
     {$IFDEF MSWINDOWS}'poa.dll'{$ELSE}'libpoa.so'{$ENDIF});
   Add('kraken', 'oodle', OodleDLL.DLLLoaded,
-    {$IFDEF MSWINDOWS}'Oodle (oo2core)'{$ELSE}'Oodle (oo2core)'{$ENDIF});
+    {$IFDEF MSWINDOWS}'Oodle (oo2core_9' + OodleDLL.OODLELZ_ARCH + ')'{$ELSE}'Oodle (liboo2corelinux64.so.9)'{$ENDIF});
   Add('mermaid', 'oodle', OodleDLL.DLLLoaded,
-    {$IFDEF MSWINDOWS}'Oodle (oo2core)'{$ELSE}'Oodle (oo2core)'{$ENDIF});
+    {$IFDEF MSWINDOWS}'Oodle (oo2core_9' + OodleDLL.OODLELZ_ARCH + ')'{$ELSE}'Oodle (liboo2corelinux64.so.9)'{$ENDIF});
   Add('selkie', 'oodle', OodleDLL.DLLLoaded,
-    {$IFDEF MSWINDOWS}'Oodle (oo2core)'{$ELSE}'Oodle (oo2core)'{$ENDIF});
+    {$IFDEF MSWINDOWS}'Oodle (oo2core_9' + OodleDLL.OODLELZ_ARCH + ')'{$ELSE}'Oodle (liboo2corelinux64.so.9)'{$ENDIF});
   Add('leviathan', 'oodle', OodleDLL.DLLLoaded,
-    {$IFDEF MSWINDOWS}'Oodle (oo2core)'{$ELSE}'Oodle (oo2core)'{$ENDIF});
+    {$IFDEF MSWINDOWS}'Oodle (oo2core_9' + OodleDLL.OODLELZ_ARCH + ')'{$ELSE}'Oodle (liboo2corelinux64.so.9)'{$ENDIF});
 end;
 
 function ZspAvailable: Boolean;

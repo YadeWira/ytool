@@ -240,7 +240,8 @@ initialization
 
 // 0.9.6 (-oodl#): tries several Oodle libraries IN ORDER; the first one that loads
 // AND resolves Oodle_CheckVersion wins. Candidates: each -oodle<path> given (in the
-// order given) and then the default names oo2core_9..3 / oo2ext_9..3 in PluginsPath.
+// order given) and then the default names oo2core_9..3 / oo2ext_9..3 in PluginsPath
+// (and on Linux x64, liboo2corelinux64.so.9..3 / liboo2core.so.9..3).
 // Previously only ONE was tried (-oodle or the default oo2core_9), without checking
 // that it was actually a valid Oodle library.
 SetLength(Candidates, 0);
@@ -254,6 +255,20 @@ for I := 9 downto 3 do
 for I := 9 downto 3 do
   Insert(PluginsPath + 'oo2ext_' + I.ToString + OODLELZ_ARCH, Candidates,
     Length(Candidates));
+{$IF not defined(MSWINDOWS) and defined(CPU64)}
+// 0.9.9v: Linux's own Oodle library, as games and Unreal ship it
+// (liboo2corelinux64.so.9) or as the SDK names it (liboo2core.so.9). Before,
+// Linux only looked for the Windows names, which never load there, so Oodle
+// needed -oodle<path>. x86_64 has one calling convention, so the stdcall
+// declarations above fit the .so as they are.
+for I := 9 downto 3 do
+begin
+  Insert(PluginsPath + 'liboo2corelinux64.so.' + I.ToString, Candidates,
+    Length(Candidates));
+  Insert(PluginsPath + 'liboo2core.so.' + I.ToString, Candidates,
+    Length(Candidates));
+end;
+{$ENDIF}
 for I := Low(Candidates) to High(Candidates) do
   if Init(Candidates[I]) then
     break;
