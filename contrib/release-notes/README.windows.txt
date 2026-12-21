@@ -12,7 +12,7 @@ ytool.exe            el programa (precomp, decode, extract, erase, execute, find
                      y las DLL de preflate (-mpreflate, -mpng), brunsli (-mbrunsli),
                      zpaq-std 2.25.0 sin bzip3 (compresion final -zsp), POA 0.3.0
                      (-mfsb: bancos de sonido de FMOD con Vorbis), PPA 0.9.2
-                     (-mppa: PNG, APNG, MNG y JNG) y PMPA 0.9.0 (-mpmpa: MP3, MP2
+                     (-mppa: PNG, APNG, MNG y JNG) y PMPA 0.9.1 (-mpmpa: MP3, MP2
                      y MP1), comprimidas:
                      al usarlas las escribe en un temporal que borra al salir
 ytool-gui.exe        una ventana para ytool: empaquetar, desempaquetar, analizar y las
