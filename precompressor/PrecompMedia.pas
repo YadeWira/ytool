@@ -899,7 +899,8 @@ end;
 // version, layer, sample rate), each frame starting where the one before
 // ends and followed by another such header, a tag (TAG, ID3, APETAGEX) or
 // the end of the data; with the ID3v2 tag that ends where the run starts (up
-// to 64 KiB of zeros after it) and the 128-byte ID3v1 tag right after it.
+// to 64 KiB of zeros after it) and the 128-byte ID3v1 tag right after it. A
+// run also ends before a frame with a Xing, Info or VBRI header (PMPA 0.9.1).
 // B is an ID3v2 tag or a frame; the length of what goes to PMPA, or 0.
 const
   MPA_MAX_RUN = 256 * 1024 * 1024; // PMPA's filter cuts runs there too
@@ -947,6 +948,30 @@ begin
   Stream := (B[1] and $1E) or (SrI shl 8);
 end;
 
+// a Layer III frame with a Xing, Info or VBRI header, which only the first
+// frame of a file has (LAME, ffmpeg...): 'Xing'/'Info' after the header (and
+// its CRC) and the side information, 'VBRI' at 36
+function MpaFileStart(B: PByte; L: NativeInt): Boolean;
+var
+  Ver, Mono, O: Integer;
+begin
+  Result := False;
+  if (B[1] shr 1) and 3 <> 1 then
+    exit;
+  Ver := (B[1] shr 3) and 3;
+  Mono := Ord(B[3] shr 6 = 3);
+  if Ver = 3 then
+    O := 4 + 32 - 15 * Mono
+  else
+    O := 4 + 17 - 8 * Mono;
+  if B[1] and 1 = 0 then
+    Inc(O, 2);
+  if (O + 4 <= L) and (CompareMem(B + O, PAnsiChar('Xing'), 4) or
+    CompareMem(B + O, PAnsiChar('Info'), 4)) then
+    exit(True);
+  Result := (40 <= L) and CompareMem(B + 36, PAnsiChar('VBRI'), 4);
+end;
+
 function MpaRun(B: PByte; N: NativeInt): NativeInt;
 var
   P, L: NativeInt;
@@ -964,6 +989,10 @@ begin
   begin
     L := MpaFrame(B + P, S);
     if (L = 0) or (S <> S0) or (P + L > N) then
+      break;
+    // 0.9.9v (PMPA 0.9.1's rule): the next file of a solid stream starts
+    // here, so two copies of one MP3 give the same stream wherever they sit
+    if (P > 0) and MpaFileStart(B + P, L) then
       break;
     // what follows the frame: another of the stream, a tag, or the end
     if P + L + 4 <= N then
