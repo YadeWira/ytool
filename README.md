@@ -24,6 +24,9 @@ ytool decode output.ytp restored                 # the original, byte for byte
 ytool analyze input                              # which options to use for it
 ```
 
+Other commands: `generate` (a database of known streams), `find`, `extract`, `erase` and `replace`
+(files inside a bigger one), `execute` (a program on chunks of a file, in parallel); `ytool` lists them.
+
 **`analyze`** tries each codec on the input (a file or a folder; over 64 MB, 8 pieces from all over it)
 and compares what is left after the final stage. Then it measures three combinations and checks that each
 decodes back byte for byte: **fast** (the quick codecs and `-l6`), **balanced** (the best codec of each
@@ -32,7 +35,7 @@ too, `-osrep`, and `-l10` or `-zsp36`). It prints the command, size, time and de
 writes nothing. `-full` measures the whole input instead of pieces.
 
 Common options: `-m<codecs>` (joined with `+`), `-t#` threads, `-l#` final LZMA2 compression or
-`-zsp#` final zpaq-std compression (or one of its 27 algorithms: `-zsp:ma:zstd:19`), `-chunk<size>`
+`-zsp#` final zpaq-std compression (or one of its 28 algorithms: `-zsp:ma:zstd:19`), `-chunk<size>`
 output in parts (`-chunk4gb`), `-dd` deduplication, `-v` verbose. `ytool help precomp` (or `ytool precomp -h`) lists them all, by group,
 with the codecs whose library was found; the
 [CLI reference](https://github.com/YadeWira/ytool/wiki/CLI-Reference) explains each.
@@ -70,7 +73,7 @@ summary. Redirected to a file or a pipe they print only the summary, as plain te
 
 | Streams | `-m` | Library |
 |---|---|---|
-| deflate (zlib, raw) | `zlib`, `libdeflate`, `preflate` | zlib (1.4 in the Windows builds), [libdeflate](https://github.com/ebiggers/libdeflate) 1.27, preflate |
+| deflate (zlib, raw) | `zlib`, `libdeflate`, `preflate` | zlib 1.4, [libdeflate](https://github.com/ebiggers/libdeflate) 1.27, preflate |
 | PNG | `png` | zlib + preflate (with `-d1` and `-mzlib` or `-mpreflate`) |
 | PNG, APNG, MNG, JNG | `ppa` | [PPA](https://github.com/YadeWira/PPA) 0.9.2 (inside the full build, next to ytool-plugins): models the pixels, half the size of `-mpng`; slow, about 0.8 MB/s a thread; `-mppa:l1` to `l5` |
 | JPEG, JPEG-LS, JPEG 2000 | `pja` | [PJA](https://github.com/YadeWira/PJA) 0.9.19 |
@@ -81,7 +84,7 @@ summary. Redirected to a file or a pipe they print only the summary, as plain te
 | LZO | `lzo1x`, `lzo1c`, `lzo2a` | [plzo](https://github.com/YadeWira/plzo) (MIT, built in; byte-exact with LZO 2.10) |
 | raw LZMA | `lzma` | LZMA SDK 26.06 |
 | lzip (`.lz`, plzip, tarlz) | `lzip` | [lzlib](https://www.nongnu.org/lzip/lzlib.html) 1.16 (rebuilds lzip 1.22-1.26) |
-| WAV | `flac`, `wavpack` | libFLAC, WavPack |
+| WAV | `flac`, `wavpack` | libFLAC 1.5, WavPack 5.9 |
 | FMOD sound banks (FSB5, Vorbis) | `fsb` | [POA](https://github.com/YadeWira/POA) 0.3.0 (inside the full build, next to ytool-plugins); slow: about 40-80 KB/s a core, compressing and decoding |
 | Oodle | `kraken`, `mermaid`, … | proprietary: bring your own, next to ytool (`oo2core_9_win64.dll` on Windows, `liboo2corelinux64.so.9` or `liboo2core.so.9` on Linux x64) or with `-oodle<path>` |
 | duplicates | `-dd` | in memory; `-srep[:m#:…]` uses srep, not included ¹; `-osrep[:m#:…]` uses OSREP, included ² |
@@ -101,6 +104,7 @@ each one reaches a stable release:
 | [PAIA](https://github.com/YadeWira/PAIA) | animated images (GIF, WebP, FLI/FLC, ANI…) | — |
 | [POA](https://github.com/YadeWira/POA) | Ogg (Vorbis, Opus, FLAC, Speex, Theora) | — |
 | [PDA](https://github.com/YadeWira/PDA) | documents (PDF, Office, OpenDocument, EPUB, CHM…) | — |
+| [PEA](https://github.com/YadeWira/PEA) | executables (x86 and x64 code) | — |
 
 packJPG, packPNG and packMP3 were retired in 0.9.9a in favour of this family.
 
@@ -148,7 +152,7 @@ bash contrib/build-plugins-linux.sh    # codec libraries (.so)
 mkdir -p .fpcout
 fpc -Mdelphi -Sg -O2 -FU.fpcout -Fucompat -Fucommon -Fuprecompressor -Fuio \
   -Fuimports -Fusources -Fucontrib/mORMot -Fucontrib/LZ4Delphi -Fucontrib/ZSTD4Delphi \
-  -Fucontrib/XXHASH4Delphi -Fucontrib/ParseExpression -Fucontrib/LZMADelphi -Fucontrib/StaticLibs -Fucontrib/osrep \
+  -Fucontrib/XXHASH4Delphi -Fucontrib/ParseExpression -Fucontrib/LZMADelphi -Fucontrib/StaticLibs -Fucontrib/osrep -Fucontrib/plzo \
     '-Fucontrib/pja/out/$FPCTARGET/u' '-Focontrib/pja/out/$FPCTARGET/c' \
   -oytool ytool.dpr
 ```
