@@ -778,7 +778,7 @@ var
 begin
   Result := False;
   X := GetBits(StreamInfo^.Option, 0, 3);
-  if BoolArray(CodecAvailable, False) or (CodecAvailable[X] = False) then
+  if not CodecReady(CodecAvailable, X) then
     exit;
   // -b: search the stream's parameters instead of processing it (as 0.9.9)
   if BRUTE then
@@ -979,7 +979,7 @@ var
 begin
   Result := False;
   X := GetBits(StreamInfo.Option, 0, 3);
-  if BoolArray(CodecAvailable, False) or (CodecAvailable[X] = False) then
+  if not CodecReady(CodecAvailable, X) then
     exit;
   Buffer := Funcs^.Allocator(Instance, StreamInfo.NewSize);
   Params := 'l' + GetBits(StreamInfo.Option, 3, 5).ToString + ':' + 'f' +

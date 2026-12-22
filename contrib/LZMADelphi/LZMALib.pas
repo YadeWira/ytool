@@ -33,6 +33,10 @@ function LzmaUncompress(Dest: PByte; DestLen: PNativeUInt; Src: PByte;
   --format=lzma" CLI produces. }
 function LzmaDecodeToEndMark(Dest: PByte; DestLen: PNativeUInt; Src: PByte;
   SrcLen: PNativeUInt; Props: PByte; PropsSize: NativeUInt): Integer;
+{ LzmaUncompress for a stream that has to end at DestLen (its range coder
+  finished), as every encoder leaves it: what a scan needs. }
+function LzmaDecodeSized(Dest: PByte; DestLen: PNativeUInt; Src: PByte;
+  SrcLen: PNativeUInt; Props: PByte; PropsSize: NativeUInt): Integer;
 
 implementation
 
@@ -63,6 +67,10 @@ function LzmaUncompress(Dest: PByte; DestLen: PNativeUInt; Src: PByte;
   {$IFDEF WIN32}stdcall; external name '_LzmaUncompress@24';{$ELSE}{$IFDEF CPU386}cdecl;{$ENDIF} external;{$ENDIF}
 
 function LzmaDecodeToEndMark(Dest: PByte; DestLen: PNativeUInt; Src: PByte;
+  SrcLen: PNativeUInt; Props: PByte; PropsSize: NativeUInt): Integer;
+  {$IFDEF CPU386}cdecl;{$ENDIF} external;
+
+function LzmaDecodeSized(Dest: PByte; DestLen: PNativeUInt; Src: PByte;
   SrcLen: PNativeUInt; Props: PByte; PropsSize: NativeUInt): Integer;
   {$IFDEF CPU386}cdecl;{$ENDIF} external;
 

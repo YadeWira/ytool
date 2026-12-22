@@ -43,11 +43,19 @@ type
     CSize, DSize: Integer;
   end;
 
+  // the end mark the last search found, for the next positions: From..At has
+  // no other (addresses; At = nil, none up to the end of the data). Without
+  // it every position looked for the same mark again, megabytes away.
+  TLZOMark = record
+    From, At: PByte;
+    Valid: Boolean;
+  end;
+
 var
   LZOSB: array of Byte = [$11, $00, $00];
 
 function GetLZO1XSI(InBuff: Pointer; InSize: Integer; OutBuff: Pointer;
-  OutSize: Integer; StreamInfo: PLZOSI): Boolean;
+  OutSize: Integer; StreamInfo: PLZOSI; var Mark: TLZOMark): Boolean;
 const
   MinSize = 256;
   RetryCount = -1;
@@ -55,9 +63,35 @@ var
   I, Res: Integer;
   OSize: NativeUInt;
   Pos: NativeInt;
+
+  // the first end mark at offset Start or after it
+  function NextMark(Start: NativeInt): Boolean;
+  var
+    P: PByte;
+  begin
+    P := PByte(InBuff) + Start;
+    if not (Mark.Valid and (P >= Mark.From) and
+      ((Mark.At = nil) or (P <= Mark.At))) then
+    begin
+      Mark.Valid := True;
+      Mark.From := P;
+      Mark.At := nil;
+      if BinarySearch(InBuff, Start, InSize, @LZOSB[0], Length(LZOSB), Pos)
+      then
+        Mark.At := PByte(InBuff) + Pos;
+    end;
+    Result := Mark.At <> nil;
+    if Result then
+      Pos := Mark.At - PByte(InBuff);
+  end;
+
 begin
   Result := False;
   if PWord(InBuff)^ = 0 then
+    exit;
+  // a stream ends at a mark past MinSize: with none left there is nothing to
+  // decode
+  if (InSize <= MinSize) or not NextMark(MinSize) then
     exit;
   StreamInfo^.CSize := Min(InSize, MinSize);
   Res := -1;
@@ -78,8 +112,7 @@ begin
         begin
           if I = RetryCount then
             break;
-          if BinarySearch(InBuff, StreamInfo^.CSize, InSize, @LZOSB[0],
-            Length(LZOSB), Pos) then
+          if NextMark(StreamInfo^.CSize) then
           begin
             Inc(I);
             StreamInfo^.CSize := Pos + Length(LZOSB)
@@ -237,14 +270,17 @@ var
   Pos: NativeInt;
   LZOSI: TLZOSI;
   SI: _StrInfo1;
+  Mark: TLZOMark;
 begin
   if BoolArray(CodecEnabled, False) then
     exit;
   Buffer := Funcs^.Allocator(Instance, LMaxSize);
   Pos := 0;
+  Mark.Valid := False;
   while Pos < Size do
   begin
-    if GetLZO1XSI(Input + Pos, SizeEx - Pos, Buffer, LMaxSize, @LZOSI) then
+    if GetLZO1XSI(Input + Pos, SizeEx - Pos, Buffer, LMaxSize, @LZOSI, Mark)
+    then
     begin
       Output(Instance, Buffer, LZOSI.DSize);
       SI.Position := Pos;
@@ -318,7 +354,7 @@ var
 begin
   Result := False;
   X := GetBits(StreamInfo^.Option, 0, 3);
-  if BoolArray(CodecAvailable, False) or (CodecAvailable[X] = False) then
+  if not CodecReady(CodecAvailable, X) then
     exit;
   // lzo fix: lzo*_compress does NOT bound the output -> reserve the LZO
   // worst case (n + n/16 + 64 + 3) to avoid an overrun on poorly compressible
@@ -405,7 +441,7 @@ var
 begin
   Result := False;
   X := GetBits(StreamInfo.Option, 0, 3);
-  if BoolArray(CodecAvailable, False) or (CodecAvailable[X] = False) then
+  if not CodecReady(CodecAvailable, X) then
     exit;
   Params := '';
   Buffer := Funcs^.Allocator(Instance, StreamInfo.NewSize +

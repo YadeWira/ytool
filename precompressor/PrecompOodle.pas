@@ -564,7 +564,7 @@ var
 begin
   Result := False;
   X := GetBits(StreamInfo^.Option, 0, 3);
-  if BoolArray(CodecAvailable, False) or (CodecAvailable[X] = False) then
+  if not CodecReady(CodecAvailable, X) then
     exit;
   Y := GetOodleCodec(X);
   Buffer := Funcs^.Allocator(Instance, OodleLZ_GetCompressedBufferSizeNeeded(Y,
@@ -652,7 +652,7 @@ var
 begin
   Result := False;
   X := GetBits(StreamInfo.Option, 0, 3);
-  if CodecAvailable[X] = False then
+  if not CodecReady(CodecAvailable, X) then
     exit;
   Y := GetOodleCodec(X);
   Buffer := Funcs^.Allocator(Instance, OodleLZ_GetCompressedBufferSizeNeeded(Y,

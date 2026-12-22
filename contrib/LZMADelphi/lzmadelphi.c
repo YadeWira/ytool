@@ -93,3 +93,23 @@ int LzmaDecodeToEndMark(unsigned char *dest, size_t *destLen,
     return SZ_ERROR_DATA;
   return SZ_OK;
 }
+
+/* Ytool addition (0.9.9x): a stream whose header records its size. The encoder
+   flushes its range coder at the end, so after the last byte the decoder's
+   code is 0 (LZMA_STATUS_MAYBE_FINISHED_WITHOUT_MARK). LzmaUncompress drops
+   that status: any bytes after a plausible header "decoded", and each of those
+   was then compressed at every level for nothing. */
+int LzmaDecodeSized(unsigned char *dest, size_t *destLen,
+    const unsigned char *src, size_t *srcLen,
+    const unsigned char *props, size_t propsSize)
+{
+  ELzmaStatus status;
+  SRes res = LzmaDecode(dest, destLen, src, srcLen, props, (unsigned)propsSize,
+      LZMA_FINISH_ANY, &status, &g_Alloc);
+  if (res != SZ_OK)
+    return res;
+  if (status != LZMA_STATUS_MAYBE_FINISHED_WITHOUT_MARK &&
+      status != LZMA_STATUS_FINISHED_WITH_MARK)
+    return SZ_ERROR_DATA;
+  return SZ_OK;
+}

@@ -643,6 +643,9 @@ function ConvertToThreads(S: string): Integer;
 function ConvertKB2TB(Value: Int64): string;
 
 function BoolArray(const Bool: TArray<Boolean>; Value: Boolean): Boolean;
+// codec X of a module is there: X comes from a stream's Option, 3 bits of the
+// .ytp, and a damaged one can name a codec the module does not have
+function CodecReady(const Available: TArray<Boolean>; X: Integer): Boolean;
 
 function GetUsedProcessMemory(hProcess: THandle): Int64;
 function GetFreeSystemMemory: Int64;
@@ -5292,6 +5295,11 @@ begin
     if Length(AnsiLeftStr(S, AnsiPos('.', S) - 1)) = 3 then
       Result := NumToStr(Value / Power(MV, 3), 0) + ' ' + TB;
   end;
+end;
+
+function CodecReady(const Available: TArray<Boolean>; X: Integer): Boolean;
+begin
+  Result := (X >= 0) and (X < Length(Available)) and Available[X];
 end;
 
 function BoolArray(const Bool: TArray<Boolean>; Value: Boolean): Boolean;

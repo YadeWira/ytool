@@ -41,6 +41,8 @@ var
 function LzmaHeaderValid(Input: PByte; SizeEx, Pos: NativeInt;
   out UncompSize: UInt64; out DictSize: Cardinal;
   out KnownSize: Boolean): Boolean;
+var
+  P: PUInt64;
 begin
   Result := False;
   if SizeEx - Pos < HeaderSize + 1 then
@@ -50,6 +52,17 @@ begin
   DictSize := PCardinal(Input + Pos + 1)^;
   if (DictSize = 0) or (DictSize > MaxLzmaDictSize) then
     exit;
+  // the range coder's first byte is always 0
+  if (Input + Pos + HeaderSize)^ <> 0 then
+    exit;
+  // a run of zeros "decodes" too (as one byte repeated, and ends with the
+  // code at 0): an encoder does not start with it, its first match sets bits
+  if SizeEx - Pos >= HeaderSize + 32 then
+  begin
+    P := PUInt64(Input + Pos + HeaderSize);
+    if (P[0] or P[1] or P[2] or P[3]) = 0 then
+      exit;
+  end;
   UncompSize := PUInt64(Input + Pos + 5)^;
   KnownSize := UncompSize <> LZMA_UNKNOWN_SIZE;
   if KnownSize and ((UncompSize < MinLzmaSize) or
@@ -146,7 +159,7 @@ begin
       begin
         Buffer := Funcs^.Allocator(Instance, UncompSize);
         DestLen := UncompSize;
-        Res := LzmaUncompress(Buffer, @DestLen, Input + Pos + HeaderSize,
+        Res := LzmaDecodeSized(Buffer, @DestLen, Input + Pos + HeaderSize,
           @SrcLen, Input + Pos, LZMA_PROPS_SIZE);
         Accepted := (Res = SZ_OK) and (DestLen = UncompSize);
       end

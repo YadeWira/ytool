@@ -205,16 +205,42 @@ end;
 
 function FlacDecoderWriteCB(decoder: Pointer; frame: PFLAC__Frame;
   Buffer: Pointer; client_data: PFlacDecCD): Integer cdecl;
+const
+  CHUNK = 8192;
 var
-  I, J, X: Integer;
+  I, J, N, Ch, Bps: Integer;
+  X: Integer;
+  // 3 bytes more: a sample is stored as 4 bytes, then the next one goes over
+  // what is not its own
+  Tmp: array [0 .. CHUNK + 3] of Byte;
 begin
-  for I := 0 to frame^.header.blocksize - 1 do
-    for J := 0 to frame^.header.channels - 1 do
-    begin
-      X := PInteger(PNativeInt(Buffer)[J])[I];
-      client_data^.Output.WriteBuffer(X, frame^.header.bits_per_sample div 8);
-    end;
-  Result := 0;
+  // 0.9.9x: a block of samples at a time (it was one write a sample), and no
+  // exception leaves through libFLAC: 1 = abort, FlacDecode returns 0
+  Result := 1;
+  try
+    Ch := frame^.header.channels;
+    Bps := frame^.header.bits_per_sample div 8;
+    if Bps > 4 then
+      exit;
+    N := 0;
+    for I := 0 to Integer(frame^.header.blocksize) - 1 do
+      for J := 0 to Ch - 1 do
+      begin
+        X := PInteger(PNativeInt(Buffer)[J])[I];
+        PInteger(@Tmp[N])^ := X;
+        Inc(N, Bps);
+        if N > CHUNK - 4 then
+        begin
+          client_data^.Output.WriteBuffer(Tmp[0], N);
+          N := 0;
+        end;
+      end;
+    if N > 0 then
+      client_data^.Output.WriteBuffer(Tmp[0], N);
+    Result := 0;
+  except
+    Result := 1;
+  end;
 end;
 
 procedure FlacDecoderErrorCB(decoder: Pointer; Status: Integer;
@@ -1632,7 +1658,7 @@ var
 begin
   Result := False;
   X := GetBits(StreamInfo^.Option, 0, 3);
-  if BoolArray(CodecAvailable, False) or (CodecAvailable[X] = False) then
+  if not CodecReady(CodecAvailable, X) then
     exit;
   Params := '';
   case X of
@@ -1777,6 +1803,15 @@ begin
     PChar(Params), StreamInfo^.OldSize, StreamInfo^.NewSize, -1, Result);
 end;
 
+// [Int32 size of the WAV header][the header][the .flac or .wv]: the header has
+// to fit in the stream and in the original
+function MediaHeaderOK(Input: Pointer; const StreamInfo: _StrInfo3): Boolean;
+begin
+  Result := (StreamInfo.NewSize >= Integer.Size) and (PInteger(Input)^ >= 4) and
+    (Int64(PInteger(Input)^) + Integer.Size <= StreamInfo.NewSize) and
+    (PInteger(Input)^ <= StreamInfo.OldSize);
+end;
+
 function MediaRestore(Instance, Depth: Integer; Input, InputExt: Pointer;
   StreamInfo: _StrInfo3; Output: _PrecompOutput; Funcs: PPrecompFuncs): Boolean;
 var
@@ -1796,17 +1831,22 @@ var
 begin
   Result := False;
   X := GetBits(StreamInfo.Option, 0, 3);
-  if BoolArray(CodecAvailable, False) or (CodecAvailable[X] = False) then
+  if not CodecReady(CodecAvailable, X) then
     exit;
   Params := '';
   case X of
     FLAC_CODEC:
       begin
+        // the WAV header's size comes from the file: a damaged one wrote
+        // outside Buffer (0.9.9x)
+        Res := 0;
+        if not MediaHeaderOK(Input, StreamInfo) then
+          exit;
         Buffer := Funcs^.Allocator(Instance, StreamInfo.OldSize);
         Y := Integer.Size + PInteger(Input)^;
         if not Assigned(dctx[Instance]) then
           dctx[Instance] := FLAC__stream_decoder_new;
-        Res := StreamInfo.OldSize;
+        Res := StreamInfo.OldSize - PInteger(Input)^;
         Res := FlacDecode(dctx[Instance], @dcd[Instance], PByte(Input) + Y,
           StreamInfo.NewSize - Y, Buffer + PInteger(Input)^, Res);
         if Res > 0 then
@@ -1821,6 +1861,9 @@ begin
       end;
     WAVPACK_CODEC:
       begin
+        Res := 0;
+        if not MediaHeaderOK(Input, StreamInfo) then
+          exit;
         Buffer := Funcs^.Allocator(Instance, StreamInfo.OldSize);
         Y := Integer.Size + PInteger(Input)^;
         Res := WavpackDecode(@wvdec[Instance], PByte(Input) + Y,
@@ -1889,6 +1932,8 @@ begin
       begin
         // [u32 size of the .poa][the .poa][the bytes after the packets]
         Res := 0;
+        if StreamInfo.NewSize < 4 then
+          exit;
         PoaLen := PCardinal(Input)^;
         if POADLL.Bind and (StreamInfo.NewSize >= 4) and
           (Int64(PoaLen) <= Int64(StreamInfo.NewSize) - 4) then

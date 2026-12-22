@@ -56,6 +56,14 @@ procedure CleanupSetHandle(const Path: String; Handle: THandle);
 // Windows: what lets go of Path (nil once its owner has closed it)
 procedure CleanupSetCloser(const Path: String; Closer: TCleanupCloser);
 procedure CleanupRemove(const Path: String);
+// Creates an output file. A device or a pipe (/dev/null, a FIFO) is written as
+// it is: FPC's own create locks it (two runs writing to /dev/null refused each
+// other) and opens it for reading first (a FIFO waited for ever). A file that
+// another program is writing gets an error that says so.
+function CreateOutputFile(const Path: String): TFileStream;
+// Deletes an output left half written. Only a file: never a device or a pipe;
+// a link stays, and the file it points to is emptied.
+procedure DropOutputFile(const Path: String);
 // the run went well: its output stays
 procedure CleanupKeepOutputs;
 // Signal and console handlers, the GUI's cancel event, the job for child
@@ -329,6 +337,63 @@ begin
   Result := RemoveDir(ExcludeTrailingPathDelimiter(D));
 end;
 
+function CreateOutputFile(const Path: String): TFileStream;
+{$IFDEF UNIX}
+var
+  St: BaseUnix.stat;
+  H: cint;
+{$ENDIF}
+begin
+{$IFDEF UNIX}
+  if (FpStat(Path, St) = 0) and not FpS_ISREG(St.st_mode) and
+    not FpS_ISDIR(St.st_mode) then
+    exit(TFileStream.Create(Path, fmOpenWrite or fmShareDenyNone));
+  try
+    Result := TFileStream.Create(Path, fmCreate);
+  except
+    on E: EFCreateError do
+    begin
+      // it opens without asking for the lock: the lock was the problem
+      H := FpOpen(Path, O_RDWR);
+      if H < 0 then
+        raise;
+      FpClose(H);
+      raise EFCreateError.CreateFmt('cannot write %s: another program is ' +
+        'using it', [Path]);
+    end;
+  end;
+{$ELSE}
+  Result := TFileStream.Create(Path, fmCreate);
+{$ENDIF}
+end;
+
+procedure DropOutputFile(const Path: String);
+{$IFDEF UNIX}
+var
+  St: BaseUnix.stat;
+  H: cint;
+{$ENDIF}
+begin
+{$IFDEF UNIX}
+  if FpLstat(Path, St) <> 0 then
+    exit;
+  if FpS_ISLNK(St.st_mode) then
+  begin
+    if (FpStat(Path, St) = 0) and FpS_ISREG(St.st_mode) then
+    begin
+      H := FpOpen(Path, O_WRONLY or O_TRUNC);
+      if H >= 0 then
+        FpClose(H);
+    end;
+    exit;
+  end;
+  if not FpS_ISREG(St.st_mode) then
+    exit;
+{$ENDIF}
+  if FileExists(Path) then
+    DeleteFile(Path);
+end;
+
 procedure CleanupRun(DropOutputs: Boolean);
 var
   L: array of TItem;
@@ -361,6 +426,8 @@ begin
       else
         DeleteTree(P);
     end
+    else if L[I].Output then
+      DropOutputFile(P)
     else if FileExists(P) then
       DeleteFile(P);
   end;

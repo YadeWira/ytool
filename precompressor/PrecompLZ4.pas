@@ -715,7 +715,7 @@ var
 begin
   Result := False;
   X := GetBits(StreamInfo^.Option, 0, 3);
-  if BoolArray(CodecAvailable, False) or (CodecAvailable[X] = False) then
+  if not CodecReady(CodecAvailable, X) then
     exit;
   if X = LZ4F_CODEC then
   begin
@@ -902,7 +902,7 @@ var
 begin
   Result := False;
   X := GetBits(StreamInfo.Option, 0, 3);
-  if BoolArray(CodecAvailable, False) or (CodecAvailable[X] = False) then
+  if not CodecReady(CodecAvailable, X) then
     exit;
   Params := '';
   // Una sola capacidad para el buffer y para el dstCapacity que se le pasa a

@@ -711,6 +711,64 @@ if [ -x "$XTOOL" ] && [ "$(uname -s)" = Linux ]; then
   if [ "$kok" = 1 ]; then echo "-- 0.9.9k: carpetas (-d1, vacias, sobrescribir, enlaces, '\\', permisos, temporales) y cancelacion limpia: ok --"; pass=$((pass+1)); else fail=$((fail+1)); fi
 fi
 
+# --- 0.9.9x: salida a tuberias y enlaces, .ytp danados, -mlzma sobre ceros -----
+if [ -x "$XTOOL" ] && [ "$(uname -s)" = Linux ] && command -v timeout >/dev/null; then
+  XD="$WORK/x099"; mkdir -p "$XD"; xok=1; Z="$CORPUS/20_zlib_streams.bin"
+  # una FIFO colgaba precomp y decode (FPC la abria antes para leer)
+  mkfifo "$XD/ff"
+  timeout 60 cat "$XD/ff" > "$XD/a.ytp" &
+  timeout 20 "$XTOOL" precomp -mzlib "$Z" "$XD/ff" >/dev/null 2>&1 || { xok=0; echo "-- *** 0.9.9x: precomp a una FIFO *** --"; : > "$XD/ff" & }
+  wait
+  timeout 60 cat "$XD/ff" > "$XD/a.out" &
+  timeout 20 "$XTOOL" decode "$XD/a.ytp" "$XD/ff" >/dev/null 2>&1 || { xok=0; echo "-- *** 0.9.9x: decode a una FIFO *** --"; : > "$XD/ff" & }
+  wait
+  cmp -s "$Z" "$XD/a.out" || { xok=0; echo "-- *** 0.9.9x: lo que paso por la FIFO no es igual *** --"; }
+  # un decode que falla borraba el enlace y dejaba el archivo a medias
+  "$XTOOL" precomp -mzlib "$Z" "$XD/z.ytp" >/dev/null 2>&1
+  head -c $(($(stat -c %s "$XD/z.ytp") - 9)) "$XD/z.ytp" > "$XD/cut.ytp"
+  echo hola > "$XD/real"; ln -s real "$XD/lnk"
+  "$XTOOL" decode "$XD/cut.ytp" "$XD/lnk" >/dev/null 2>&1 && { xok=0; echo "-- *** 0.9.9x: un .ytp cortado dio exit 0 *** --"; }
+  [ -L "$XD/lnk" ] || { xok=0; echo "-- *** 0.9.9x: un decode fallido borro el enlace *** --"; }
+  # tamanos imposibles en la cabecera de un stream: error, nunca un crash
+  for m in flac wavpack; do
+    [ -f "$CORPUS/60_wav_pcm.bin" ] || continue
+    "$XTOOL" precomp -m$m "$CORPUS/60_wav_pcm.bin" "$XD/$m.ytp" >/dev/null 2>&1
+    bad="$(timeout 120 python3 - "$XTOOL" "$XD/$m.ytp" "$XD" <<'PYEOF'
+import subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
+y, f, d = sys.argv[1:]
+b = open(f, 'rb').read()
+def one(c):
+    o, v = c
+    n = '%s/dmg%d_%d' % (d, o, v[0] + v[3])
+    open(n, 'wb').write(b[:o] + v + b[o + 4:])
+    r = subprocess.run([y, 'decode', '-t1', n, n + '.out'],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+    return (o, r)
+vals = (b'\xff\xff\xff\x7f', b'\x00\x00\x01\x00', b'\xff\xff\xff\xff')
+with ThreadPoolExecutor(8) as ex:
+    for o, r in ex.map(one, [(o, v) for o in range(60, 125) for v in vals]):
+        if r not in (0, 1):
+            print('offset', o, 'exit', r)
+            break
+PYEOF
+)"
+    [ -z "$bad" ] || { xok=0; echo "-- *** 0.9.9x: .ytp danado con $m: $bad *** --"; }
+  done
+  # cabeceras LZMA creibles seguidas de ceros o de basura: no son streams
+  python3 - "$XD/lz.bin" <<'PYEOF'
+import random, struct, sys
+r = random.Random(7); o = b''
+for i in range(300):
+    o += b'\x5d' + struct.pack('<IQ', 1 << 16, 1000 + i) + b'\0' * 3000
+    o += b'\x5d' + struct.pack('<IQ', 1 << 16, 1000 + i) + b'\0' + bytes(r.randrange(256) for _ in range(3000))
+open(sys.argv[1], 'wb').write(o)
+PYEOF
+  ls="$("$XTOOL" precomp -mlzma "$XD/lz.bin" "$XD/lz.ytp" 2>&1 | grep -oE 'Streams: [0-9]+ / [0-9]+')"
+  [ "$ls" = "Streams: 0 / 0" ] || { xok=0; echo "-- *** 0.9.9x: -mlzma toma ceros o basura por streams ($ls) *** --"; }
+  if [ "$xok" = 1 ]; then echo "-- 0.9.9x: FIFO y enlaces como salida, .ytp danado (flac, wavpack), -mlzma sobre ceros: ok --"; pass=$((pass+1)); else fail=$((fail+1)); fi
+fi
+
 # --- -ddo: OSREP, dentro de ytool desde 0.9.9f --------------------------------
 # imports/OsrepLib.pas: el OSREP de contrib/osrep corre en el proceso. ytool
 # solo en una carpeta (sin el programa osrep) hace -ddo de ida y vuelta, con y

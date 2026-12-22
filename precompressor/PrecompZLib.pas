@@ -744,9 +744,8 @@ var
 begin
   Result := False;
   X := GetBits(StreamInfo^.Option, 0, 3);
-  if not X in [PNG_CODEC] then
-    if BoolArray(CodecAvailable, False) or (CodecAvailable[X] = False) then
-      exit;
+  if (X <> PNG_CODEC) and not CodecReady(CodecAvailable, X) then
+    exit;
   Params := '';
   case X of
     ZLIB_CODEC:
@@ -916,9 +915,8 @@ var
 begin
   Result := False;
   X := GetBits(StreamInfo.Option, 0, 3);
-  if not X in [PNG_CODEC] then
-    if BoolArray(CodecAvailable, False) or (CodecAvailable[X] = False) then
-      exit;
+  if (X <> PNG_CODEC) and not CodecReady(CodecAvailable, X) then
+    exit;
   Params := '';
   case X of
     ZLIB_CODEC:
@@ -930,6 +928,10 @@ begin
           (GetBits(StreamInfo.Option, 10, 3) + 8).ToString +
           IfThen(GetBits(StreamInfo.Option, 13, 2) > 0,
           ':st' + GetBits(StreamInfo.Option, 13, 2).ToString, '');
+        // from the .ytp: a damaged one gave indexes outside ZStream1 (0.9.9x)
+        if not (InRange(L, 1, 9) and InRange(M, 1, 9) and
+          (GetBits(StreamInfo.Option, 10, 3) >= 1)) then
+          exit;
         ZStream := @ZStream1[Instance, L, M, GetBits(StreamInfo.Option, 10, 3),
           GetBits(StreamInfo.Option, 13, 2)];
         if not Assigned(ZStream^.zalloc) then

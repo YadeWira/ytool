@@ -290,9 +290,8 @@ end;
 // exit code. Only a file it created: never stdout ("-") or a directory.
 procedure DropOutput(const Path: string);
 begin
-  if (Path <> '') and (Path <> '-') and FileExists(Path) and
-    not DirectoryExists(Path) then
-    DeleteFile(Path);
+  if (Path <> '') and (Path <> '-') and not DirectoryExists(Path) then
+    DropOutputFile(Path);
 end;
 
 // 0.9.9k: precomp's output file goes in Cleanup's list (a cancel or an error
@@ -373,7 +372,7 @@ begin
     else if DirectoryExists(FPath) and (PrecompMain.DecName <> '') then
     begin
       DecodeMade := IncludeTrailingPathDelimiter(FPath) + PrecompMain.DecName;
-      FReal := TFileStream.Create(DecodeMade, fmCreate);
+      FReal := CreateOutputFile(DecodeMade);
     end
     else if DirectoryExists(FPath) then
     begin
@@ -382,7 +381,7 @@ begin
     end
     else
     begin
-      FReal := TFileStream.Create(FPath, fmCreate);
+      FReal := CreateOutputFile(FPath);
       DecodeMade := FPath;
     end;
     if FReal is TFileStream then
@@ -528,7 +527,7 @@ begin
   else if (Output = '-') then
     Result := THandleStream.Create({$IFDEF MSWINDOWS}GetStdHandle(STD_OUTPUT_HANDLE){$ELSE}StdOutputHandle{$ENDIF})
   else
-    Result := TFileStream.Create(Output, fmCreate);
+    Result := CreateOutputFile(Output);
 end;
 
 {$IFDEF MSWINDOWS}
