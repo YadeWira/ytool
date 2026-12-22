@@ -219,6 +219,38 @@ def _lz4f_compress_with(path, data, level, block_size_id, content_checksum):
     return out.raw[:n]
 
 
+def make_flac_files():
+    """Whole .flac files for -mpoa (0.9.9y), from ffmpeg's encoder, between
+    other bytes: 16-bit stereo, 24-bit mono, 8-bit-deep blocks of 5 channels,
+    one cut in the middle of a frame (its whole frames are a stream too), and
+    two signatures with no file after them. 4 streams. None without ffmpeg."""
+    def flac(src, ch, rate, fmt, secs):
+        cmd = ['ffmpeg', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
+               '-i', src, '-t', str(secs), '-ac', str(ch), '-ar', str(rate),
+               '-c:a', 'flac', '-sample_fmt', fmt, '-fflags', '+bitexact',
+               '-flags:a', '+bitexact', '-f', 'flac', '-']
+        try:
+            r = subprocess.run(cmd, capture_output=True, check=True)
+        except (OSError, subprocess.CalledProcessError):
+            return None
+        return r.stdout
+
+    pink = 'anoisesrc=color=pink:amplitude=0.3:seed=%d:sample_rate=%d'
+    files = [flac(pink % (3, 44100), 2, 44100, 's16', 2),
+             flac(pink % (4, 48000), 1, 48000, 's32', 1),
+             flac('sine=frequency=440:sample_rate=32000', 5, 32000, 's16', 1),
+             flac(pink % (5, 22050), 1, 22050, 's16', 3)]
+    if None in files:
+        return None
+    files[3] = files[3][:len(files[3]) * 2 // 3]
+    out = b''
+    for i, f in enumerate(files):
+        out += rng_bytes(700 + 333 * i, SEED ^ (0xF1AC + i)) + f
+    return (out + rng_bytes(900, SEED ^ 0xF1AD0) + b'fLaC' +
+            rng_bytes(900, SEED ^ 0xF1AD1) + b'fLaC\x00\x00\x00\x22' +
+            rng_bytes(900, SEED ^ 0xF1AD2) + b'fLaC')
+
+
 def make_fsb():
     """An FMOD FSB5 bank of Vorbis sounds for -mfsb (0.9.9r): three sounds
     (stereo 44.1 kHz tone, mono 22.05 kHz pink noise, stereo 48 kHz tone)
@@ -703,6 +735,13 @@ def main():
     else:
         print('aviso: no hay ffmpeg con libvorbis, se omite 80_fsb.bin'
               ' (sin cobertura de -mfsb)', file=sys.stderr)
+
+    fl = make_flac_files()
+    if fl is not None:
+        write(d, '81_flac_files.bin', fl)
+    else:
+        print('aviso: no hay ffmpeg, se omite 81_flac_files.bin'
+              ' (sin cobertura de -mpoa)', file=sys.stderr)
 
     zf = make_zstd_frames(SEED)
     if zf is not None:

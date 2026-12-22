@@ -216,6 +216,7 @@ package_linux() { # arch dir [plugins]
   smokem flac    60_wav_pcm.bin
   smokem wavpack 60_wav_pcm.bin
   smoke fsb     80_fsb.bin
+  smoke poa     81_flac_files.bin
   smoke ppa     62_png_photo.bin
   smoke pmpa    72_mp3_min.bin
   # -ddo con el OSREP interno (0.9.9f, sin el programa osrep): ida y vuelta, y que haya corrido (una

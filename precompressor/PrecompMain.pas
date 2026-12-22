@@ -8,7 +8,7 @@ uses
   InitCode,
   Threading, Utils, Cleanup, CliUI, SynCommons, ParseClass, ParseExpr, FLZMA2DLL, XXHASHLIB,
   PrecompUtils, PrecompCrypto, PrecompZLib, PrecompLZ4, PrecompLZO, PrecompZSTD,
-  PrecompOodle, PrecompMedia, PrecompReserved, PrecompLZMA, PrecompLZIP, PrecompINI, PrecompINIEx,
+  PrecompOodle, PrecompMedia, PrecompPOA, PrecompLZMA, PrecompLZIP, PrecompINI, PrecompINIEx,
   SrepLibDLL, OsrepLib, ZpaqStdLib,
   PrecompSearch, PrecompDLL, PrecompEXE, PrecompHelp,
 {$IFDEF MSWINDOWS}
@@ -369,8 +369,8 @@ begin
   Insert(PrecompZSTD.Codec, Codecs, Length(Codecs));
   Insert(PrecompOodle.Codec, Codecs, Length(Codecs));
   Insert(PrecompMedia.Codec, Codecs, Length(Codecs));
-  // was PrecompPackPNG; see PrecompReserved for why the slot stays
-  Insert(PrecompReserved.Codec, Codecs, Length(Codecs));
+  // where PrecompPackPNG was (0.9.9y; see PrecompPOA)
+  Insert(PrecompPOA.Codec, Codecs, Length(Codecs));
   Insert(PrecompLZMA.Codec, Codecs, Length(Codecs));
   Insert(PrecompUtils.Codec, Codecs, Length(Codecs));
   // 0.9.9c; at the end, so no codec number already in a .ytp moves
@@ -382,13 +382,13 @@ end;
 // A codec not listed (INI, DLL and EXE plugins) takes whatever it is given.
 // Keep in step with each codec's Init and Parse.
 const
-  CodecOptionSpecs: array [0 .. 24] of array [0 .. 1] of String = (
+  CodecOptionSpecs: array [0 .. 25] of array [0 .. 1] of String = (
     ('ppa', 'l#'),
     ('zlib', 'l#w#'), ('libdeflate', 'l#'), ('preflate', ''), ('png', ''),
     ('lz4', 's$a#b#'), ('lz4hc', 'l#s$b#'), ('lz4f', 'l#s$d#b#'),
     ('lzo1x', 'v*l#s$'), ('lzo2a', 'v*s$'), ('lzo1c', 'v*s$'),
     ('zstd', 'l#s$f$w#b#'), ('flac', 'l#'), ('wavpack', ''), ('pja', ''),
-    ('pmpa', ''),
+    ('pmpa', ''), ('poa', ''),
     ('brunsli', ''), ('lzma', ''), ('lzip', ''),
     ('lzna', 'l#s$w#n#t#b#c*'), ('kraken', 'l#s$w#n#t#b#c*'),
     ('mermaid', 'l#s$w#n#t#b#c*'), ('selkie', 'l#s$w#n#t#b#c*'),
@@ -5835,8 +5835,8 @@ begin
   Insert(PrecompZSTD.Codec, Codecs, Length(Codecs));
   Insert(PrecompOodle.Codec, Codecs, Length(Codecs));
   Insert(PrecompMedia.Codec, Codecs, Length(Codecs));
-  // was PrecompPackPNG; see PrecompReserved for why the slot stays
-  Insert(PrecompReserved.Codec, Codecs, Length(Codecs));
+  // where PrecompPackPNG was (0.9.9y; see PrecompPOA)
+  Insert(PrecompPOA.Codec, Codecs, Length(Codecs));
   Insert(PrecompLZMA.Codec, Codecs, Length(Codecs));
   Insert(PrecompUtils.Codec, Codecs, Length(Codecs));
   // 0.9.9c; at the end, so no codec number already in a .ytp moves

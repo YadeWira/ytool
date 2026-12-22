@@ -400,18 +400,18 @@ fetch_zpaqstd() {
 }
 
 # fetch_poa <platform> <dest library> <dest folder for its licences>
-# POA's library (github.com/YadeWira/POA, MIT; -mfsb, 0.9.9r), from its
+# POA's library (github.com/YadeWira/POA, MIT; -mfsb, 0.9.9r; -mpoa, 0.9.9y), from its
 # release, SHA-256 checked. Its licences (POA's and those of what it carries:
 # PPA, PJA, libopus BSD, libdeflate MIT, zopfli Apache 2.0) go into one
 # file, poa-LICENSES.txt. platform: linux-x64 linux-x86 windows-x64 windows-x86.
-POA_VER="0.5.0"
+POA_VER="0.6.0"
 fetch_poa() {
   local plat="$1" dest="$2" lic="$3" sha pp ext
   case "$plat" in
-    linux-x64)   pp=linux-x86_64; ext=tar.gz; sha=2275659fed91f965185db825359a7d8fb97fc1fcf266f91e1a40dcd2267554b4 ;;
-    linux-x86)   pp=linux-x86;    ext=tar.gz; sha=afa7463590e9bd03c7ef4dfe2ec09398c2d17c96cf7dc84b62f5e0b0dec80054 ;;
-    windows-x64) pp=windows-x64;  ext=zip;    sha=57f170ef4702ba51b7d757ac3fec383d8141e32967bec2faa7bb16168c025843 ;;
-    windows-x86) pp=windows-x86;  ext=zip;    sha=a9c0ff9afd0d1e7bf98d14d68af2549cd067a4043ed1ff52bc4e74d540c73e6b ;;
+    linux-x64)   pp=linux-x86_64; ext=tar.gz; sha=d8ae0d0117a72f388e36be167b7946e39e7729de7807dad87f74a35440094c50 ;;
+    linux-x86)   pp=linux-x86;    ext=tar.gz; sha=6d55efa60b7e9eaf65f998896654ddb2021eaf73aafd65cc2c0ecd1468674a57 ;;
+    windows-x64) pp=windows-x64;  ext=zip;    sha=e3e7c4a8d3f187f05d2711cc9dff6dc8144bdaaf0af324ec3b2274a8772d2168 ;;
+    windows-x86) pp=windows-x86;  ext=zip;    sha=5d5e01374b2202f282493feb301daa8e2de66b1cafe251af9a006d990577808c ;;
     *) echo "   (POA: unknown platform $plat)"; return 1 ;;
   esac
   local name="poa-${POA_VER}-lib-$pp" asset d="$CSRC/poa-lib-$plat"

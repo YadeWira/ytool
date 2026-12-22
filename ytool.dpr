@@ -89,7 +89,7 @@ uses
   PrecompLZO in 'precompressor\PrecompLZO.pas',
   PrecompZSTD in 'precompressor\PrecompZSTD.pas',
   PrecompMedia in 'precompressor\PrecompMedia.pas',
-  PrecompReserved in 'precompressor\PrecompReserved.pas',
+  PrecompPOA in 'precompressor\PrecompPOA.pas',
   PrecompLZMA in 'precompressor\PrecompLZMA.pas',
   PrecompLZIP in 'precompressor\PrecompLZIP.pas',
   PrecompAnalyze in 'precompressor\PrecompAnalyze.pas',

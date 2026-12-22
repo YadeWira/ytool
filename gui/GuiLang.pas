@@ -20,7 +20,7 @@ type
     sDetect, sDetectHint,
     sGrpDeflate, sGrpJpeg, sGrpZstd, sGrpLzma, sGrpLzo, sGrpWav,
     sHZlib, sHPreflate, sHLibdeflate, sHPng, sHPpa, sHPja, sHBrunsli, sHZstd, sHLz4,
-    sHLz4hc, sHLz4f, sHUnity, sHLzma, sHLzip, sHLzo1x, sHLzo1c, sHLzo2a, sHFlac, sHWavpack, sHFsb, sHPmpa,
+    sHLz4hc, sHLz4f, sHUnity, sHLzma, sHLzip, sHLzo1x, sHLzo1c, sHLzo2a, sHFlac, sHWavpack, sHFsb, sHPmpa, sHPoa,
     sNoLibrary,
     sRepeated,
     sDepthHint, sOther, sOtherHint,
@@ -156,6 +156,11 @@ const
      'MP3, MP2 y MP1, con sus etiquetas, con PMPA',
      'MP3, MP2 e MP1, com as suas etiquetas, com o PMPA',
      'MP3, MP2 и MP1 с тегами, через PMPA'),
+    // sHPoa
+    ('.flac files, through POA: slow',
+     'archivos .flac, con POA: lento',
+     'arquivos .flac, com o POA: lento',
+     'файлы .flac, через POA: медленно'),
     // sNoLibrary
     (' (its library is not next to ytool)', ' (su biblioteca no está junto a ytool)',
      ' (a biblioteca dele não está junto ao ytool)', ' (его библиотеки нет рядом с ytool)'),

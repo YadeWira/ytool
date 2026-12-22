@@ -86,7 +86,8 @@ summary. Redirected to a file or a pipe they print only the summary, as plain te
 | lzip (`.lz`, plzip, tarlz) | `lzip` | [lzlib](https://www.nongnu.org/lzip/lzlib.html) 1.16 (rebuilds lzip 1.22-1.26) |
 | WAV | `flac`, `wavpack` | libFLAC 1.5, WavPack 5.9 |
 | MPEG audio (MP3, MP2, MP1), with their tags and covers | `pmpa` | [PMPA](https://github.com/YadeWira/PMPA) 0.9.1 (inside the full build, next to ytool-plugins): about 17% smaller, the size of the `pmpa` program alone; about 0.5 MB/s a thread compressing, 1 MB/s decoding |
-| FMOD sound banks (FSB5, Vorbis) | `fsb` | [POA](https://github.com/YadeWira/POA) 0.5.0 (inside the full build, next to ytool-plugins); slow: about 170 KB/s a core compressing and 330 KB/s decoding |
+| FMOD sound banks (FSB5, Vorbis) | `fsb` | [POA](https://github.com/YadeWira/POA) 0.6.0 (inside the full build, next to ytool-plugins); slow: about 170 KB/s a core compressing and 330 KB/s decoding |
+| `.flac` files, with their tags and covers | `poa` | POA 0.6.0: about 7% smaller (19 real files, POA's figures); slow. A file longer than what ytool has read (16 to 32 MB with the default `-c16mb`) is taken up to there: give a larger `-c` |
 | Oodle | `kraken`, `mermaid`, … | proprietary: bring your own, next to ytool (`oo2core_9_win64.dll` on Windows, `liboo2corelinux64.so.9` or `liboo2core.so.9` on Linux x64) or with `-oodle<path>` |
 | duplicates | `-dd` | in memory; `-srep[:m#:…]` uses srep, not included ¹; `-osrep[:m#:…]` uses OSREP, included ² |
 | final stage | `-l#` | fast-lzma2 1.2.1 ([ultra-fast-lzma2](https://github.com/YadeWira/ultra-fast-lzma2)) |
@@ -94,7 +95,7 @@ summary. Redirected to a file or a pipe they print only the summary, as plain te
 
 ### Coming soon: the new pack family
 
-[PJA](https://github.com/YadeWira/PJA), [POA](https://github.com/YadeWira/POA) (`-mfsb`), [PPA](https://github.com/YadeWira/PPA) (`-mppa`) and [PMPA](https://github.com/YadeWira/PMPA) (`-mpmpa`) are the first of a family of recompressors with the same rule (the
+[PJA](https://github.com/YadeWira/PJA), [POA](https://github.com/YadeWira/POA) (`-mfsb`, `-mpoa`), [PPA](https://github.com/YadeWira/PPA) (`-mppa`) and [PMPA](https://github.com/YadeWira/PMPA) (`-mpmpa`) are the first of a family of recompressors with the same rule (the
 original comes back byte for byte, and nothing is written unless it verified). The others join ytool as
 each one reaches a stable release:
 

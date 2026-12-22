@@ -117,8 +117,9 @@ begin
   CodecRow('lzo', ['lzo1x', 'lzo1c', 'lzo2a'], [LZODLL.DLLLoaded,
     LZODLL.DLLLoaded, LZODLL.DLLLoaded]);
   CodecRow('lzma', ['lzma', 'lzip'], [True, LZlibDLL.DLLLoaded]);
-  CodecRow('audio', ['flac', 'wavpack', 'fsb', 'pmpa'], [FLACDLL.DLLLoaded,
-    WavPackDLL.DLLLoaded, POADLL.DLLLoaded, PMPADLL.DLLLoaded]);
+  CodecRow('audio', ['flac', 'wavpack', 'fsb', 'pmpa', 'poa'], [FLACDLL.DLLLoaded,
+    WavPackDLL.DLLLoaded, POADLL.DLLLoaded, PMPADLL.DLLLoaded,
+    POADLL.DLLLoaded]);
   CodecRow('Oodle', ['kraken', 'mermaid', 'selkie', 'hydra', 'leviathan',
     'lzna'], [OodleDLL.DLLLoaded, OodleDLL.DLLLoaded, OodleDLL.DLLLoaded,
     OodleDLL.DLLLoaded, OodleDLL.DLLLoaded, OodleDLL.DLLLoaded]);
@@ -262,6 +263,9 @@ begin
   // 0.9.9v: MPEG audio (MP3, MP2, MP1) through PMPA
   Add('pmpa', 'mpa', PMPADLL.DLLLoaded,
     {$IFDEF MSWINDOWS}'pmpa.dll'{$ELSE}'libpmpa.so'{$ENDIF});
+  // 0.9.9y: .flac files through POA
+  Add('poa', 'flacfile', POADLL.DLLLoaded,
+    {$IFDEF MSWINDOWS}'poa.dll'{$ELSE}'libpoa.so'{$ENDIF});
   Add('kraken', 'oodle', OodleDLL.DLLLoaded,
     {$IFDEF MSWINDOWS}'Oodle (oo2core_9' + OodleDLL.OODLELZ_ARCH + ')'{$ELSE}'Oodle (liboo2corelinux64.so.9)'{$ENDIF});
   Add('mermaid', 'oodle', OodleDLL.DLLLoaded,
