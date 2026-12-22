@@ -764,7 +764,9 @@ if [ -x "$XTOOL" ] && [ "$(uname -s)" = Linux ] && command -v gcc >/dev/null; th
     # "preflate = 6"); un destino que no puede con ellos no procesa ninguno.
     Z="$CORPUS/20_zlib_streams.bin"
     # Needs libpreflate (the CI does not build the plugins): skipped without it.
-    "$XTOOL" precomp -mpreflate -t2 "$Z" /dev/null > "$P3/r0.log" 2>&1
+    # (a file, not /dev/null: ytool locks its output, so two suites at the
+    # same time refused each other there and this check was left out)
+    "$XTOOL" precomp -mpreflate -t2 "$Z" "$P3/r0.ytp" > "$P3/r0.log" 2>&1
     if [ "$(p3_streams "$P3/r0.log")" = "Streams: 6 / 6" ]; then
       "$XTOOL" precomp -mzlib -rzlib=preflate -t2 "$Z" "$P3/r1.ytp" > "$P3/r1.log" 2>&1
       "$XTOOL" decode "$P3/r1.ytp" "$P3/r1.out" > /dev/null 2>&1

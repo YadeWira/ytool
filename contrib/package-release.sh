@@ -159,6 +159,8 @@ if [ "$RC_PLUG" != 0 ]; then
 fi
 tail -2 "$STAGE/regression-plugins.log" | sed 's/^/   /'
 ok "suite verde en estricto (ytool-plugins)"
+# lo que una suite se salto no cuenta como fallo: que se vea
+grep -hi 'omitido' "$STAGE/regression.log" "$STAGE/regression-plugins.log" | sed 's/^/   /'
 
 step "README linux: cruzar lo que dice contra lo que hay"
 RM_LINUX="$ROOT/contrib/release-notes/README.linux.txt"
