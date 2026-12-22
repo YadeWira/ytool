@@ -137,7 +137,15 @@ ok "ytool y ytool-plugins mas nuevos que $NEWEST_SRC"
 step "suite de regresion en modo ESTRICTO"
 # Sin ALLOW_MISSING_CODECS a proposito: aca SI se le exige a cada codec que
 # procese streams. Ese opt-out existe para CI, que no construye plugins.
-if ! bash tests/regression.sh > "$STAGE/regression.log" 2>&1; then
+# Las dos variantes a la vez: cada corrida trabaja en su propia carpeta temporal.
+# ytool ya esta construido (arriba), por eso NO_BUILD: ninguna lo toca.
+NO_BUILD=1 bash tests/regression.sh > "$STAGE/regression.log" 2>&1 & REG_FULL=$!
+# la variante con plugins, con las bibliotecas del arbol al lado
+YTOOL_PLUGINS=1 XTOOL="$ROOT/ytool-plugins" NO_BUILD=1 FAILDIR="$ROOT/regression-failures/plugins" \
+  bash tests/regression.sh > "$STAGE/regression-plugins.log" 2>&1 & REG_PLUG=$!
+RC_FULL=0; wait "$REG_FULL" || RC_FULL=$?
+RC_PLUG=0; wait "$REG_PLUG" || RC_PLUG=$?
+if [ "$RC_FULL" != 0 ]; then
   tail -25 "$STAGE/regression.log" >&2
   die "la suite fallo -- no se empaqueta"
 fi
@@ -145,12 +153,11 @@ grep -q 'codec muerto' "$STAGE/regression.log" && \
   grep -q '0 por codec muerto' "$STAGE/regression.log" || die "la suite no reporto el conteo de codecs muertos"
 tail -2 "$STAGE/regression.log" | sed 's/^/   /'
 ok "suite verde en estricto"
-# la variante con plugins, con las bibliotecas del arbol al lado
-if ! YTOOL_PLUGINS=1 XTOOL="$ROOT/ytool-plugins" NO_BUILD=1 bash tests/regression.sh > "$STAGE/regression-plugins.log" 2>&1; then
+if [ "$RC_PLUG" != 0 ]; then
   tail -25 "$STAGE/regression-plugins.log" >&2
   die "la suite fallo con ytool-plugins -- no se empaqueta"
 fi
-tail -1 "$STAGE/regression-plugins.log" | sed 's/^/   /'
+tail -2 "$STAGE/regression-plugins.log" | sed 's/^/   /'
 ok "suite verde en estricto (ytool-plugins)"
 
 step "README linux: cruzar lo que dice contra lo que hay"
