@@ -126,7 +126,7 @@ const
   CommandDecode = 'decode';
   CommandAnalyze = 'analyze';
   CommandPluginTest = 'plugin-test';
-  YTOOL_VERSION = '0.9.9w';
+  YTOOL_VERSION = '0.9.9x';
 
 // 0.9.9d: a mistyped command ("analyce") printed the banner and exited 0
 // with nothing done. Known commands match by prefix, as before.
