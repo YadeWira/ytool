@@ -1652,6 +1652,7 @@ var
   Res1, Res2: Integer;
   PjaOut: Pointer;
   PjaSize: NativeUInt;
+  PoaT, PoaRes: Integer;
   FSizes: TArray<Cardinal>;
   FPackets: TBytes;
   TailAt: NativeInt;
@@ -1758,10 +1759,21 @@ begin
         // smaller) leaves the sound as it is.
         PjaOut := nil;
         PjaSize := 0;
-        if poa_vorbis_compress(GetBits(StreamInfo^.Option, 3, 8),
+        // POA's check goes on another thread if one has nothing to do
+        // (0.9.9aa; the same bytes)
+        PoaT := 1;
+        if Assigned(SpareThread) and SpareThread() then
+          PoaT := 2;
+        try
+          PoaRes := poa_vorbis_compress(GetBits(StreamInfo^.Option, 3, 8),
           GetBits(StreamInfo^.Option, 11, 20), Cardinal(StreamInfo^.Resource),
           nil, 0, 0, 0, @FPackets[0], @FSizes[0], Length(FSizes), @PjaOut,
-          @PjaSize, 1) = POA_OK then
+          @PjaSize, PoaT);
+        finally
+          if PoaT > 1 then
+            SpareThreadBack();
+        end;
+        if PoaRes = POA_OK then
         try
           Y := StreamInfo^.OldSize - TailAt;
           if Int64(PjaSize) + 4 + Y < StreamInfo^.NewSize then

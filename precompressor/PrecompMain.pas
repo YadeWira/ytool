@@ -2649,10 +2649,55 @@ begin
   end;
 end;
 
+var
+  // 0.9.9aa, SpareThread: threads on a stream, and threads lent to a library
+  SpareBusy, SpareLent: Integer;
+  SpareLock: TRTLCriticalSection;
+
+function EncSpareThread: Boolean;
+var
+  I, N: Integer;
+begin
+  Result := False;
+{$IFDEF CPU64}
+  EnterCriticalSection(SpareLock);
+  try
+    // each block still being scanned and each stream nobody has taken wants a
+    // thread; what is left over can be lent. The counts move while they are
+    // read: they decide only the time, never the bytes.
+    N := SpareBusy + SpareLent;
+    with ComVars1[0] do
+      for I := Low(InfoStore1) to High(InfoStore1) do
+        if not Scanned2[I] then
+          Inc(N)
+        else
+          Inc(N, Max(0, InfoStore1[I].Count - Succ(StrIdx[I])));
+    if N < Length(Tasks) then
+    begin
+      Inc(SpareLent);
+      Result := True;
+    end;
+  finally
+    LeaveCriticalSection(SpareLock);
+  end;
+{$ENDIF}
+end;
+
+procedure EncSpareThreadBack;
+begin
+  EnterCriticalSection(SpareLock);
+  try
+    Dec(SpareLent);
+  finally
+    LeaveCriticalSection(SpareLock);
+  end;
+end;
+
 procedure EncThreadEx(ThreadIndex, Index, Depth: IntPtr);
 var
   X: Integer;
 begin
+  AtomicIncrement(SpareBusy);
   with ComVars1[Depth] do
   begin
     try
@@ -2663,6 +2708,7 @@ begin
         X := AtomicIncrement(StrIdx[ThreadIndex]);
       end;
     finally
+      AtomicDecrement(SpareBusy);
       ThreadSync[Index].Acquire;
       try
         Helping[Index] := False;
@@ -2773,7 +2819,15 @@ begin
       begin
         if (Succ(W) = Length(ComVars1)) and (Length(Tasks) > 1) then
           EncCallThreads(Z, Y, W);
-        Process(Z, X, Y, W);
+        // (a deeper level runs inside its stream's thread: already counted)
+        if W = 0 then
+          AtomicIncrement(SpareBusy);
+        try
+          Process(Z, X, Y, W);
+        finally
+          if W = 0 then
+            AtomicDecrement(SpareBusy);
+        end;
         if W = 0 then
         begin
           Z := GetIndex;
@@ -2844,6 +2898,10 @@ begin
     DDInit := -1;
   end;
   SetLength(Tasks, Options^.Threads);
+  SpareBusy := 0;
+  SpareLent := 0;
+  SpareThread := EncSpareThread;
+  SpareThreadBack := EncSpareThreadBack;
   SetLength(CurCodec, Options^.Threads);
   SetLength(CurDepth, Options^.Threads);
   SetLength(ThrIdx, Options^.Threads);
@@ -5929,6 +5987,8 @@ end;
 
 initialization
 
+InitCriticalSection(SpareLock);
+
 CompSync := TCriticalSection.Create;
 SrepDirLock := TCriticalSection.Create;
 FinalLock := TCriticalSection.Create;
@@ -5990,6 +6050,8 @@ if not FileExists(ExpandPath(PluginsPath + SREPEXE, True)) and
 {$ENDIF}
 
 finalization
+
+DoneCriticalSection(SpareLock);
 
 SrepDirRemove;
 FreeAndNil(SrepDecodeErr);

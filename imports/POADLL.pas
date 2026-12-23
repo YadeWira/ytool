@@ -3,9 +3,9 @@ unit POADLL;
 // 0.9.9r: POA (github.com/YadeWira/POA, MIT), the recompressor of Ogg
 // Vorbis, for -mfsb: its two calls for Vorbis packets without Ogg
 // (poa_vorbis_compress / poa_vorbis_decompress, pas/lib/poa.h), which take
-// the sounds of FMOD's FSB5 banks. Each call runs in one thread and keeps
-// its own model (about 90 MB), so ytool's threads may call it at once.
-// The full build carries POA 0.6.0's library inside (EmbeddedLib, resource
+// the sounds of FMOD's FSB5 banks. Each call runs in one thread (its check
+// in a second one if asked, POA 0.6.1) and keeps its own model (about 90 MB), so ytool's threads may call it at once.
+// The full build carries POA 0.6.1's library inside (EmbeddedLib, resource
 // YPOA, contrib/build-embedded.sh), loaded the first time a sound needs it;
 // ytool-plugins loads it from next to ytool (libpoa.so, poa.dll).
 

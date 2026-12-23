@@ -392,18 +392,32 @@ function POAProcess(Instance, Depth: Integer; OldInput, NewInput: Pointer;
 var
   Buf: Pointer;
   Size: NativeUInt;
+  T: Integer;
 begin
   Result := False;
   if not CodecEnabled then
     exit;
-  // one thread per file (ytool runs streams in parallel); POA decodes its
-  // result and compares it before POA_OK; POA_E_NOT_TAKEN (not one it takes,
+  // one thread per file (ytool runs streams in parallel), and its check on
+  // another if one has nothing to do (0.9.9aa; the same bytes). POA decodes
+  // its result and compares it before POA_OK; POA_E_NOT_TAKEN (not one it takes,
   // or no smaller) leaves the stream raw
   Buf := nil;
   Size := 0;
-  if POADLL.Bind and (poa_compress(OldInput, StreamInfo^.OldSize, @Buf, @Size,
-    1) = POA_OK) then
+  if not POADLL.Bind then
+    exit;
+  T := 1;
+  if Assigned(SpareThread) and SpareThread() then
+    T := 2;
+  try
+    Result := poa_compress(OldInput, StreamInfo^.OldSize, @Buf, @Size, T)
+      = POA_OK;
+  finally
+    if T > 1 then
+      SpareThreadBack();
+  end;
+  if Result then
     try
+      Result := False;
       if Size < NativeUInt(StreamInfo^.NewSize) then
       begin
         Move(Buf^, NewInput^, Size);

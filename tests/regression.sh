@@ -1614,6 +1614,24 @@ if [ -x "$XTOOL" ] && [ -d "$ROOT/tests/golden/0.9.9e" ]; then
   fi
 fi
 
+# --- POA con un hilo prestado (0.9.9aa) ----------------------------------------
+# Si a un hilo de -t no le queda nada que hacer, POA lo usa para su verificacion:
+# cambia el tiempo, nunca los bytes.
+if [ -x "$XTOOL" ] && [ -f "$CORPUS/81_flac_files.bin" ] && [ -f "$CORPUS/80_fsb.bin" ]; then
+  SP="$WORK/spare"; rm -rf "$SP"; mkdir -p "$SP"; spbad=""
+  for spc in "poa 81_flac_files.bin" "fsb 80_fsb.bin"; do
+    spm="${spc% *}"; spf="$CORPUS/${spc#* }"
+    for spt in 1 2 16; do
+      "$XTOOL" precomp -m$spm -t$spt "$spf" "$SP/$spm.$spt" > "$SP/log" 2>&1 || spbad="$spbad $spm:t$spt:rc"
+      grep -q '^Streams: [1-9]' "$SP/log" || spbad="$spbad $spm:t$spt:sin-streams"
+      cmp -s "$SP/$spm.1" "$SP/$spm.$spt" || spbad="$spbad $spm:t$spt:distinto"
+    done
+    "$XTOOL" decode "$SP/$spm.16" "$SP/o" > /dev/null 2>&1 && cmp -s "$spf" "$SP/o" || spbad="$spbad $spm:rt"
+  done
+  if [ -z "$spbad" ]; then echo "-- POA: -t1, -t2 y -t16 dan los mismos bytes (-mpoa y -mfsb): ok --"; pass=$((pass+1))
+  else echo "-- *** POA hilos:$spbad *** --"; fail=$((fail+1)); fi
+fi
+
 # --- Oodle: codecs que comparten decodificador (issue #3, 0.9.9z) ---------------
 # Mermaid y Selkie escriben el mismo tipo de stream, e Hydra usa los de los demas.
 # Hasta 0.9.9y, con varios pedidos a la vez todo se probaba con uno solo y los

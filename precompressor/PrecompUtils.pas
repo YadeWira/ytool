@@ -446,6 +446,13 @@ procedure BruteRan;
 // Prints the result once, if any codec ran a brute search.
 procedure BruteReport;
 
+var
+  // 0.9.9aa: for a codec whose library can use one more thread for a stream
+  // (POA's check). True: one of -t's threads has nothing to do and is lent
+  // until SpareThreadBack. nil: never (decode, and before the encoder starts).
+  SpareThread: function: Boolean = nil;
+  SpareThreadBack: procedure = nil;
+
 implementation
 
 uses
