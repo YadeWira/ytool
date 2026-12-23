@@ -1614,6 +1614,48 @@ if [ -x "$XTOOL" ] && [ -d "$ROOT/tests/golden/0.9.9e" ]; then
   fi
 fi
 
+# --- Oodle: codecs que comparten decodificador (issue #3, 0.9.9z) ---------------
+# Mermaid y Selkie escriben el mismo tipo de stream, e Hydra usa los de los demas.
+# Hasta 0.9.9y, con varios pedidos a la vez todo se probaba con uno solo y los
+# streams de los otros quedaban sin procesar. Con una biblioteca de mentira
+# (tests/helpers/fakeoodle.c); solo x64, donde ytool busca liboo2core.so.9.
+if [ -x "$XTOOL" ] && [ "$(uname -s)" = Linux ] && command -v gcc >/dev/null \
+   && [ "$(od -An -tu1 -j4 -N1 "$XTOOL" | tr -d ' ')" = 2 ]; then
+  OD="$WORK/oodle"; rm -rf "$OD"; mkdir -p "$OD"
+  if gcc -O2 -shared -fPIC tests/helpers/fakeoodle.c -o "$OD/fake.so" 2>/dev/null \
+     && python3 - "$OD/fake.so" "$OD/mix.bin" <<'PYEOF'
+import ctypes,random,sys
+L=ctypes.CDLL(sys.argv[1]); L.OodleLZ_Compress.restype=ctypes.c_size_t
+random.seed(3)
+out=b'HEAD'*16
+def raw(k):
+    r=b''
+    while len(r)<k: r+=bytes([random.randrange(1,256)])*random.randrange(6,200)
+    return r[:k-1]+b'\x07' if r[k-1]!=7 else r[:k]
+seq=[8]*20+[9]*6+[11]*60+[9]*6+[11]*5+[13]*10+[12]*20
+for c in seq:
+    k=random.randrange(20000,90000); s=raw(k); o=ctypes.create_string_buffer(len(s)*2+4096)
+    w=L.OodleLZ_Compress(c,s,ctypes.c_size_t(len(s)),o,random.choice([4,4,4,6,1]),None,None,None,None,ctypes.c_size_t(0))
+    out+=o.raw[:w]+bytes(random.randrange(256) for _ in range(random.randrange(5,60)))
+open(sys.argv[2],'wb').write(out)
+PYEOF
+  then
+    odbad=""
+    for odc in "mermaid 20" "selkie 65" "mermaid+selkie 85" "selkie+mermaid 85" "kraken+mermaid+selkie 117" \
+               "hydra 35" "kraken+hydra 46" "kraken+mermaid+selkie+leviathan+hydra 127"; do
+      odm="${odc% *}"; odn="${odc#* }"; rm -f "$OD/o.ytp" "$OD/o.out"
+      odl="$("$XTOOL" precomp -m"$odm" -t4 "-oodle$OD/fake.so" "$OD/mix.bin" "$OD/o.ytp" 2>&1 | grep '^Streams:')"
+      "$XTOOL" decode -t4 "-oodle$OD/fake.so" "$OD/o.ytp" "$OD/o.out" > /dev/null 2>&1
+      cmp -s "$OD/mix.bin" "$OD/o.out" || odbad="$odbad $odm:rt"
+      case "$odl" in "Streams: $odn / "*) ;; *) odbad="$odbad $odm:${odl#Streams: }(esperado $odn)";; esac
+    done
+    if [ -z "$odbad" ]; then echo "-- Oodle (biblioteca de mentira): Mermaid, Selkie, Kraken e Hydra juntos, cada stream con el suyo: ok --"; pass=$((pass+1))
+    else echo "-- *** Oodle:$odbad *** --"; fail=$((fail+1)); fi
+  else
+    echo "-- *** Oodle: no se pudo preparar la prueba *** --"; fail=$((fail+1))
+  fi
+fi
+
 echo "-- resumen: $pass OK, $fail FAIL ($err por exit code != 0, $dead por codec muerto) --"
 [ "$dead" -gt 0 ] && echo "AVISO: $dead caso(s) fueron reversibles pero el codec no proceso NINGUN stream (guardo literal)."
 [ "$err" -gt 0 ] && echo "AVISO: $err caso(s) abortaron; eso NO es un fallo de reversibilidad. Artefactos en $FAILDIR/"

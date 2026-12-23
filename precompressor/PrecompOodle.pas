@@ -39,6 +39,8 @@ var
   OTradeOff: Integer = O_TRADEOFF;
   OBlockSize: Integer = O_BLOCKSIZE;
   CodecAvailable, CodecEnabled: TArray<Boolean>;
+  // Per thread: the codec that rebuilt its last Mermaid/Selkie stream.
+  OLastMS: array of Integer;
 
 type
   POodleSI = ^TOodleSI;
@@ -338,7 +340,10 @@ begin
           if CodecEnabled[LEVIATHAN_CODEC] then
             SetBits(SI.Option, LEVIATHAN_CODEC, 0, 3);
       end;
-      if CodecEnabled[HYDRA_CODEC] then
+      // Hydra writes Kraken's, Mermaid's and Leviathan's own streams: the
+      // stream is Hydra's here only if its own codec was not asked for
+      // (OodleProcess tries the others)
+      if GetBits(SI.Option, 0, 3) = 0 then
         SetBits(SI.Option, HYDRA_CODEC, 0, 3);
       SetBits(SI.Option, Integer(StreamInfo^.HasCRC), 7, 1);
       SI.Status := TStreamStatus.None;
@@ -379,6 +384,9 @@ var
 begin
   Result := True;
   SetLength(SOList, Count);
+  SetLength(OLastMS, Count);
+  for X := Low(OLastMS) to High(OLastMS) do
+    OLastMS[X] := MERMAID_CODEC;
   for X := Low(SOList) to High(SOList) do
     for Y := Low(SOList[X]) to High(SOList[X]) do
       SOList[X, Y] := TSOList.Create([], TSOMethod.MTF);
@@ -549,21 +557,21 @@ begin
   end;
 end;
 
-function OodleProcess(Instance, Depth: Integer; OldInput, NewInput: Pointer;
-  StreamInfo: PStrInfo2; Output: _PrecompOutput; Funcs: PPrecompFuncs): Boolean;
+// Tries the levels of one codec, X.
+function OodleTry(Instance, X: Integer; OldInput, NewInput: Pointer;
+  StreamInfo: PStrInfo2; Funcs: PPrecompFuncs): Boolean;
 var
   Buffer, Work: PByte;
   Params: String;
   A, B: Integer;
   I: Integer;
   W: Integer;
-  X, Y: Integer;
+  Y: Integer;
   Res1: NativeInt;
   Res2: NativeUInt;
   COptions: TOodleLZ_CompressOptions;
 begin
   Result := False;
-  X := GetBits(StreamInfo^.Option, 0, 3);
   if not CodecReady(CodecAvailable, X) then
     exit;
   Y := GetOodleCodec(X);
@@ -607,7 +615,7 @@ begin
     if not Result then
       Result := (Res1 = StreamInfo^.OldSize) and CompareMem(OldInput, Buffer,
         StreamInfo^.OldSize);
-    Funcs^.LogProcess(OodleCodecs[GetBits(StreamInfo^.Option, 0, 3)],
+    Funcs^.LogProcess(OodleCodecs[X],
       PChar(Params), StreamInfo^.OldSize, StreamInfo^.NewSize, Res1, Result);
     if Result or (StreamInfo^.Status = TStreamStatus.Predicted) then
       break;
@@ -634,9 +642,67 @@ begin
   end;
   if Result then
   begin
+    SetBits(StreamInfo^.Option, X, 0, 3);
     SetBits(StreamInfo^.Option, I, 3, 4);
     SOList[Instance][X].Add(I);
   end;
+end;
+
+function OodleProcess(Instance, Depth: Integer; OldInput, NewInput: Pointer;
+  StreamInfo: PStrInfo2; Output: _PrecompOutput; Funcs: PPrecompFuncs): Boolean;
+var
+  X, C: Integer;
+  Tried: set of 0 .. CODEC_COUNT - 1;
+
+  function Attempt(ACodec: Integer): Boolean;
+  begin
+    Result := False;
+    if ACodec in Tried then
+      exit;
+    Include(Tried, ACodec);
+    Result := OodleTry(Instance, ACodec, OldInput, NewInput, StreamInfo, Funcs);
+    if Result and (ACodec in [MERMAID_CODEC, SELKIE_CODEC]) then
+      OLastMS[Instance] := ACodec;
+  end;
+
+begin
+  X := GetBits(StreamInfo^.Option, 0, 3);
+  if not CodecReady(CodecAvailable, X) then
+    exit(False);
+  Tried := [];
+  // the codec is known: a level was given, or the database has it
+  if (StreamInfo^.Status >= TStreamStatus.Predicted) or
+    (StreamInfo^.OldSize < 2) then
+    exit(Attempt(X));
+  // A stream names its decoder, not its compressor: Mermaid and Selkie share
+  // one, and Hydra uses the others'. So every codec asked for that writes this
+  // kind of stream is tried (issue #3: with -mmermaid+selkie, Selkie's streams
+  // were tried only as Mermaid's). Selkie's come in long runs: the one that
+  // worked last goes first.
+  if X in [MERMAID_CODEC, SELKIE_CODEC] then
+  begin
+    C := OLastMS[Instance];
+    if CodecEnabled[C] and Attempt(C) then
+      exit(True);
+  end;
+  if Attempt(X) then
+    exit(True);
+  case (PByte(OldInput) + 1)^ and $7F of
+    $06:
+      if CodecEnabled[KRAKEN_CODEC] and Attempt(KRAKEN_CODEC) then
+        exit(True);
+    $0A:
+      begin
+        if CodecEnabled[MERMAID_CODEC] and Attempt(MERMAID_CODEC) then
+          exit(True);
+        if CodecEnabled[SELKIE_CODEC] and Attempt(SELKIE_CODEC) then
+          exit(True);
+      end;
+    $0C:
+      if CodecEnabled[LEVIATHAN_CODEC] and Attempt(LEVIATHAN_CODEC) then
+        exit(True);
+  end;
+  Result := CodecEnabled[HYDRA_CODEC] and Attempt(HYDRA_CODEC);
 end;
 
 function OodleRestore(Instance, Depth: Integer; Input, InputExt: Pointer;
