@@ -8,7 +8,7 @@ ytool.exe            el programa (precomp, decode, extract, erase, execute, find
                      1.7.5 (-mlz4*, -munity), libdeflate 1.27 (-mlibdeflate),
                      lzlib 1.16 (-mlzip), zstd 1.6.0
                      (-mzstd), fast-lzma2 1.2.1 (compresion final, -l#), FLAC (-mflac),
-                     WavPack (-mwavpack), PJA 0.9.21 (JPEG, JPEG-LS, JPEG 2000: -mpja),
+                     WavPack (-mwavpack), PJA 0.9.22 (JPEG, JPEG-LS, JPEG 2000: -mpja),
                      y las DLL de preflate (-mpreflate, -mpng), brunsli (-mbrunsli),
                      zpaq-std 2.26.0 sin bzip3 (compresion final -zsp), POA 0.6.1
                      (-mfsb: bancos de sonido de FMOD con Vorbis;

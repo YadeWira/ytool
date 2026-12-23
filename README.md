@@ -76,7 +76,7 @@ summary. Redirected to a file or a pipe they print only the summary, as plain te
 | deflate (zlib, raw) | `zlib`, `libdeflate`, `preflate` | zlib 1.4, [libdeflate](https://github.com/ebiggers/libdeflate) 1.27, preflate |
 | PNG | `png` | zlib + preflate (with `-d1` and `-mzlib` or `-mpreflate`) |
 | PNG, APNG, MNG, JNG | `ppa` | [PPA](https://github.com/YadeWira/PPA) 0.9.3 (inside the full build, next to ytool-plugins): models the pixels, half the size of `-mpng`; slow, about 0.8 MB/s a thread; `-mppa:l1` to `l5` |
-| JPEG, JPEG-LS, JPEG 2000 | `pja` | [PJA](https://github.com/YadeWira/PJA) 0.9.21 |
+| JPEG, JPEG-LS, JPEG 2000 | `pja` | [PJA](https://github.com/YadeWira/PJA) 0.9.22 |
 | JPEG | `brunsli` | brunsli |
 | LZ4 frames / raw blocks | `lz4f` / `lz4`, `lz4hc` | lz4 1.11.1, then 1.10.0's fast mode and 1.7.5's lz4hc for data older lz4 wrote (raw blocks need their size: `-mlz4:s64kb`) |
 | Unity asset bundles (UnityFS) | `unity` | the lz4/lz4hc blocks, found by the bundle's table (lzma blocks are left as they are) |

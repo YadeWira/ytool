@@ -21,7 +21,7 @@ CSRC="$(pwd)/.csrc"
 . "$(pwd)/pin-repo.sh"
 T="${1:?usage: build-pja.sh <target> [c|units|all]}"
 WHAT="${2:-all}"
-PJA_REF="2f9232bd871821164ca26c687410bf04353ce7e2"   # PJA v0.9.21 (pas/pjaembed.pas)
+PJA_REF="29a1b6aeea31ae5f5a6ef4e2316df28a57845ae8"   # PJA v0.9.22 (pas/pjaembed.pas)
 pin_repo https://github.com/YadeWira/PJA "$CSRC/pja-src" "$PJA_REF" >/dev/null || exit 1
 P="$CSRC/pja-src/pas"
 case "$T" in   # FPC's names for the targets: $FPCTARGET in ytool's -Fu
