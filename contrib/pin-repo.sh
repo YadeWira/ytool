@@ -366,19 +366,19 @@ TC
 # alone first (2.22.2 doubled the time with fewer blocks than threads).
 # 2.23.0 adds -ma:lz6hc2 and newer codecs (lz6, zxc write other bytes; the
 # levels and the rest the same as 2.22.3).
-ZPAQSTD_VER="2.25.0"
+ZPAQSTD_VER="2.26.0"
 fetch_zpaqstd() {
   local plat="$1" dest="$2" lic="$3" var="${4:-}" sha sfx=""
   [ "$var" = nobzip3 ] && sfx="-nobzip3"
   case "$plat$sfx" in
-    linux-x64)           sha=2798bdde39285b098d12070ce71bb0eadb0d25324c9cadf977194c5a729c9b45 ;;
-    linux-x86)           sha=5545d6c3c7391d32b550c0b4685aa72b6f956e245c6829cbfa5b30d87b7536b1 ;;
-    windows-x64)         sha=22a9c6c5c2f03c90cd63c02fdccef36eef8508a9ae38ecfeff61b60243919b88 ;;
-    windows-x86)         sha=424df40fd0b09ca77df81e7c1880b86c72b1b8ebcc512d47173a16b36fcbb69b ;;
-    linux-x64-nobzip3)   sha=6492522021122a24c8391f5910ab23598946924d6b7d0900115cbf8b4543daed ;;
-    linux-x86-nobzip3)   sha=a32d14e8f4b36cbd2649450ea4bbbdee66ded64b2d908befdfff2d3f785e94e5 ;;
-    windows-x64-nobzip3) sha=294ef10f4b3b8dd8ea7d899782fe2bf01143243e2be39bf731a290c564e64a1a ;;
-    windows-x86-nobzip3) sha=0c4ca603b793cc48a803a45d93883e7ecbbafe94b1e3cec01bc490fb4d26f4b6 ;;
+    linux-x64)           sha=599b9ce709ce0cc0d13af7c82c68f17aee1f9ca8696aa084959defa9de035bad ;;
+    linux-x86)           sha=e12a9c17ed14a24f2c27ff7c77c9042ccba5c5dcf99c03b5428c2760438b41a2 ;;
+    windows-x64)         sha=f908229b0644b3395cd7966cbfc7596035267a68f4df0c735c8c62f8a7ee6487 ;;
+    windows-x86)         sha=8f93b8959516b8305f275d6d7eaaf544c561850d658748b067e2fefc85209e66 ;;
+    linux-x64-nobzip3)   sha=458ff95437c56c4423b1c6575fd8c5cb50344ecb0ce5c2caf7dbd858bce42298 ;;
+    linux-x86-nobzip3)   sha=7b23c7368bc15cb1c1c7f17f64369aac6e3ba6b4b59fea513c8e6ad56caa6c34 ;;
+    windows-x64-nobzip3) sha=edee2ecd05bd82c648e7343fb179c6083a888b4657d0a4e4d8a71c6bf16ad437 ;;
+    windows-x86-nobzip3) sha=2bf22759709ff12dd53132f51bd75a92143887a31630307a17ace81a640283ed ;;
     *) echo "   (zpaq-std: unknown platform $plat$sfx)"; return 1 ;;
   esac
   local name="zpaq-std-v${ZPAQSTD_VER}-${plat}-lib${sfx}"
@@ -404,14 +404,14 @@ fetch_zpaqstd() {
 # release, SHA-256 checked. Its licences (POA's and those of what it carries:
 # PPA, PJA, libopus BSD, libdeflate MIT, zopfli Apache 2.0) go into one
 # file, poa-LICENSES.txt. platform: linux-x64 linux-x86 windows-x64 windows-x86.
-POA_VER="0.6.0"
+POA_VER="0.6.1"
 fetch_poa() {
   local plat="$1" dest="$2" lic="$3" sha pp ext
   case "$plat" in
-    linux-x64)   pp=linux-x86_64; ext=tar.gz; sha=d8ae0d0117a72f388e36be167b7946e39e7729de7807dad87f74a35440094c50 ;;
-    linux-x86)   pp=linux-x86;    ext=tar.gz; sha=6d55efa60b7e9eaf65f998896654ddb2021eaf73aafd65cc2c0ecd1468674a57 ;;
-    windows-x64) pp=windows-x64;  ext=zip;    sha=e3e7c4a8d3f187f05d2711cc9dff6dc8144bdaaf0af324ec3b2274a8772d2168 ;;
-    windows-x86) pp=windows-x86;  ext=zip;    sha=5d5e01374b2202f282493feb301daa8e2de66b1cafe251af9a006d990577808c ;;
+    linux-x64)   pp=linux-x86_64; ext=tar.gz; sha=dba01d42d62388f6803f90c758da057bb26c06890bc38bd55d9dc2ac759f8f7e ;;
+    linux-x86)   pp=linux-x86;    ext=tar.gz; sha=83051baccb43c05b016bbfc0b082a56dfb14e9ab8e245c7e56f66ad8ed3bb860 ;;
+    windows-x64) pp=windows-x64;  ext=zip;    sha=cf073f63d4f7bc266b3e24c7aaea368cf936a998e149640578d9aa3d467cffa1 ;;
+    windows-x86) pp=windows-x86;  ext=zip;    sha=99cd0946d97f6edd7d09ca2e2dc1eb1219571332a35f46b68a34e63a96d37aed ;;
     *) echo "   (POA: unknown platform $plat)"; return 1 ;;
   esac
   local name="poa-${POA_VER}-lib-$pp" asset d="$CSRC/poa-lib-$plat"
@@ -442,14 +442,14 @@ fetch_poa() {
 # release, SHA-256 checked. Its licences (PPA's and those of what it carries:
 # PJA MIT, libdeflate MIT, zopfli Apache 2.0) go into one file,
 # ppa-LICENSES.txt. platform: linux-x64 linux-x86 windows-x64 windows-x86.
-PPA_VER="0.9.2"
+PPA_VER="0.9.3"
 fetch_ppa() {
   local plat="$1" dest="$2" lic="$3" sha pp ext
   case "$plat" in
-    linux-x64)   pp=linux-x86_64; ext=tar.gz; sha=5ca71ab1a0a51f2e7ed659dce731aca39d1b63814e7b1fff4d91a4402e52ccb6 ;;
-    linux-x86)   pp=linux-x86;    ext=tar.gz; sha=b801b641da9ff0932ad6e1794f551af0e6c7cb327696d4dada42a268874da34f ;;
-    windows-x64) pp=windows-x64;  ext=zip;    sha=5a2b99f51d6856d92c85dc94a1ab785fe6377356ec2a39bcbb6821840eea5ad7 ;;
-    windows-x86) pp=windows-x86;  ext=zip;    sha=c72213b277ddbe43ecf82431d9af1ea655930fdbd74ab3b0ac082e06b9476348 ;;
+    linux-x64)   pp=linux-x86_64; ext=tar.gz; sha=5edc8ddf3fe08ea5905104969c4db3c729917b7f9f6b2f4a00e4ab44e6a5c515 ;;
+    linux-x86)   pp=linux-x86;    ext=tar.gz; sha=fd55c71a54136f86c87dd91c3c17dd26805603cc8023fb1e58029cb004c19c36 ;;
+    windows-x64) pp=windows-x64;  ext=zip;    sha=d845c0a91c48924f3fcb2921c59c532585560fa91bf4a64671a43c712782a03e ;;
+    windows-x86) pp=windows-x86;  ext=zip;    sha=7ac923e2b24141f3b00d5c157f3e8dc4af92c1866b500d983d5c9a63fdf8f17a ;;
     *) echo "   (PPA: unknown platform $plat)"; return 1 ;;
   esac
   local name="ppa-${PPA_VER}-lib-$pp" asset d="$CSRC/ppa-lib-$plat"
@@ -480,14 +480,14 @@ fetch_ppa() {
 # release, SHA-256 checked. Its licences (PMPA's and those of what it carries
 # for the covers: PJA, PPA, libdeflate, zlib-ng, zopfli) go into one file,
 # pmpa-LICENSES.txt. platform: linux-x64 linux-x86 windows-x64 windows-x86.
-PMPA_VER="0.9.1"
+PMPA_VER="0.9.3"
 fetch_pmpa() {
   local plat="$1" dest="$2" lic="$3" sha pp ext
   case "$plat" in
-    linux-x64)   pp=linux-x86_64; ext=tar.gz; sha=0525251b4338d74c43aa2af05cee9e52e424d93f4433db8e39947722f6f34161 ;;
-    linux-x86)   pp=linux-x86;    ext=tar.gz; sha=5e1ea7658a6fcc90b5ce2a41cb9ba512be10958703b4e67fcb3fb8cd5dba51c9 ;;
-    windows-x64) pp=windows-x64;  ext=zip;    sha=8d6d781ed816d30f72c1bdb221d5163cfb552f65a185b6c99d2636ae05d7bd7f ;;
-    windows-x86) pp=windows-x86;  ext=zip;    sha=5bca844d10908e6c001a2407e52d4b07ace560b580e72b28c398795ab4957e68 ;;
+    linux-x64)   pp=linux-x86_64; ext=tar.gz; sha=4ec2eb5d693d5e86039d50bebfd1f979dee88d7add93e85891922afaed9fbeff ;;
+    linux-x86)   pp=linux-x86;    ext=tar.gz; sha=8aac1c954931963ddb11178ead4c9b6c3d0ad680fa41656297a944f5fed00b38 ;;
+    windows-x64) pp=windows-x64;  ext=zip;    sha=622bbdbf5671bb517e8fe18dfa692f44cf28d76352874c79391db2a482081af1 ;;
+    windows-x86) pp=windows-x86;  ext=zip;    sha=37a314bf5585c61f4b49eeedc1a3aea9337528515ec221cf1ffa5686b2a8c99e ;;
     *) echo "   (PMPA: unknown platform $plat)"; return 1 ;;
   esac
   local name="pmpa-${PMPA_VER}-lib-$pp" asset d="$CSRC/pmpa-lib-$plat"
