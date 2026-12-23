@@ -382,8 +382,8 @@ end;
 // A codec not listed (INI, DLL and EXE plugins) takes whatever it is given.
 // Keep in step with each codec's Init and Parse.
 const
-  CodecOptionSpecs: array [0 .. 25] of array [0 .. 1] of String = (
-    ('ppa', 'l#'),
+  CodecOptionSpecs: array [0 .. 27] of array [0 .. 1] of String = (
+    ('ppa', 'l#'), ('fsb', ''), ('unity', ''),
     ('zlib', 'l#w#'), ('libdeflate', 'l#'), ('preflate', ''), ('png', ''),
     ('lz4', 's$a#b#'), ('lz4hc', 'l#s$b#'), ('lz4f', 'l#s$d#b#'),
     ('lzo1x', 'v*l#s$'), ('lzo2a', 'v*s$'), ('lzo1c', 'v*s$'),
@@ -414,10 +414,41 @@ begin
     Lo := 0;
     Hi := 8;
   end
+  else if SameText(Codec, 'zstd') then
+  begin
+    // (libzstd's own: ZSTD_minCLevel, ZSTD_maxCLevel)
+    Lo := -131072;
+    Hi := 22;
+  end
   // (zlib's l is level and memory level, l68; the others are left to the
   // codec)
   else
     Result := False;
+end;
+
+// 0.9.9ab: '-mzlib-mlz4', as FreeArc writes the options when its arc.ini has
+// {-moption} and not {-moption }. The second method was lost, with only a
+// warning when the first had an option (-mzstd:l19-mlz4). S: a method or an
+// option; stops if it holds '-m' and the name of a method.
+procedure CheckGlued(const S: String; const Names: TStringDynArray);
+var
+  I, J: Integer;
+  T: String;
+begin
+  I := System.Pos('-m', S);
+  while I > 0 do
+  begin
+    J := I + 2;
+    while (J <= Length(S)) and CharInSet(S[J], ['a' .. 'z', 'A' .. 'Z',
+      '0' .. '9', '_']) do
+      Inc(J);
+    T := Copy(S, I + 2, J - I - 2);
+    if (T <> '') and (IndexText(T, Names) >= 0) then
+      raise Exception.CreateFmt('''%s'': a space is missing before ''-m%s'' ' +
+        '(in FreeArc''s arc.ini, write {-moption } with a space before the })',
+        [S, T]);
+    I := PosEx('-m', S, I + 2);
+  end;
 end;
 
 function CheckMethods(const Method: String): String;
@@ -457,6 +488,7 @@ begin
       continue;
     if IndexText(Opts[0], List) < 0 then
     begin
+      CheckGlued(Opts[0], List);
       if Bad = '' then
         Bad := Opts[0];
       if PrecompEXE.MissingExe.Values[Opts[0]] <> '' then
@@ -481,6 +513,7 @@ begin
           Kept := Kept + SPrecompSep2 + Opts[I];
         continue;
       end;
+      CheckGlued(Opts[I], List);
       K := System.Pos(LowerCase(Opts[I][1]), Spec);
       // (a file next to ytool is a resource, a dictionary: RegisterResources)
       // the letter must be in the spec as a letter, not as a value marker
@@ -502,7 +535,7 @@ begin
             if OkValue and (LowerCase(Opts[I][1]) = 'l') and
               LevelRange(Opts[0], Lo, Hi) and ((N < Lo) or (N > Hi)) then
             begin
-              WriteLine(Format('warning: %s: level %d is out of %d-%d, ' +
+              WriteLine(Format('warning: %s: level %d is out of %d..%d, ' +
                 'skipped', [Opts[0], N, Lo, Hi]));
               continue;
             end;

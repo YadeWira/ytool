@@ -457,6 +457,15 @@ if [ -x "$XTOOL" ]; then
   grep -q "option 'lx' has a bad value, skipped" "$TT/l" || ok=0
   grep -q "unknown option 'noexiste', skipped" "$TT/l" || ok=0
   "$XTOOL" decode "$TT/m.ytp" "$TT/m.bin" >/dev/null 2>&1 && cmp -s "$TT/m.bin" "$CORPUS/20_zlib_streams.bin" || ok=0
+  # 0.9.9ab: opciones pegadas, como las manda FreeArc con {-moption}: error,
+  # sin tocar la salida (antes se perdia el segundo codec)
+  for c in -mzlib-mlz4 -mzstd,l19-mzlib -mlzo1x:v1-mzlib; do
+    "$XTOOL" precomp $c "$CORPUS/20_zlib_streams.bin" "$TT/keep" >"$TT/l" 2>&1 && ok=0
+    grep -q "a space is missing before '-m" "$TT/l" || ok=0
+  done
+  [ "$(cat "$TT/keep" 2>/dev/null)" = guardar ] || ok=0
+  "$XTOOL" precomp -mfsb:x -munity:zz -mzstd:l99 -mzlib "$CORPUS/20_zlib_streams.bin" "$TT/m.ytp" >"$TT/l" 2>&1 || ok=0
+  [ "$(grep -c "unknown option 'x', skipped\|unknown option 'zz', skipped\|level 99 is out of" "$TT/l")" = 3 ] || ok=0
   for c in precomp decode analyze extract execute "replace a b" "find a" "erase a" "generate a b"; do
     "$XTOOL" $c >/dev/null 2>&1 && ok=0
   done
