@@ -3173,15 +3173,20 @@ var
   Buffer: array [0 .. 65535] of Byte;
   N: Integer;
 begin
-  repeat
-    N := FileRead(FLibOut, Buffer[0], Length(Buffer));
-    if N > 0 then
-    begin
-      Inc(FOutSize, N);
-      FOutput.WriteBuffer(Buffer[0], N);
-    end;
-  until N <= 0;
-  CloseHandleEx(FLibOut);
+  // 0.9.9ad: closed also when the output cannot be written (full disk, reader
+  // gone): the runner waited for ever for somebody to empty the pipe.
+  try
+    repeat
+      N := FileRead(FLibOut, Buffer[0], Length(Buffer));
+      if N > 0 then
+      begin
+        Inc(FOutSize, N);
+        FOutput.WriteBuffer(Buffer[0], N);
+      end;
+    until N <= 0;
+  finally
+    CloseHandleEx(FLibOut);
+  end;
 end;
 
 procedure TProcessStream.LibWriteTask;
@@ -3189,13 +3194,16 @@ var
   Buffer: array [0 .. 65535] of Byte;
   N: Integer;
 begin
-  N := FInput.Read(Buffer[0], Length(Buffer));
-  while (N > 0) and (FileWrite(FLibIn, Buffer[0], N) = N) do
-  begin
-    Inc(FInSize, N);
+  try
     N := FInput.Read(Buffer[0], Length(Buffer));
+    while (N > 0) and (FileWrite(FLibIn, Buffer[0], N) = N) do
+    begin
+      Inc(FInSize, N);
+      N := FInput.Read(Buffer[0], Length(Buffer));
+    end;
+  finally
+    CloseHandleEx(FLibIn);
   end;
-  CloseHandleEx(FLibIn);
 end;
 
 procedure TProcessStream.LibErrorTask;

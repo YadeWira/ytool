@@ -10,7 +10,7 @@ ytool.exe            el programa (precomp, decode, extract, erase, execute, find
                      (-mzstd), fast-lzma2 1.2.1 (compresion final, -l#), FLAC (-mflac),
                      WavPack (-mwavpack), PJA 0.9.22 (JPEG, JPEG-LS, JPEG 2000: -mpja),
                      y las DLL de preflate (-mpreflate, -mpng), brunsli (-mbrunsli),
-                     zpaq-std 2.26.0 sin bzip3 (compresion final -zsp), POA 0.6.1
+                     zpaq-std 2.26.1 sin bzip3 (compresion final -zsp), POA 0.6.1
                      (-mfsb: bancos de sonido de FMOD con Vorbis;
                      -mpoa: archivos .flac), PPA 0.9.3
                      (-mppa: PNG, APNG, MNG y JNG) y PMPA 0.9.3 (-mpmpa: MP3, MP2
@@ -40,7 +40,7 @@ identico byte a byte en cada corrida, usa -t1.
 
 srep NO viene incluido (SREP 3.93a es "All rights reserved"). -dd1..-dd5 lo usan si
 pones srep.exe junto a ytool.exe (builds: https://github.com/YadeWira/srep-builds),
-o su libreria srep.dll (3.97+), que se usa antes que el programa; sin ninguno, ytool avisa y usa la dedup en memoria (-dd). -ddo usa OSREP 0.1.0 (MIT), que va dentro de ytool: no hace falta el programa osrep.
+o su libreria srep.dll (3.97+), que se usa antes que el programa; sin ninguno, ytool avisa y usa la dedup en memoria (-dd). -ddo usa OSREP 0.1.2 (MIT), que va dentro de ytool: no hace falta el programa osrep.
 Oodle tampoco: es propietario; si tienes oo2core/oo2ext, ponla junto a ytool.exe.
 
 Uso (todas las opciones: ytool.exe help precomp):

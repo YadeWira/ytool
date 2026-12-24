@@ -1527,18 +1527,33 @@ if [ -x "$XTOOL" ]; then
   fi
   if [ $nok = 1 ]; then echo "-- 0.9.9j: -srep/-osrep = -dd#/-ddo con -sp/-osp (mismo .ytp), legacy ignorado con aviso, errores${SREPBIN:+ (con srep)}: ok --"; pass=$((pass+1))
   else echo "-- *** 0.9.9j -srep/-osrep:$why *** --"; fail=$((fail+1)); fi
-  # 0.9.9ad: -osrep:m1 y m2 con 2 GiB o mas daban un .ytp que no se podia
+  # 0.9.9ad: -osrep:m1, m2 y dup con 2 GiB o mas daban un .ytp que no se podia
   # decodificar, con exit 0 (OSREP < 0.1.2). El archivo es casi todo hueco.
+  # Necesita 2,2 GB libres: el temporal de ytool no tiene huecos.
   gok=1; why=""; G="$NS/2g.bin"
+  if [ "$(df -Pk "$NS" | awk 'NR==2 {print $4}')" -lt 2500000 ]; then
+  echo "-- -osrep:m1 y m2 con mas de 2 GiB: omitido (menos de 2,5 GB libres en $NS) --"
+  else
   head -c 3000000 /dev/urandom > "$NS/2g.r"
   { cat "$NS/2g.r"; } > "$G"; truncate -s 2147483648 "$G"; cat "$NS/2g.r" >> "$G"
-  for m in m1 m2; do
-    "$XTOOL" precomp -osrep:$m -t2 "$G" "$NS/2g.ytp" > /dev/null 2>&1 &&
-      "$XTOOL" decode -t2 "$NS/2g.ytp" - 2>/dev/null | cmp -s - "$G" || { gok=0; why="$why $m"; }
+  for m in m1 m2 m3:dup; do
+    # un ytool de 32 bits se niega, con error (guardan todo en memoria)
+    "$XTOOL" precomp -osrep:$m -t2 "$G" "$NS/2g.ytp" > "$NS/2g.log" 2>&1 &&
+      "$XTOOL" decode -t2 "$NS/2g.ytp" - 2>/dev/null | cmp -s - "$G" ||
+      grep -q "32-bit ytool cannot" "$NS/2g.log" || { gok=0; why="$why $m"; }
   done
   rm -f "$NS"/2g.*
   if [ $gok = 1 ]; then echo "-- -osrep:m1 y m2 con mas de 2 GiB: ok --"; pass=$((pass+1))
   else echo "-- *** -osrep con mas de 2 GiB:$why *** --"; fail=$((fail+1)); fi
+  fi
+  # Salida que no se puede escribir (disco lleno): -osrep se quedaba colgado.
+  if [ -w /dev/full ]; then
+    head -c 20000000 /dev/urandom > "$NS/full.bin"
+    timeout 60 "$XTOOL" precomp -osrep -t2 "$NS/full.bin" - > /dev/full 2> "$NS/log"; r=$?
+    rm -f "$NS/full.bin"
+    if [ $r != 0 ] && [ $r != 124 ]; then echo "-- -osrep con el disco lleno: error, sin colgarse: ok --"; pass=$((pass+1))
+    else echo "-- *** -osrep con el disco lleno: exit $r *** --"; fail=$((fail+1)); fi
+  fi
 fi
 
 # --- carpetas y patrones como entrada, carpeta como salida (0.9.9i) ---------

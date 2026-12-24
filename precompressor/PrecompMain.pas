@@ -3716,6 +3716,24 @@ begin
       Result := Result + ' -' + List[I];
 end;
 
+// OSREP's m1, m2 and dup hold the whole input in memory. A 32-bit OSREP
+// (up to 0.1.2) kept only its size modulo 4 GiB, with exit code 0, and the
+// .ytp could not be decoded; between 2 and 4 GiB it stops by itself.
+procedure OsrepCheckSize(Size: Int64);
+var
+  S: String;
+begin
+  if (SizeOf(Pointer) > 4) or (StoreDD <> DD_OSREP) or (OsrepCfg = '') or
+    (Size <= MaxInt) then
+    exit;
+  for S in DecodeStr(ReplaceText(OsrepCfg, SPrecompSep3, SPrecompSep2),
+    SPrecompSep2) do
+    if (S = 'm1') or (S = 'm2') or (S = 'dup') then
+      raise Exception.CreateFmt('OSREP''s %s keeps all the data in memory, ' +
+        'and a 32-bit ytool cannot with 2 GiB or more (here %d bytes): ' +
+        'use another method (-osrep is m6) or the 64-bit ytool', [S, Size]);
+end;
+
 // Encode command line, after the executable. Input is '-' (stdin) or a
 // file's whole name (quoted here); output is stdout. srep: -m<N>f, -sp, -temp= (stdin only).
 // OSREP: its default method (-m6) unless -osp names one, --seed from -seed.
@@ -4378,6 +4396,7 @@ begin
             SrepDir, nil, Output, ErrStream, SrepSeedEnv);
           try
             try
+              OsrepCheckSize(FileSize(S));
               if not SrepProc.Execute then
                 raise Exception.Create(DDName + ' could not be started: ' +
                   ExpandPath(PluginsPath + DDExe, True));
