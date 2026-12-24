@@ -96,6 +96,9 @@ type
     PosArgs: array of string;
     EncOptions: TEncoderOptions;
     EncOptionsUsed: Boolean;
+    Backend: string;              { --for }
+    WindowArg: QWord;             { --window, 0 = not given }
+    MinMatchArg, AlignArg: LongWord;  { -l and --align, 0 = not given }
     DupMode: Boolean;
     MethodGiven: Boolean;
     TempDir: string;
@@ -405,6 +408,18 @@ begin
   Result := 0;
 end;
 
+{ SysUtils' GetTickCount64, here and above, not the one of unit Windows: that
+  is an import that Windows XP does not have.  On XP it counts 32 bits. }
+function SecondsSince(Start: QWord): Double;
+var
+  T: QWord;
+begin
+  T := SysUtils.GetTickCount64;
+  if T < Start then
+    Inc(T, QWord(1) shl 32);
+  Result := (T - Start) / 1000;
+end;
+
 { -v2: a progress line (rewritten in place) on the error handle }
 procedure TOsrepCli.ProgressLine(Final: Boolean);
 var
@@ -421,7 +436,7 @@ begin
     if Pct > 99 then
       Pct := 99;
   end;
-  Secs := (GetTickCount64 - StartTick) / 1000;
+  Secs := SecondsSince(StartTick);
   WriteTo(ErrH, Format(#13'OSREP: %3d %%  %.1f s', [Pct, Secs]));
 end;
 
@@ -429,7 +444,7 @@ procedure TOsrepCli.StartProgress(Counter: PQWord; Total: QWord);
 begin
   ProgCounter := Counter;
   ProgTotal := Total;
-  if Verbose < 2 then
+  if (Verbose < 2) or not OsrepHasThreads then
     Exit;
   ProgStop := RTLEventCreate;
   ProgLive := True;
@@ -469,7 +484,7 @@ begin
   end;
   if Verbose < 1 then
     Exit;
-  Secs := (GetTickCount64 - StartTick) / 1000;
+  Secs := SecondsSince(StartTick);
   { the speed of the plain side: the input of an encode, the output of a
     decode }
   if Decode then
@@ -553,6 +568,11 @@ begin
   Say('  -memN    encoder memory budget, N is MB (or use kb/mb/gb)');
   Say('  --align=N -m6: match lengths are multiples of N (default 16;');
   Say('           1 for plain LZ77 backends such as zpaq -m1)');
+  Say('  --for=xz|zstd|zpaq  -m6 tuned for what comes after: xz -9, zstd');
+  Say('           --long=27 or zpaq -m1. Smaller in the end, but more time and');
+  Say('           memory; with xz and zstd, -lN is its shortest match (32;');
+  Say('           -l64 and -l128 take less memory)');
+  Say('  --window=N  the dictionary of that xz (default 64mb) or zstd (128mb)');
   Say('  --seed=N deterministic VHASH seed');
   Say('  -hash-   no per-block digest');
   Say('  -dup     deduplicate before encoding');
@@ -622,6 +642,13 @@ begin
   Result.Position := 0;
 end;
 
+procedure RefuseDirectory(const Name: string);
+begin
+  if DirectoryExists(Name) then
+    raise EOsrepError.Create(3, Name + ' is a directory; osrep takes one ' +
+      'file (put the directory in a tar first)');
+end;
+
 function TOsrepCli.OpenArchiveReader(const Name: string;
   out StdinStream: TStream): TArchiveReader;
 begin
@@ -637,7 +664,10 @@ begin
     end;
   end
   else
+  begin
+    RefuseDirectory(Name);
     Result := TArchiveReader.Create(Name);
+  end;
   Result.MemLimit := DecMemLimit;
   Result.TempDir := TempDir;
 end;
@@ -662,7 +692,11 @@ begin
   begin
     if (Archive <> nil) and OsrepIsRegularFile(Name) then
       Archive.Verify;
-    F := TFileStream.Create(Name, fmCreate);
+    { no lock on a device: two runs may write to /dev/null }
+    if (Name <> '') and FileExists(Name) and not OsrepIsRegularFile(Name) then
+      F := TFileStream.Create(Name, fmCreate or fmShareDenyNone)
+    else
+      F := TFileStream.Create(Name, fmCreate);
     { never delete a device or a pipe after an error }
     if OsrepIsRegularFile(Name) then
       OutFile := Name;
@@ -786,6 +820,7 @@ end;
 
 procedure TOsrepCli.RunInfo;
 var
+  Version: Byte;
   Reader: TArchiveReader;
   Info: TArchiveInfo;
   StdinStream: TStream;
@@ -795,11 +830,12 @@ begin
   Reader := OpenArchiveReader(PosArgs[0], StdinStream);
   try
     Reader.ReadInfo(Info);
+    Version := Reader.Header.Version;
   finally
     Reader.Free;
     StdinStream.Free;
   end;
-  Say('OSREP v6');
+  Say('OSREP v' + IntToStr(Version));
   Say('blocks=' + IntToStr(Info.BlockCount));
   Say('max_match=' + IntToStr(Info.MaxMatch));
   Say('original_size=' + IntToStr(Info.OriginalSize));
@@ -872,7 +908,11 @@ var
     else
       S := TFileStream.Create(PosArgs[0], fmOpenRead or fmShareDenyWrite);
     try
-      SetLength(Data, SizeInt(S.Size));
+      if S.Size > Int64(High(SizeInt)) then
+        raise EOsrepError.Create(3, Format('-m1, -m2 and -dup hold the whole ' +
+          'input in memory: %d bytes are too many for a %d-bit program (use ' +
+          '-m6 or the 64-bit one)', [S.Size, SizeOf(Pointer) * 8]));
+      SetLength(Data, MemLen(S.Size));
       if Length(Data) > 0 then
         StreamReadAll(S, @Data[0], QWord(Length(Data)));
     finally
@@ -895,7 +935,10 @@ begin
      SameExistingFile(PosArgs[0], OutName) then
     CmdError('the output is the input file itself: ' + OutName);
   if PosArgs[0] <> '-' then
+  begin
+    RefuseDirectory(PosArgs[0]);
     Snap0 := SnapFile(PosArgs[0]);
+  end;
 
   if DupMode then
   begin
@@ -1110,16 +1153,19 @@ begin
     end
     else if (Copy(A, 1, 2) = '-l') and NumberAfter(A, 3) then
     begin
-      if not ParseSize(Copy(A, 3, MaxInt), N) or (N = 0) then
+      if not ParseSize(Copy(A, 3, MaxInt), N) or (N = 0) or
+         (N > High(LongInt)) then
         CmdError('invalid -l minimum match: ' + A);
       if N < 4 then
         N := 4;
       EncOptions.MinMatch := LongWord(N);
+      MinMatchArg := LongWord(N);
       EncOptionsUsed := True;
     end
     else if (Copy(A, 1, 2) = '-c') and NumberAfter(A, 3) then
     begin
-      if not ParseNumber(Copy(A, 3, MaxInt), N) or (N = 0) then
+      if not ParseNumber(Copy(A, 3, MaxInt), N) or (N = 0) or
+         (N > High(LongInt)) then
         CmdError('invalid -c stride: ' + A);
       EncOptions.Stride := LongWord(N);
       EncOptionsUsed := True;
@@ -1130,7 +1176,7 @@ begin
       P := Pos('/', Rest);
       if P > 0 then
         Rest := Copy(Rest, 1, P - 1);
-      if not ParseNumber(Rest, N) or (N = 0) then
+      if not ParseNumber(Rest, N) or (N = 0) or (N > High(LongInt)) then
         CmdError('invalid -a chain depth: ' + A);
       EncOptions.ChainDepth := LongWord(N);
       EncOptionsUsed := True;
@@ -1140,6 +1186,29 @@ begin
       if not ParseNumber(Copy(A, 9, MaxInt), N) or (N = 0) or (N > 4096) then
         CmdError('invalid --align (1..4096): ' + A);
       EncOptions.Align := LongWord(N);
+      AlignArg := LongWord(N);
+      EncOptionsUsed := True;
+    end
+    else if Copy(A, 1, 6) = '--for=' then
+    begin
+      Backend := LowerCase(Copy(A, 7, MaxInt));
+      if not SetLongRangeBackend(EncOptions, Backend) then
+        CmdError('--for takes xz, zstd or zpaq: ' + A);
+      EncOptionsUsed := True;
+    end
+    else if Copy(A, 1, 9) = '--window=' then
+    begin
+      Rest := Copy(A, 10, MaxInt);
+      if (Rest = '') or not ParseSize(Rest, N) or (N = 0) then
+        CmdError('invalid --window size: ' + A);
+      if (Rest[Length(Rest)] >= '0') and (Rest[Length(Rest)] <= '9') then
+        if N > High(QWord) shr 20 then
+          CmdError('invalid --window size: ' + A)
+        else
+          N := N * 1024 * 1024;
+      if N > QWord(High(Int64)) then
+        CmdError('invalid --window size: ' + A);
+      WindowArg := N;
       EncOptionsUsed := True;
     end
     else if Copy(A, 1, 7) = '--temp=' then
@@ -1224,6 +1293,17 @@ begin
       EncOptions.Method := 3
     else
       EncOptions.Method := 6;
+  if (WindowArg > 0) and (Backend <> 'xz') and (Backend <> 'zstd') then
+    CmdError('--window goes with --for=xz or --for=zstd');
+  if Backend <> '' then
+  begin
+    if EncOptions.Method <> 6 then
+      CmdError('--for goes with -m6');
+    if (MinMatchArg > 0) and (MinMatchArg < 32) then
+      CmdError('-l is 32 or more with --for');
+    ApplyLongRangeBackend(EncOptions, Backend, MinMatchArg, AlignArg,
+      WindowArg);
+  end;
 end;
 
 function TOsrepCli.Run(const Args: array of string): LongInt;
@@ -1231,7 +1311,7 @@ begin
   Result := 0;
   PosArgs := nil;
   EncOptions := DefaultEncoderOptions;
-  StartTick := GetTickCount64;
+  StartTick := SysUtils.GetTickCount64;
   try
     try
       ParseArgs(Args);
