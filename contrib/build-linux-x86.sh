@@ -51,7 +51,7 @@ for v in ytool ytool-plugins; do
   D=""; FU="$OUT/fu"
   [ "$v" = ytool-plugins ] && { D="-dYTOOL_PLUGINS"; FU="$OUT/fu-plugins"; }
   mkdir -p "$FU"
-  "$PPC" -n -Mdelphi -Sg -O2 $D -Fu"$FPC386/units/i386-linux/*" -Fl/usr/lib32 $ZL -Fl"$GL" \
+  "$PPC" -n -Xs -Mdelphi -Sg -O2 $D -Fu"$FPC386/units/i386-linux/*" -Fl/usr/lib32 $ZL -Fl"$GL" \
     $CSU -FU"$FU" -Fucompat -Fucommon -Fuprecompressor -Fuio -Fuimports \
     -Fusources -Fudbgenerator -Fucontrib/mORMot -Fucontrib/LZ4Delphi -Fucontrib/ZSTD4Delphi \
     -Fucontrib/XXHASH4Delphi -Fucontrib/ParseExpression -Fucontrib/LZMADelphi -Fucontrib/StaticLibs -Fucontrib/osrep -Fucontrib/plzo \
