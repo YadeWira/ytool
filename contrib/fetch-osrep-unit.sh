@@ -12,8 +12,8 @@
 # The result is committed; rerun this to move to another release.
 set -euo pipefail
 cd "$(dirname "$0")"                 # contrib/
-OSREP_UNIT_VER="0.1.0"
-OSREP_UNIT_SHA256="7a51d9e0415ab051d9633d496fda4ef58ba533276e6eb6af7e10519c12443254"
+OSREP_UNIT_VER="0.1.1"
+OSREP_UNIT_SHA256="8f940e6a6dbaf7599052df940ecbd4f01b7f501906f1e0114261ed51927b5a98"
 OUT="$(pwd)/osrep"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 TGZ="$TMP/osrep-unit.tar.gz"
