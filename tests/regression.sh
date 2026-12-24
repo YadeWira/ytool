@@ -1187,6 +1187,41 @@ open(sys.argv[1], 'wb').write(out)
       p3_check "execute '$syn' round-trip" $ok
     done
     rm -f "$(dirname "$XTOOL")/xorer"
+    # 0.9.9ab: el ejemplo de la ayuda: el -c es de gzip, no de ytool
+    rm -f "$P3/ex.ytp" "$P3/ex.out"
+    "$XTOOL" execute -c4mb -t2 "$P3/ex.bin" "$P3/ex.ytp" gzip -c {stdin} {stdout} > /dev/null 2>&1
+    "$XTOOL" decode "$P3/ex.ytp" "$P3/ex.out" gzip -d -c {stdin} {stdout} > /dev/null 2>&1
+    ok=0; cmp -s "$P3/ex.bin" "$P3/ex.out" && ok=1
+    p3_check "execute 'gzip -c {stdin} {stdout}' round-trip" $ok
+    ok=0; [ "$(stat -c %s "$P3/ex.ytp")" -lt "$(stat -c %s "$P3/ex.bin")" ] && ok=1
+    p3_check "execute encuentra gzip en el PATH y lo usa" $ok
+    # un programa que falla en unos trozos: esos se guardan tal cual, y con
+    # varios hilos decode los escribia antes que los anteriores (exit 0)
+    cat > "$P3/half" <<'HALF'
+#!/bin/bash
+if [ "$1" = -d ]; then sleep 0.3; exec gzip -dc; fi
+f=$(mktemp); cat > "$f"
+if [ "$(head -c1 "$f")" = X ]; then rm "$f"; exit 1; fi
+gzip -c < "$f"; rm "$f"
+HALF
+    chmod +x "$P3/half"
+    for c in A X B X C X D X; do printf "$c$c"; head -c 4194302 "$CORPUS/11_text_8m.bin"; done > "$P3/ex.bin"
+    rm -f "$P3/ex.ytp" "$P3/ex.out"
+    "$XTOOL" execute -c4mb -t4 "$P3/ex.bin" "$P3/ex.ytp" "$P3/half" {stdin} {stdout} > "$P3/ex.log" 2>&1
+    "$XTOOL" decode -t4 "$P3/ex.ytp" "$P3/ex.out" "$P3/half" -d {stdin} {stdout} > /dev/null 2>&1
+    ok=0; cmp -s "$P3/ex.bin" "$P3/ex.out" && grep -q "failed on 4 of 8 chunks" "$P3/ex.log" && ok=1
+    p3_check "execute: trozos guardados tal cual, en su orden con -t4" $ok
+    # un programa que no esta: error, y la salida que habia no se toca
+    echo guardar > "$P3/ex.keep"; ok=1
+    "$XTOOL" execute "$P3/ex.bin" "$P3/ex.keep" noexiste_prog {stdin} {stdout} > /dev/null 2>&1 && ok=0
+    [ "$(cat "$P3/ex.keep")" = guardar ] || ok=0
+    p3_check "execute: programa que no existe" $ok
+    # -zsp:ma:list sin archivos: la lista y exit 0, sin esperar stdin
+    # (a un archivo: con pipefail, grep -q cierra la tuberia y el resultado es
+    # el SIGPIPE de ytool, no el suyo)
+    ok=0; timeout 10 "$XTOOL" precomp -zsp:ma:list < <(sleep 12) > "$P3/list.log" 2>&1 &&
+      grep -q '^  zstd  *1-22' "$P3/list.log" && ok=1
+    p3_check "-zsp:ma:list sin archivos" $ok
 
     # find / extract / erase / replace sobre los streams de -x del bloque anterior.
     if [ -d "${XA:-}" ] && [ -f "$XF" ]; then

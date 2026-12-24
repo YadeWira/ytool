@@ -797,6 +797,16 @@ begin
       ExitCode := 1;
       exit;
     end;
+    // -zsp:ma:list, with files or without: the list and nothing else (without
+    // files precomp waited for stdin; 0.9.9ab)
+    if ParamStr(1).StartsWith(CommandPrecomp, True) then
+      for I := 2 to ParamCount do
+        if ParamStr(I).StartsWith('-zsp', True) and
+          ParamStr(I).EndsWith(':ma:list', True) then
+        begin
+          PrecompMain.PrintZspAlgorithms;
+          exit;
+        end;
     // 0.9.9k: Ctrl+C, SIGTERM, the GUI's Cancel: a clean stop (Cleanup)
     CleanupInstall;
     IsParam := True;
@@ -811,7 +821,11 @@ begin
       // command line.
       // "-r zstd": the value goes attached ("-rzstd"); detached it was
       // dropped without a word (0.9.9e: say so instead of guessing)
-      if (I > 2) and not ParamStr(I).StartsWith('-') and
+      // (not in execute's program command line: "gzip -c {stdin} {stdout}",
+      // the help's own example, stopped here; 0.9.9ab)
+      if (I > 2) and (IsParam or not (ParamStr(1).StartsWith(CommandDecode, True)
+        or ParamStr(1).StartsWith(CommandExecute, True))) and
+        not ParamStr(I).StartsWith('-') and
         MatchStr(ParamStr(I - 1), ['-m', '-c', '-t', '-T', '-d', '-l', '-p',
         '-x', '-X', '-e', '-r']) and (FileExists(ParamStr(I)) = False) and
         (DirectoryExists(ParamStr(I)) = False) and
@@ -991,6 +1005,7 @@ begin
         Input := TBufferedStream.Create(GetInStream(ParamArg[1, 0]), True,
           BufferSize);
         IOExecute.Parse(ParamArg[0], ExecuteEnc);
+        IOExecute.CheckProgram(StrArray);
         Output := TBufferedStream.Create(GetOutStream(ParamArg[1, 1]), False,
           BufferSize);
         try
@@ -1075,6 +1090,7 @@ begin
                 for I := 2 to High(ParamArg[1]) do
                   Insert(ParamArg[1, I], StrArray, Length(StrArray));
                 IOExecute.Parse(ParamArg[0], ExecuteDec);
+                IOExecute.CheckProgram(StrArray);
                 Output := TBufferedStream.Create(GetOutStream(ParamArgSafe(1, 1)
                   ), False, BufferSize);
                 try

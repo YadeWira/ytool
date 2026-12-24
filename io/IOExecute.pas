@@ -32,6 +32,9 @@ procedure Parse(ParamArg: TArray<string>; out Options: TEncodeOptions);
   overload;
 procedure Parse(ParamArg: TArray<string>; out Options: TDecodeOptions);
   overload;
+// 0.9.9ab: stops when the program is not next to ytool, as given or in PATH;
+// called before the output is opened
+procedure CheckProgram(ParamArg: TArray<string>);
 procedure Encode(Input, Output: TStream; ParamArg: TArray<string>;
   Options: TEncodeOptions);
 procedure Decode(Input, Output: TStream; ParamArg: TArray<string>;
@@ -125,6 +128,41 @@ begin
     Result := Result.Substring(0, Result.IndexOf(' '));
 end;
 
+// next to ytool (as before 0.9.9ab, when it was the only place: a program
+// elsewhere was not found and every chunk was stored as it is, without a
+// word), as given, or in PATH; '' when it is nowhere
+function FindProgram(const Exe: String): String;
+begin
+  Result := '';
+  if Exe = '' then
+    exit;
+  if FileExists(ExpandPath(PluginsPath + Exe, True)) then
+    exit(ExpandPath(PluginsPath + Exe, True));
+  if ExtractFilePath(Exe) <> '' then
+  begin
+    if FileExists(Exe) then
+      Result := ExpandFileName(Exe);
+    exit;
+  end;
+  Result := FileSearch(Exe, GetEnvironmentVariable('PATH'));
+{$IFDEF MSWINDOWS}
+  if Result = '' then
+    Result := FileSearch(Exe + '.exe', GetEnvironmentVariable('PATH'));
+{$ENDIF}
+  if Result <> '' then
+    Result := ExpandFileName(Result);
+end;
+
+procedure CheckProgram(ParamArg: TArray<string>);
+begin
+  if Length(ParamArg) = 0 then
+    raise Exception.Create('no program given: ytool execute input output ' +
+      'program [arguments], and the same for decode with the reverse program');
+  if FindProgram(ParamArg[0]) = '' then
+    raise Exception.CreateFmt('program %s not found: it is not next to ytool ' +
+      'nor in PATH', [ParamArg[0]]);
+end;
+
 type
   PCtx = ^TCtx;
 
@@ -198,7 +236,7 @@ begin
         S1 := OutFile;
       end;
       if I = 0 then
-        Exec := ExpandPath(PluginsPath + S1, True)
+        Exec := FindProgram(S1)
       else
         Param := Param + ' ' + IfThen(ContainsText(S1, ' ') or (S1 = ''),
           '"' + S1 + '"', S1);
@@ -294,7 +332,7 @@ var
   WorkDir: TArray<String>;
   Tasks: TArray<TTask>;
   State: TArray<Byte>;
-  ChunkNo: Integer;
+  ChunkNo, Failed: Integer;
 
   function FileSizeOf(const Name: String): Int64;
   begin
@@ -352,6 +390,7 @@ begin
   First := True;
   Done := False;
   ChunkNo := 0;
+  Failed := 0;
   try
     while State[0] <> STATE_DONE do
     begin
@@ -380,7 +419,9 @@ begin
         begin
           if State[I] = STATE_EXECUTED then
             WriteLine(Format('execute: no output for chunk %d, stored as it is',
-              [ChunkNo]));
+              [ChunkNo]))
+          else
+            Inc(Failed);
           S := IncludeTrailingPathDelimiter(WorkDir[I]) + LCtx.InFile;
           B := 1;
         end;
@@ -402,6 +443,10 @@ begin
     Output.WriteBuffer(B, B.Size);
     I64 := I64.MinValue;
     Output.WriteBuffer(I64, I64.Size);
+    // 0.9.9ab: it was not said
+    if Failed > 0 then
+      WriteLine(Format('warning: execute: the program failed on %d of %d ' +
+        'chunks, stored as they are', [Failed, ChunkNo]));
   finally
     for I := Low(Tasks) to High(Tasks) do
     begin
@@ -434,25 +479,29 @@ var
     DeleteFile(IncludeTrailingPathDelimiter(WorkDir[X]) + LCtx.OutFile);
     if not Done then
     begin
-      repeat
-        Input.ReadBuffer(B, B.Size);
-        Input.ReadBuffer(I64, I64.Size);
-        if I64 >= 0 then
+      // A chunk stored as it is waits for its turn as the others do: it was
+      // written to Output here, ahead of the chunks before it still in the
+      // other threads, and decode gave another file with exit 0 (0.9.9ab)
+      Input.ReadBuffer(B, B.Size);
+      Input.ReadBuffer(I64, I64.Size);
+      if I64 >= 0 then
+      begin
+        FStream := TFileStreamEx.Create
+          (IncludeTrailingPathDelimiter(WorkDir[X]) +
+          IfThen(B = 0, LCtx.InFile, LCtx.OutFile));
+        try
+          CopyStreamEx(Input, FStream, I64);
+        finally
+          FStream.Free;
+        end;
+        if B <> 0 then
         begin
-          FStream := TFileStreamEx.Create
-            (IncludeTrailingPathDelimiter(WorkDir[X]) + LCtx.InFile);
-          try
-            if B = 0 then
-              CopyStreamEx(Input, FStream, I64)
-            else
-              CopyStreamEx(Input, Output, I64);
-          finally
-            FStream.Free;
-          end;
-        end
-        else
-          Done := True;
-      until (B = 0) or Done;
+          State[X] := STATE_EXECUTED;
+          exit;
+        end;
+      end
+      else
+        Done := True;
     end;
     if Done then
       State[X] := STATE_DONE

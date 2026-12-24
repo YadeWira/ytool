@@ -100,6 +100,7 @@ var
   LITHASH: Boolean = True;
 
 procedure PrintHelp;
+procedure PrintZspAlgorithms;
 procedure Parse(ParamArg: TArray<string>; out Options: TEncodeOptions);
   overload;
 procedure Parse(ParamArg: TArray<string>; out Options: TDecodeOptions);
@@ -627,15 +628,38 @@ end;
 // 2.23.0 added lz6hc2 (levels 1-15, 9 by default); 2.25.0 renamed it lz6hc
 // (lz6hc2 still accepted) and the old lz6hc (LZ5 v1.5 profile) to lz6hc1.
 // bzip3 (LGPL) is only in the library ytool-plugins carries.
-function ZspAlgorithm(const Spec: String): String;
 const
-  Algos: array [0 .. 29] of String = ('zstd:1:22:3', 'brotli:0:11:11',
+  ZspAlgos: array [0 .. 29] of String = ('zstd:1:22:3', 'brotli:0:11:11',
     'lzma:0:9:6', 'flzma2:1:10:5', 'uflzma2:1:11:5', 'lz:0:9:6', 'bzip2:1:9:9',
     'deflate:0:12:6', 'lizard:10:49:17', 'lz5:1:15:9', 'lz5hc:1:15:9',
     'lz5f:1:15:9', 'snappy:1:2:2', 'lzfse:0:1:1', 'hs:0:2:1', 'bzip3:1:9:9',
     'bsc:1:10:3', 'lzh:1:4:4', 'ppmd:2:32:6', 'kanzi:1:9:2', 'lz6:1:13:7',
     'lz6hc:1:15:9', 'lz6hc1:0:15:0', 'lz6hc2:1:15:9', 'zxc:1:7:3', 'lz4:1:12:9', 'lz4hc:1:12:9', 'lz4f:1:12:9',
     'lzav:0:1:1', '');
+
+// -zsp:ma:list, seen by ytool.dpr before anything is opened
+procedure PrintZspAlgorithms;
+var
+  I: Integer;
+  F: TArray<String>;
+begin
+  WriteLine('-zsp:ma:<algorithm>[:<level>], as -zsp:ma:zstd:19; levels [default]');
+  WriteLine('');
+  for I := Low(ZspAlgos) to High(ZspAlgos) do
+  begin
+    if ZspAlgos[I] = '' then
+      continue;
+    F := ZspAlgos[I].Split([':']);
+    // (the old name of lz6hc)
+    if F[0] = 'lz6hc2' then
+      continue;
+    WriteLine(Format('  %-9s %s-%s [%s]%s', [F[0], F[1], F[2], F[3],
+      IfThen((F[0] = 'bzip3') and (System.Pos('without bzip3',
+      ZpaqStdVersion) > 0), '  only in ytool-plugins', '')]));
+  end;
+end;
+
+function ZspAlgorithm(const Spec: String): String;
 var
   P, F: TArray<String>;
   I, Lo, Hi, Lv: Integer;
@@ -646,11 +670,11 @@ begin
   if (Length(P) < 2) or (Length(P) > 3) or (P[0] <> 'ma') or (P[1] = '') then
     raise Exception.Create('-zsp:ma:<algorithm>[:<level>], as -zsp:ma:zstd:19');
   Names := '';
-  for I := Low(Algos) to High(Algos) do
+  for I := Low(ZspAlgos) to High(ZspAlgos) do
   begin
-    if Algos[I] = '' then
+    if ZspAlgos[I] = '' then
       continue;
-    F := Algos[I].Split([':']);
+    F := ZspAlgos[I].Split([':']);
     Names := Names + IfThen(Names <> '', ' ', '') + F[0];
     if F[0] <> P[1] then
       continue;
@@ -666,8 +690,6 @@ begin
         'ytool-plugins has it');
     exit(F[0] + ':' + Lv.ToString);
   end;
-  if P[1] = 'list' then
-    raise Exception.CreateFmt('-zsp:ma: zpaq-std''s algorithms: %s', [Names]);
   raise Exception.CreateFmt('-zsp:ma:%s: zpaq-std has no such algorithm; ' +
     'it has %s', [P[1], Names]);
 end;
