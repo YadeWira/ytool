@@ -91,7 +91,7 @@ summary. Redirected to a file or a pipe they print only the summary, as plain te
 | Oodle | `kraken`, `mermaid`, … | proprietary: bring your own, next to ytool (`oo2core_9_win64.dll` on Windows, `liboo2corelinux64.so.9` or `liboo2core.so.9` on Linux x64) or with `-oodle<path>` |
 | duplicates | `-dd` | in memory; `-srep[:m#:…]` uses srep, not included ¹; `-osrep[:m#:…]` uses OSREP, included ² |
 | final stage | `-l#` | fast-lzma2 1.2.1 ([ultra-fast-lzma2](https://github.com/YadeWira/ultra-fast-lzma2)) |
-| final stage | `-zsp#` | [zpaq-std](https://github.com/YadeWira/zpaq-std) 2.26.0 (`libzpaqstd`; inside the full build without bzip3, next to ytool-plugins the normal one), levels 0-5 |
+| final stage | `-zsp#` | [zpaq-std](https://github.com/YadeWira/zpaq-std) 2.26.1 (`libzpaqstd`; inside the full build without bzip3, next to ytool-plugins the normal one), levels 0-5 |
 
 ### Coming soon: the new pack family
 
