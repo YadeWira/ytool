@@ -12,13 +12,13 @@
 # The result is committed; rerun this to move to another release.
 set -euo pipefail
 cd "$(dirname "$0")"                 # contrib/
-OSREP_UNIT_VER="0.2.1"
-OSREP_UNIT_SHA256="70edc6e2e7ba0037cb01a0fa4972d35feb5d661971c1d7d4ee401a3af7734cef"
+OSREP_UNIT_VER="1.0.0"
+OSREP_UNIT_SHA256="7cff01d35f82195d96298d006d4e990b2bd8ff1ede085fc1dc5be8afee19683a"
 OUT="$(pwd)/osrep"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 TGZ="$TMP/osrep-unit.tar.gz"
 curl -sfL -o "$TGZ" \
-  "https://github.com/YadeWira/omega-srep/releases/download/v$OSREP_UNIT_VER/osrep-unit-$OSREP_UNIT_VER.tar.gz"
+  "https://github.com/YadeWira/omega-srep/releases/download/osrep-v$OSREP_UNIT_VER/osrep-unit-$OSREP_UNIT_VER.tar.gz"
 echo "$OSREP_UNIT_SHA256  $TGZ" | sha256sum -c --status \
   || { echo "osrep-unit: download failed or SHA-256 differs" >&2; exit 1; }
 tar xzf "$TGZ" -C "$TMP"
