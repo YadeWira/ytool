@@ -261,12 +261,12 @@ type
 
   TEncodeSIComparer = class(TComparer<TEncodeSI>)
   public
-    function Compare(constref Left, Right: TEncodeSI): Integer; override;
+    function Compare({$IF FPC_FULLVERSION >= 30204}const{$ELSE}constref{$ENDIF} Left, Right: TEncodeSI): Integer; override;
   end;
 
   TFutureSIComparer = class(TComparer<TFutureSI>)
   public
-    function Compare(constref Left, Right: TFutureSI): Integer; override;
+    function Compare({$IF FPC_FULLVERSION >= 30204}const{$ELSE}constref{$ENDIF} Left, Right: TFutureSI): Integer; override;
   end;
 
   PDatabase = ^TDatabase;
@@ -496,12 +496,12 @@ begin
   end;
 end;
 
-function TEncodeSIComparer.Compare(constref Left, Right: TEncodeSI): Integer;
+function TEncodeSIComparer.Compare({$IF FPC_FULLVERSION >= 30204}const{$ELSE}constref{$ENDIF} Left, Right: TEncodeSI): Integer;
 begin
   Result := Integer(CompareValue(Left.ActualPosition, Right.ActualPosition));
 end;
 
-function TFutureSIComparer.Compare(constref Left, Right: TFutureSI): Integer;
+function TFutureSIComparer.Compare({$IF FPC_FULLVERSION >= 30204}const{$ELSE}constref{$ENDIF} Left, Right: TFutureSI): Integer;
 begin
   Result := Integer(CompareValue(Left.Position, Right.Position));
 end;

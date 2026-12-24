@@ -3,11 +3,11 @@
 # the binary and its codec libraries, like the repo root holds for x86-64.
 #
 # Needs:
-#  - FPC 3.2.2 for i386-linux. Distributions ship only their native compiler,
-#    so this uses the official build (fpc-3.2.2.i386-linux.tar from
+#  - FPC 3.2.4 (or 3.2.2) for i386-linux. Distributions ship only their native compiler,
+#    so this uses the official build (fpc-3.2.4.i386-linux.tar from
 #    freepascal.org, unpacked: its binary.i386-linux.tar holds base.*.tar.gz
 #    and units-*.tar.gz, each extracted into one prefix). FPC386=<that prefix>
-#    /lib/fpc/3.2.2, the folder with ppc386 and units/.
+#    /lib/fpc/3.2.4, the folder with ppc386 and units/.
 #  - gcc-multilib and g++-multilib (gcc -m32). Since 0.9.9f zlib is built in
 #    (contrib/StaticLibs): no 32-bit libz is needed (ZLIB32 is still read, as
 #    an extra library path, if set).
@@ -15,12 +15,12 @@
 # FPC 3.2.2's i386 startup code (si_c21) still refers to __libc_csu_init and
 # __libc_csu_fini, which glibc 2.34 removed; the link fails without them.
 # glibc ignores what a program passes there, so empty ones are linked in
-# (FPC fixed it after 3.2.2; Debian patches its own packages the same way).
+# (FPC 3.2.4 does not need them; Debian patches its own packages the same way).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
 OUT="$ROOT/build-x86"
-FPC386="${FPC386:?FPC386=<prefix>/lib/fpc/3.2.2 of an FPC 3.2.2 i386-linux install}"
+FPC386="${FPC386:?FPC386=<prefix>/lib/fpc/3.2.4 of an FPC i386-linux install}"
 PPC="$FPC386/ppc386"
 [ -x "$PPC" ] || { echo "no ppc386 in $FPC386" >&2; exit 1; }
 gcc -m32 -print-libgcc-file-name >/dev/null 2>&1 || { echo "gcc -m32 does not work (gcc-multilib)" >&2; exit 1; }
@@ -35,8 +35,12 @@ ARCH=x86 OUT="$OUT" bash contrib/build-plugins-linux.sh | grep -E 'OK ->|fallo|f
 echo "==> embedded libraries (i386)"
 bash contrib/build-embedded.sh linux.x86
 
+CSU=""
+if [ "$("$PPC" -iV)" = 3.2.2 ]; then
 printf 'void __libc_csu_init(void) {}\nvoid __libc_csu_fini(void) {}\n' > "$OUT/csu.c"
 gcc -m32 -O2 -c "$OUT/csu.c" -o "$OUT/csu.o"
+CSU="-k$OUT/csu.o"
+fi
 
 GL="$(dirname "$(gcc -m32 -print-libgcc-file-name)")"
 # ytool (everything built in) and ytool-plugins (-dYTOOL_PLUGINS: FLAC and
@@ -48,7 +52,7 @@ for v in ytool ytool-plugins; do
   [ "$v" = ytool-plugins ] && { D="-dYTOOL_PLUGINS"; FU="$OUT/fu-plugins"; }
   mkdir -p "$FU"
   "$PPC" -n -Mdelphi -Sg -O2 $D -Fu"$FPC386/units/i386-linux/*" -Fl/usr/lib32 $ZL -Fl"$GL" \
-    -k"$OUT/csu.o" -FU"$FU" -Fucompat -Fucommon -Fuprecompressor -Fuio -Fuimports \
+    $CSU -FU"$FU" -Fucompat -Fucommon -Fuprecompressor -Fuio -Fuimports \
     -Fusources -Fudbgenerator -Fucontrib/mORMot -Fucontrib/LZ4Delphi -Fucontrib/ZSTD4Delphi \
     -Fucontrib/XXHASH4Delphi -Fucontrib/ParseExpression -Fucontrib/LZMADelphi -Fucontrib/StaticLibs -Fucontrib/osrep -Fucontrib/plzo \
     '-Fucontrib/pja/out/$FPCTARGET/u' '-Focontrib/pja/out/$FPCTARGET/c' \

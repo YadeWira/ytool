@@ -84,7 +84,7 @@ type
 
     TSOInfoComparer = class(TComparer<TSOInfo>)
     public
-      function Compare(constref Left, Right: TSOInfo): Integer; override;
+      function Compare({$IF FPC_FULLVERSION >= 30204}const{$ELSE}constref{$ENDIF} Left, Right: TSOInfo): Integer; override;
     end;
   private
     FComparer: TSOInfoComparer;
@@ -1105,7 +1105,7 @@ begin
   inherited Destroy;
 end;
 
-function TSOList.TSOInfoComparer.Compare(constref Left, Right: TSOInfo): Integer;
+function TSOList.TSOInfoComparer.Compare({$IF FPC_FULLVERSION >= 30204}const{$ELSE}constref{$ENDIF} Left, Right: TSOInfo): Integer;
 begin
   Result := Right.Count - Left.Count;
 end;

@@ -32,11 +32,11 @@
 #   ytool-gui.exe y ytool-gui-x86.exe (winbuild-gui.ps1)
 #
 # --x86 tambien arma ytool-linux-x86.tar.gz con contrib/build-linux-x86.sh
-# (hace falta FPC386=<FPC 3.2.2 i386-linux>, y ZLIB32 si no hay lib32z1-dev).
+# (hace falta FPC386=<FPC 3.2.4 i386-linux>, y ZLIB32 si no hay lib32z1-dev).
 #
-# Sin --win-bin arma solo Linux. Los binarios de Windows no se pueden construir
-# desde aca (hace falta FPC nativo en Windows), asi que se pasan ya compilados y
-# el script los valida igual que a los propios.
+# Sin --win-bin arma solo Linux. Los binarios de Windows se pasan ya compilados
+# (contrib/winbuild-wine.sh, con Wine; o winbuild*.ps1 en Windows) y el script
+# los valida igual que a los propios.
 set -uo pipefail
 
 die() { echo "ERROR: $*" >&2; exit 1; }

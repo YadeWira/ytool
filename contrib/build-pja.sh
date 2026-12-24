@@ -32,7 +32,7 @@ O="$(pwd)/pja/out/$FT"
 case "$T" in
   linux.x64) CC=gcc; FPCC=(fpc) ;;
   linux.x86) CC="gcc -m32"
-             FPC386="${FPC386:?FPC386=<prefix>/lib/fpc/3.2.2 (see build-linux-x86.sh)}"
+             FPC386="${FPC386:?FPC386=<prefix>/lib/fpc/3.2.4 (see build-linux-x86.sh)}"
              FPCC=("$FPC386/ppc386" "-Fu$FPC386/units/i386-linux/*") ;;
   win64.x64) CC=x86_64-w64-mingw32-gcc; FPCC=() ;;
   win32.x86) CC=i686-w64-mingw32-gcc; FPCC=() ;;

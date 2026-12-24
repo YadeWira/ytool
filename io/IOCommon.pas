@@ -24,7 +24,7 @@ type
 
   TEntryStructComparer = class(TComparer<TEntryStruct1>)
   public
-    function Compare(constref Left, Right: TEntryStruct1): Integer; override;
+    function Compare({$IF FPC_FULLVERSION >= 30204}const{$ELSE}constref{$ENDIF} Left, Right: TEntryStruct1): Integer; override;
   end;
 
   TPatchOp = (opNone, opDelete, opMissing, opDifferent);
@@ -42,7 +42,7 @@ var
 
 implementation
 
-function TEntryStructComparer.Compare(constref Left, Right: TEntryStruct1)
+function TEntryStructComparer.Compare({$IF FPC_FULLVERSION >= 30204}const{$ELSE}constref{$ENDIF} Left, Right: TEntryStruct1)
   : Integer;
 begin
   Result := Integer(CompareValue(Left.Position, Right.Position));

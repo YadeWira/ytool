@@ -64,6 +64,7 @@ xtool_*.7z
 /ytool-plugins.exe
 /ytool-x86-plugins.exe
 .fpcout-plugins/
+.fpcout-wine-*/
 contrib/pja/out/
 contrib/embedded/
 

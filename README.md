@@ -145,7 +145,7 @@ this README: [Project Notes](https://github.com/YadeWira/ytool/wiki/Project-Note
 
 ## Building
 
-Linux, with FPC 3.2.2, gcc/g++, git, cmake and 7z:
+Linux, with FPC 3.2.4 (3.2.2 also works), gcc/g++, git, cmake and 7z:
 
 ```bash
 bash contrib/build-native-linux.sh     # C objects linked into the binary (required)
@@ -158,12 +158,12 @@ fpc -Mdelphi -Sg -O2 -FU.fpcout -Fucompat -Fucommon -Fuprecompressor -Fuio \
   -oytool ytool.dpr
 ```
 
-Linux x86: `contrib/build-linux-x86.sh`, on an x86-64 host with FPC 3.2.2 for i386-linux and
+Linux x86: `contrib/build-linux-x86.sh`, on an x86-64 host with FPC 3.2.4 for i386-linux and
 gcc-multilib (the script says what it needs).
 
 Windows: the C objects and DLLs are cross-compiled from Linux (`build-native-windows*.sh`,
-`build-plugins-windows*.sh`), and `ytool.exe` is compiled on Windows (`contrib/winbuild.ps1`,
-`winbuild-x86.ps1`). Every dependency is pinned and the pin is checked. Details:
+`build-plugins-windows*.sh`), and `ytool.exe` with FPC's Windows compiler under Wine
+(`contrib/winbuild-wine.sh`) or on Windows (`contrib/winbuild.ps1`, `winbuild-x86.ps1`). Every dependency is pinned and the pin is checked. Details:
 [Installation and Building](https://github.com/YadeWira/ytool/wiki/Installation-and-Building).
 
 ## Testing
