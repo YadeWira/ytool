@@ -11,7 +11,7 @@
 # The result is committed; change PLZO_REF and rerun to move to another one.
 set -euo pipefail
 cd "$(dirname "$0")"                 # contrib/
-PLZO_REF="54154dbfa3555c8e1d42cceabb0280d67c1f4b57"  # v0.2.0
+PLZO_REF="63c6c67276f154d536c0c53986d716e6a5c6c65e"  # v0.2.1
 OUT="$(pwd)/plzo"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 git -C "$TMP" init -q
