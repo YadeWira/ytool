@@ -268,8 +268,8 @@ begin
   Result := False;
   if not(FileExists(A) and FileExists(B)) then
     exit;
-  FA := TFileStream.Create(A, fmOpenRead or fmShareDenyNone);
-  FB := TFileStream.Create(B, fmOpenRead or fmShareDenyNone);
+  FA := TInputFile.Create(A, fmOpenRead or fmShareDenyNone);
+  FB := TInputFile.Create(B, fmOpenRead or fmShareDenyNone);
   try
     if FA.Size <> FB.Size then
       exit;
@@ -742,7 +742,7 @@ begin
     end
     else if Sampled then
     begin
-      Src := TFileStream.Create(InputPath, fmOpenRead or fmShareDenyNone);
+      Src := TInputFile.Create(InputPath, fmOpenRead or fmShareDenyNone);
       try
         InputFile := MakeSample(Src, RealSize, SampleLimit);
       finally

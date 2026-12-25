@@ -3138,7 +3138,7 @@ begin
   DBFile := ExpandPath(Options^.DBaseFile);
   if FileExists(DBFile) then
   begin
-    with TFileStream.Create(DBFile, fmShareDenyNone) do
+    with TInputFile.Create(DBFile, fmShareDenyNone) do
     begin
       Position := 0;
       if WorkStream[0].Size < Size then
@@ -4017,7 +4017,7 @@ begin
       // output, not in the current folder (which may be one ytool cannot
       // write to, as the GUI's in Program Files), and in Cleanup's list.
       S := CleanupTempName('dd');
-      LOutput := TFileStream.Create(S, fmCreate or fmShareDenyNone);
+      LOutput := TInputFile.Create(S, fmCreate or fmShareDenyNone);
       CleanupSetHandle(S, TFileStream(LOutput).Handle);
       LOutput := TBufferedStream.Create(LOutput, False, YTOOL_BSIZE);
     end

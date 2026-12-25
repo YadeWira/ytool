@@ -61,6 +61,21 @@ procedure CleanupRemove(const Path: String);
 // other) and opens it for reading first (a FIFO waited for ever). A file that
 // another program is writing gets an error that says so.
 function CreateOutputFile(const Path: String): TFileStream;
+type
+  // Reading that tells the end of a file from a read error (a failing disk, a
+  // network drive that goes away). FPC's streams return 0 for both, so an
+  // error passed for the end: precomp wrote a good .ytp of a part of its
+  // input and ended with 0 (up to 0.9.9af).
+  TInputFile = class(TFileStream)
+  public
+    function Read(var Buffer; Count: LongInt): LongInt; override;
+  end;
+
+  TInputHandle = class(THandleStream) // stdin
+  public
+    function Read(var Buffer; Count: LongInt): LongInt; override;
+  end;
+
 // Deletes an output left half written. Only a file: never a device or a pipe;
 // a link stays, and the file it points to is emptied.
 procedure DropOutputFile(const Path: String);
@@ -369,6 +384,34 @@ begin
 {$ELSE}
   Result := TFileStream.Create(Path, fmCreate);
 {$ENDIF}
+end;
+
+function ReadOrRaise(H: THandle; var Buffer; Count: LongInt;
+  const Name: String): LongInt;
+var
+  E: Integer;
+begin
+  Result := FileRead(H, Buffer, Count);
+  if Result >= 0 then
+    exit;
+  E := GetLastOSError;
+{$IFDEF MSWINDOWS}
+  // a pipe whose other end closed is at its end
+  if (E = ERROR_BROKEN_PIPE) or (E = ERROR_HANDLE_EOF) or
+    (E = ERROR_PIPE_NOT_CONNECTED) then
+    exit(0);
+{$ENDIF}
+  raise EReadError.CreateFmt('cannot read %s: %s', [Name, SysErrorMessage(E)]);
+end;
+
+function TInputFile.Read(var Buffer; Count: LongInt): LongInt;
+begin
+  Result := ReadOrRaise(Handle, Buffer, Count, FileName);
+end;
+
+function TInputHandle.Read(var Buffer; Count: LongInt): LongInt;
+begin
+  Result := ReadOrRaise(Handle, Buffer, Count, 'the standard input');
 end;
 
 procedure DropOutputFile(const Path: String);

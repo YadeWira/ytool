@@ -5,7 +5,7 @@ unit IOReplace;
 interface
 
 uses
-  Threading, Utils, SynCommons, SynCrypto, ParseClass, ParseExpr,
+  Threading, Utils, Cleanup, SynCommons, SynCrypto, ParseClass, ParseExpr,
   CliUI, PrecompHelp,
   IOCommon,
 {$IFDEF MSWINDOWS}
@@ -185,7 +185,7 @@ begin
   begin
     if InRange(FileSize(LList[I]), MinSize1, Integer.MaxValue) then
     begin
-      FStream := TFileStream.Create(LList[I], fmShareDenyNone);
+      FStream := TInputFile.Create(LList[I], fmShareDenyNone);
       with FStream do
         try
           ReadBuffer(Buffer[0], MinSize1);
@@ -258,7 +258,7 @@ begin
     begin
       if FileSize(LList[I]) >= MinSize2 then
       begin
-        FStream := TFileStream.Create(LList[I], fmShareDenyNone);
+        FStream := TInputFile.Create(LList[I], fmShareDenyNone);
         try
           LastStream := 0;
           MStream.Position := 0;

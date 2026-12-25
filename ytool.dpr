@@ -543,11 +543,11 @@ begin
   if (Input <> '-') and (Input <> '') and (Base <> '') then
     Result := TVolumeReader.Create(Base)
   else if (Input = '-') or (Input = '') then
-    Result := THandleStream.Create({$IFDEF MSWINDOWS}GetStdHandle(STD_INPUT_HANDLE){$ELSE}StdInputHandle{$ENDIF})
+    Result := TInputHandle.Create({$IFDEF MSWINDOWS}GetStdHandle(STD_INPUT_HANDLE){$ELSE}StdInputHandle{$ENDIF})
   else if Pos('://', Input) > 0 then
     Result := TDownloadStream.Create(Input)
   else if FileExists(Input) then
-    Result := TFileStream.Create(Input, fmShareDenyNone)
+    Result := TInputFile.Create(Input, fmShareDenyNone)
   else if DirectoryExists(Input) or (Pos('*', Input) > 0) or
     (Pos('?', Input) > 0) then
     Result := TDirInputStream.Create(Input)

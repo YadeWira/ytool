@@ -2269,7 +2269,7 @@ begin
         begin
           FState := TInState.iData;
           FPosition := 0;
-          FStream := TFileStream.Create(FList[FIndex].Path, fmShareDenyNone);
+          FStream := TInputFile.Create(FList[FIndex].Path, fmShareDenyNone);
         end;
       end;
       exit(LCount);

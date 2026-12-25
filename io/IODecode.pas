@@ -5,7 +5,7 @@ unit IODecode;
 interface
 
 uses
-  Threading, Utils, SynCommons, SynCrypto, ParseClass, ParseExpr,
+  Threading, Utils, Cleanup, SynCommons, SynCrypto, ParseClass, ParseExpr,
   CliUI, PrecompHelp,
   IOCommon,
 {$IFDEF MSWINDOWS}
@@ -249,7 +249,7 @@ begin
       end;
       SetLength(LBytes, I);
       Map.ReadBuffer(LBytes[0], I);
-      FS1 := TFileStream.Create(MapTarget(Given, BaseDir1, LBytes),
+      FS1 := TInputFile.Create(MapTarget(Given, BaseDir1, LBytes),
         fmOpenRead or fmShareDenyNone);
       try
         Map.ReadBuffer(I, I.Size);

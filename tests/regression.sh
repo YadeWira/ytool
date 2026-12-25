@@ -2004,6 +2004,13 @@ open('$AG/in/a.bin','wb').write(b''.join(zlib.compress(t[r.randrange(99):],6)+r.
     [ "$(inf "$AG/n.ytp")" = "type=file name=we?size=5 size=2 files=1 " ] || { ok=0; echo "   nombre con salto de linea"; }
   fi
   "$XTOOL" decode -cfoo "$AG/1.ytp" "$AG/o4" 2>&1 | grep "cfoo is not an option" >/dev/null || { ok=0; echo "   decode -cfoo sin aviso"; }
+  # un error de lectura no es el final de la entrada (leer una carpeta como
+  # si fuera stdin falla siempre): antes salia un .ytp cortado y codigo 0
+  if [ $LINUX = 1 ]; then
+    "$XTOOL" precomp -mzlib - "$AG/e.ytp" < "$AG/in" > "$AG/e.log" 2>&1 && { ok=0; echo "   error de lectura en stdin: codigo 0"; }
+    grep "cannot read the standard input" "$AG/e.log" >/dev/null || { ok=0; echo "   error de lectura en stdin: sin mensaje"; }
+    [ -e "$AG/e.ytp" ] && { ok=0; echo "   error de lectura en stdin: queda un .ytp"; }
+  fi
   if [ $ok = 1 ]; then echo "-- ytool info, BYTES en decode -bar, -cancel:<nombre>: ok --"; pass=$((pass+1))
   else echo "-- *** 0.9.9ag: comportamiento equivocado *** --"; fail=$((fail+1)); fi
 fi

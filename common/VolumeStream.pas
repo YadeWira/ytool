@@ -199,7 +199,7 @@ begin
   FSize := 0;
   for I := 0 to Last - 1 do
   begin
-    FFiles[I] := TFileStream.Create(VolumeName(Base, I + 1), fmOpenRead or fmShareDenyNone);
+    FFiles[I] := TInputFile.Create(VolumeName(Base, I + 1), fmOpenRead or fmShareDenyNone);
     FStarts[I] := FSize;
     Inc(FSize, FFiles[I].Size);
   end;
@@ -234,6 +234,11 @@ begin
     N := FFiles[FCur].Read(P^, Count);
     if N <= 0 then
     begin
+      // the end of this part, as it was when it was opened
+      if ((FCur < High(FFiles)) and (FPos < FStarts[FCur + 1])) or
+        ((FCur = High(FFiles)) and (FPos < FSize)) then
+        raise EReadError.CreateFmt('%s got shorter while ytool read it',
+          [FFiles[FCur].FileName]);
       Inc(FCur);
       continue;
     end;
