@@ -23,6 +23,7 @@ WORK="$(mktemp -d)"
 # Git Bash: a path like C:/x, which ytool.exe and a path written inside a python
 # program both understand (only whole arguments are converted from /tmp/x)
 command -v cygpath >/dev/null 2>&1 && WORK="$(cygpath -m "$WORK")"
+export MSYS2_ARG_CONV_EXCL=-bd   # it took -bdC:/x for a list of paths
 LINUX=0; [ "$(uname -s)" = Linux ] && LINUX=1
 CORPUS="$WORK/corpus"
 # Failure artifacts must live OUTSIDE $WORK: the trap below wipes $WORK on exit,
@@ -1846,14 +1847,15 @@ PYEOF
   if gcc -O2 tests/helpers/rle.c -o "$AF/rle" 2>/dev/null; then
     mkdir -p "$AF/pl"; mv "$AF/rle" "$AF/pl/"
     printf '[Stream1]\nName=toy\nCodec=toyx\nBigEndian=0\nSignature=0x31594F54\nStructure=Signature(4),CSize(4),DSize(4),Stream\nCompressedSize=CSize\nDecompressedSize=DSize\n' > "$AF/pl/toy.ini"
-    printf '[toyx]\nEncode=rle d <stdin> <stdout>\nDecode=rle c <stdin> <stdout>\n' > "$AF/pl/$(basename "$XTOOL" .exe).ini"
+    rx=rle; [ $LINUX = 1 ] || rx=rle.exe   # the .ini names the file as it is
+    printf "[toyx]\nEncode=$rx d <stdin> <stdout>\nDecode=$rx c <stdin> <stdout>\n" > "$AF/pl/$(basename "$XTOOL" .exe).ini"
     python3 -c "
 import random,struct; r=random.Random(3); c=b''; n=0
 for i in range(3000):
     k=r.randrange(2,200); b=r.randrange(256); n+=k
     c+=bytes([k,b]) if i!=1500 else bytes([1,b,k-1,b])
 open('$AF/toy.bin','wb').write((b'TOY1'+struct.pack('<ii',len(c),n)+c+b'xx')*2)"
-    "$XTOOL" precomp -t1 -bd"$(cd "$AF/pl" && pwd)" -mtoy "$AF/toy.bin" "$AF/b.ytp" >"$AF/l" 2>&1; "$XTOOL" decode -bd"$(cd "$AF/pl" && pwd)" "$AF/b.ytp" "$AF/o" >/dev/null 2>&1
+    "$XTOOL" precomp -t1 -bd"$AF/pl" -mtoy "$AF/toy.bin" "$AF/b.ytp" >"$AF/l" 2>&1; "$XTOOL" decode -bd"$AF/pl" "$AF/b.ytp" "$AF/o" >/dev/null 2>&1
     { cmp -s "$AF/toy.bin" "$AF/o" && grep "Streams: 2 / 2" "$AF/l" >/dev/null; } || { ok=0; echo "   codec de programa con parche"; }
   fi
   # los parches de un hilo movian la memoria que leian otros: se perdian streams
