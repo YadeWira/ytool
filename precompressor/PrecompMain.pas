@@ -246,7 +246,6 @@ var
   DBFile: String = '';
   ExtDir: String = '';
   SrepCfg: String;
-  ResCount: Integer;
   UseDB: Boolean = False;
   StoreDD: Integer = -2;
   // Sampled (not locked) at each srep spawn to divide the user's -t# budget
@@ -487,7 +486,7 @@ function CheckMethods(const Method: String): String;
 var
   I, X, K, N, Lo, Hi: Integer;
   List: TStringDynArray;
-  Head, Tail, Spec, V, Kept, Bad: String;
+  Head, Tail, Spec, V, Kept, Bad, S: String;
   Parts, Opts: TArray<String>;
   OkValue: Boolean;
 begin
@@ -530,6 +529,26 @@ begin
       else
         WriteLine(Format('warning: method ''%s'' not found, skipped', [Opts[0]]));
       continue;
+    end;
+    // 0.9.9ah: a stream format (.ini) whose codec is not there did nothing,
+    // without a word
+    for V in PrecompINI.StreamCodecs(Opts[0], Parts[X]) +
+      PrecompINIEx.StreamCodecs(Opts[0], Parts[X]) do
+    begin
+      // the first one of its list that is there takes them
+      K := 0;
+      S := String(PrecompGetCodec(PChar(V), 0, False));
+      while (PrecompGetCodec(PChar(V), K, False) <> '') and
+        (IndexText(String(PrecompGetCodec(PChar(V), K, False)), List) < 0) do
+        Inc(K);
+      if (K > 0) and (PrecompGetCodec(PChar(V), K, False) = '') then
+        if PrecompEXE.MissingExe.Values[S] <> '' then
+          WriteLine(Format('warning: %s: its codec ''%s'' needs the program ' +
+            '%s, which is not in the plugin folder; those streams are left ' +
+            'as they are', [Opts[0], S, PrecompEXE.MissingExe.Values[S]]))
+        else
+          WriteLine(Format('warning: %s: its codec ''%s'' is not known; those ' +
+            'streams are left as they are', [Opts[0], S]));
     end;
     Kept := Opts[0];
     Spec := #0;
@@ -2196,13 +2215,28 @@ begin
   Result := -1;
   GlobalSync.Acquire;
   try
-    I := Length(Resources);
-    SetLength(Resources, Succ(I));
-    Resources[I].Name := Utils.Hash32(0, Data, Size).ToHexString;
-    Resources[I].Size := Size;
-    GetMem(Resources[I].Data, Resources[I].Size);
-    Move(Data^, Resources[I].Data^, Resources[I].Size);
-    Result := I;
+    EnterCriticalSection(ResLock);
+    try
+      // 0.9.9ah: one added by a plugin's Init is in the header, and Init adds
+      // it again here: a second one moved the indices of all that came after
+      if ResDecode then
+        for I := Low(Resources) to High(Resources) do
+          if (Resources[I].Size = Size) and
+            (Copy(Resources[I].Name, 1, 6) <> 'ytool:') and
+            CompareMem(Resources[I].Data, Data, Size) then
+            exit(I);
+      if not ResourceFits(Size) then
+        exit;
+      I := Length(Resources);
+      SetLength(Resources, Succ(I));
+      Resources[I].Name := Utils.Hash32(0, Data, Size).ToHexString;
+      Resources[I].Size := Size;
+      GetMem(Resources[I].Data, Resources[I].Size);
+      Move(Data^, Resources[I].Data^, Resources[I].Size);
+      Result := I;
+    finally
+      LeaveCriticalSection(ResLock);
+    end;
   finally
     GlobalSync.Release;
   end;
@@ -3944,25 +3978,31 @@ var
     C, D: Integer;
     B: Byte;
     Bytes: TBytes;
+    List: array of TResData;
   begin
     if Depth = 0 then
     begin
-      GlobalSync.Acquire;
+      // 0.9.9ah: what there is now. One that a thread added while these were
+      // written was counted as written too, and the .ytp did not have it
+      EnterCriticalSection(ResLock);
       try
         C := Length(Resources) - ResCount;
-        TempOutput.WriteBuffer(C, C.Size);
-        for D := ResCount to High(Resources) do
-        begin
-          Bytes := BytesOf(Resources[D].Name);
-          B := Length(Bytes);
-          TempOutput.WriteBuffer(B, B.Size);
-          TempOutput.WriteBuffer(Bytes[0], B);
-          TempOutput.WriteBuffer(Resources[D].Size, Resources[D].Size.Size);
-          TempOutput.WriteBuffer(Resources[D].Data^, Resources[D].Size);
-        end;
+        SetLength(List, C);
+        for D := 0 to Pred(C) do
+          List[D] := Resources[ResCount + D];
         ResCount := Length(Resources);
       finally
-        GlobalSync.Release;
+        LeaveCriticalSection(ResLock);
+      end;
+      TempOutput.WriteBuffer(C, C.Size);
+      for D := Low(List) to High(List) do
+      begin
+        Bytes := BytesOf(List[D].Name);
+        B := Length(Bytes);
+        TempOutput.WriteBuffer(B, B.Size);
+        TempOutput.WriteBuffer(Bytes[0], B);
+        TempOutput.WriteBuffer(List[D].Size, List[D].Size.Size);
+        TempOutput.WriteBuffer(List[D].Data^, List[D].Size);
       end;
     end;
   end;
@@ -4688,8 +4728,6 @@ procedure DecTask(X, Y, Z, G: IntPtr); forward;
 const
   DEC_MAXSTREAMS = 1 shl 24;     // streams in one block
   DEC_MAXBLOCK = Int64(1) shl 34;  // bytes of one block's data
-  DEC_MAXRESOURCES = 4096;
-  DEC_MAXRESSIZE = 1 shl 30;
   DEC_MAXDUPS = 1 shl 26;
 
 procedure Damaged(const What: String);
@@ -5023,6 +5061,7 @@ var
   LResData: TResData;
 begin
   DecStopping := False;
+  ResDecode := True;
   GlobalSync := TCriticalSection.Create;
   _Init(Options^.Threads);
   SetLength(ThreadSync, Options^.Threads);
@@ -5256,7 +5295,10 @@ var
             Damaged('resource size ' + LResData.Size.ToString);
           GetMem(LResData.Data, LResData.Size);
           DecInput[Index].ReadBuffer(LResData.Data^, LResData.Size);
+          EnterCriticalSection(ResLock);
           Insert(LResData, Resources, Length(Resources));
+          ResCount := Length(Resources);
+          LeaveCriticalSection(ResLock);
         end;
       end;
     end;
@@ -5988,7 +6030,11 @@ var
   FinalErr: TStringStream;
   FinalOk, FinalWrite: Boolean;
   FinalExit: Integer;
+  // 0.9.9ah: ytool's write to a final compressor that has ended fails first;
+  // its error hid what the program said
+  WriteErr: String;
 begin
+  WriteErr := '';
   FinalWrite := False;
   FinalErr := nil;
   FinalOk := True;
@@ -6065,7 +6111,17 @@ begin
     end
     else
       LOutput := Output;
-    EncData(LInput, LOutput, 0, 0);
+    try
+      EncData(LInput, LOutput, 0, 0);
+    except
+      // (with -osrep it is OSREP that cannot write, another exception)
+      on E: Exception do
+        if (COMPRESS in [2, 3]) and not CleanupCancelled and
+          TProcessStream(TBufferedStream(LOutput).Instance).InputFailed then
+          WriteErr := E.Message
+        else
+          raise;
+    end;
   finally
     if (COMPRESS > 0) and Assigned(LOutput) then
     begin
@@ -6075,7 +6131,15 @@ begin
           TLZMACompressStream(LOutput).Flush;
         2, 3:
           begin
-            TBufferedStream(LOutput).Flush;
+            try
+              if WriteErr = '' then
+                TBufferedStream(LOutput).Flush;
+            except
+              on E: EWriteError do
+                WriteErr := E.Message;
+            end;
+            if WriteErr <> '' then
+              TBufferedStream(LOutput).Discard;
             TProcessStream(TBufferedStream(LOutput).Instance)
               .WriteBuffer(StoreDD, 0);
             TProcessStream(TBufferedStream(LOutput).Instance).Wait;
@@ -6111,12 +6175,13 @@ begin
     end;
   end;
   // after the stats thread is stopped; ytool.dpr removes the output
-  if not FinalOk then
+  if not FinalOk or (WriteErr <> '') then
   begin
     I64 := FinalExit;
     try
-      raise Exception.CreateFmt('the final compressor (%s) failed (exit %d)%s',
-        [FinalName(COMPRESS), I64, IfThen(FinalWrite, ': its output could ' +
+      raise Exception.CreateFmt('the final compressor (%s) %s (exit %d)%s',
+        [FinalName(COMPRESS), IfThen(FinalOk, 'ended before it had read ' +
+        'everything', 'failed'), I64, IfThen(FinalWrite, ': its output could ' +
         'not be written (disk full?)', '') +
         IfThen(Trim(FinalErr.DataString) <> '',
         ': ' + Trim(FinalErr.DataString), '')]);

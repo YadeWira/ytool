@@ -18,10 +18,8 @@ function DirectoryExists(const Dir: String): Boolean;
 { True if the folder is there at the end, whoever made it }
 function ForceDirectories(const Dir: String): Boolean;
 function IsLink(const Dir: String): Boolean;
-{$IFDEF MSWINDOWS}
 { True if both are there and are one folder, by whatever links }
 function SameFolder(const A, B: String): Boolean;
-{$ENDIF}
 
 implementation
 
@@ -149,6 +147,14 @@ var
 begin
   Result := (FpLStat(ExcludeTrailingPathDelimiter(Dir), St) = 0) and
     FpS_ISLNK(St.st_mode);
+end;
+
+function SameFolder(const A, B: String): Boolean;
+var
+  X, Y: Stat;
+begin
+  Result := (FpStat(A, X) = 0) and (FpStat(B, Y) = 0) and
+    (X.st_dev = Y.st_dev) and (X.st_ino = Y.st_ino);
 end;
 
 {$ENDIF}

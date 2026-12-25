@@ -45,6 +45,9 @@ function CleanupTempName(const Kind: String; IsDir: Boolean = False): String;
 procedure CleanupAddTemp(const Path: String);
 // output made by this run: deleted by a cancel or an error, kept otherwise
 procedure CleanupAddOutput(const Path: String);
+// ForceDirectories for an output folder: what it makes, the folders above
+// Dir too, is output of this run
+function CleanupForceDirs(const Dir: String): Boolean;
 type
   // Windows: lets go of a file (unmaps it, closes its handles), for a cancel
   // to delete it. Runs with the other threads stopped: no memory to get, no
@@ -264,6 +267,29 @@ end;
 procedure CleanupAddOutput(const Path: String);
 begin
   Add(Path, True);
+end;
+
+function CleanupForceDirs(const Dir: String): Boolean;
+var
+  Made: array of String;
+  P, Q: String;
+  I: Integer;
+begin
+  SetLength(Made, 0);
+  P := ExcludeTrailingPathDelimiter(ExpandFileName(Dir));
+  while (P <> '') and not DirectoryExists(P) do
+  begin
+    Insert(P, Made, 0);
+    Q := ExcludeTrailingPathDelimiter(ExtractFilePath(P));
+    if Q = P then
+      break;
+    P := Q;
+  end;
+  Result := ForceDirectories(Dir);
+  // once made: what was there may be a link to a missing folder
+  for I := 0 to High(Made) do
+    if DirectoryExists(Made[I]) then
+      CleanupAddOutput(Made[I] + PathDelim);
 end;
 
 procedure CleanupSetHandle(const Path: String; Handle: THandle);

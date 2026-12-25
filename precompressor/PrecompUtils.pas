@@ -371,6 +371,11 @@ function PrecompDecodePatch(PatchBuff: Pointer; PatchSize: Integer;
 function PrecompDecodePatchEx(Instance: Integer; PatchBuff: Pointer;
   PatchSize: Integer; OldBuff: Pointer; OldSize: Integer;
   Output: _PrecompOutput): Integer cdecl;
+const
+  DEC_MAXRESOURCES = 4096;   // in the header, and in each block after it
+  DEC_MAXRESSIZE = 1 shl 30;
+
+function ResourceFits(Size: Int64): Boolean;
 function PrecompAddResource(FileName: PChar): Integer cdecl;
 function PrecompGetResource(Index: Integer; Data: Pointer; Size: PInteger)
   : Boolean cdecl;
@@ -428,6 +433,13 @@ var
   FutureSICmp: TFutureSIComparer;
   StockMethods, ExternalMethods: TStringList;
   Resources: array of TResData;
+  // how many of them are written already; decoding, how many came from the
+  // .ytp (0 until its first block: Init is refused what it was refused before)
+  ResCount: Integer;
+  // decoding: a codec's Init adds again what the .ytp already has
+  ResDecode: Boolean;
+  // 0.9.9ah: adding one may move the array, while another thread reads it
+  ResLock: TRTLCriticalSection;
   // -b[expr][:n<count>][:s<size>] (xtool 0.9.9's brute mode). Streams are not
   // processed: each codec with a brute search tries parameters its normal
   // search does not, on every stream up to BRUTE_MAXSIZE, stops a stream after
@@ -1329,13 +1341,25 @@ begin
   end;
 end;
 
+// 0.9.9ah, with ResLock: decode refuses a block (or the header, with up to two
+// more of ytool's own) with more resources, or a larger one; a plugin that
+// added them got a .ytp that did not decode
+function ResourceFits(Size: Int64): Boolean;
+begin
+  Result := InRange(Size, 0, DEC_MAXRESSIZE) and
+    (Length(Resources) - ResCount < DEC_MAXRESOURCES - 2 * Ord(ResCount = 0));
+end;
+
 function PrecompAddResource(FileName: PChar): Integer;
 var
   I: Integer;
   Exists: Boolean;
+  Res: TResData;
 begin
   Result := -1;
   Exists := False;
+  EnterCriticalSection(ResLock);
+  try
   for I := Low(Resources) to High(Resources) do
   begin
     Exists := SameText(Resources[I].Name, ExtractFileName(FileName));
@@ -1350,35 +1374,54 @@ begin
     with TFileStream.Create(ExpandPath(PluginsPath + FileName, True),
       fmOpenRead or fmShareDenyNone) do
       try
-        I := Length(Resources);
-        SetLength(Resources, Succ(I));
-        Resources[I].Name := ExtractFileName(FileName);
-        Resources[I].Size := Size;
-        GetMem(Resources[I].Data, Resources[I].Size);
-        ReadBuffer(Resources[I].Data^, Resources[I].Size);
-        Result := I;
+        // read first: one half read was in the list, and could be written
+        if ResourceFits(Size) then
+        begin
+          Res.Name := ExtractFileName(FileName);
+          Res.Size := Size;
+          GetMem(Res.Data, Res.Size);
+          try
+            ReadBuffer(Res.Data^, Res.Size);
+          except
+            FreeMem(Res.Data);
+            raise;
+          end;
+          Result := Length(Resources);
+          Insert(Res, Resources, Result);
+        end;
       finally
         Free;
       end;
+  end;
+  finally
+    LeaveCriticalSection(ResLock);
   end;
 end;
 
 function PrecompGetResource(Index: Integer; Data: Pointer;
   Size: PInteger): Boolean;
+var
+  Res: TResData;
 begin
   Result := False;
+  Res.Name := 'ytool:';
+  EnterCriticalSection(ResLock);
+  try
+    if InRange(Index, 0, Pred(Length(Resources))) then
+      Res := Resources[Index];
+  finally
+    LeaveCriticalSection(ResLock);
+  end;
   // 'ytool:...' resources (folder flag, original name) are for ytool itself,
   // not a codec's data: a codec asking for one gets nothing, as before 0.9.9i
-  if (InRange(Index, 0, Pred(Length(Resources))) = False) or
-    (Length(Resources) <= 0) or
-    (Copy(Resources[Index].Name, 1, 6) = 'ytool:') then
+  if Copy(Res.Name, 1, 6) = 'ytool:' then
   begin
     Size^ := -1;
     exit;
   end;
   if Assigned(Data) then
-    Move(Resources[Index].Data^, Data^, Resources[Index].Size);
-  Size^ := Resources[Index].Size;
+    Move(Res.Data^, Data^, Res.Size);
+  Size^ := Res.Size;
   Result := True;
 end;
 
@@ -2003,6 +2046,7 @@ var
 initialization
 
 InitCriticalSection(BruteLock);
+InitCriticalSection(ResLock);
 
 EncodeSICmp := TEncodeSIComparer.Create;
 FutureSICmp := TFutureSIComparer.Create;

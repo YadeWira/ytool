@@ -151,6 +151,7 @@ begin
   HelpOption('', 'its options: -srep, -srep:m5:l64 (method 3 if not given)');
   HelpOption('-osrep[:m#:..]', 'the same with OSREP, built into ytool (MIT), method m0-m6');
   HelpOption('', 'and its options: -osrep, -osrep:m3:l64, -osrep:align=1');
+  HelpOption('', '(method 6 if not given)');
   HelpOption('-dm#', 'deduplication memory limit', '75p');
   HelpOption('-f', 'full scan: no early exit in the dedup hash search');
   HelpOption('', 'legacy, still read: -dd1..5 = -srep:m1..5, -ddo = -osrep,');

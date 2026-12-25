@@ -193,6 +193,11 @@ type
     FStream: TFileStream;
     FPosition, FSize, FMaxSize: Int64;
     FMapPos, FMapSize: Int64;
+{$IFDEF LINUX}
+    FReserved: Int64;
+    procedure Reserve(AEnd: Int64);
+  private
+{$ENDIF}
 {$IFDEF MSWINDOWS}
     FSysInfo: TSystemInfo;
 {$ENDIF}
@@ -305,6 +310,8 @@ type
     function Read(var Buffer; Count: Integer): Integer; override;
     function Write(const Buffer; Count: Integer): Integer; override;
     procedure Flush;
+    // forgets what is not written yet: its Instance takes no more
+    procedure Discard;
   end;
 
   // A program run inside this process instead of being started: the same
@@ -327,6 +334,7 @@ type
     FLibExit: Integer;
     FLibRunning: Boolean;
     FOutClosed: Boolean;
+    FInputFailed: Boolean;
 {$IFDEF MSWINDOWS}
     FProcessInfo: TProcessInformation;
     FStdinr, FStdinw: THandle;
@@ -370,6 +378,8 @@ type
     function Running: Boolean;
     property InSize: Int64 read FInSize;
     property OutSize: Int64 read FOutSize;
+    // a Write that the program did not take: it had ended, or closed its input
+    property InputFailed: Boolean read FInputFailed;
     // The program's exit code, once Done returned; -1 before.
     property ExitCode: Integer read FExitCode;
   end;
@@ -463,6 +473,10 @@ type
     FSync: TSynLocker;
     FInput: TStream;
     FTemp: TFileStreamEx;
+    // what stopped a Read from storing what it had taken from FInput. The
+    // codec that asked for it may go on; the run may not (0.9.9ah: with the
+    // temporary folder full, the .ytp lacked those bytes and it ended with 0)
+    FError: String;
     FTempFile: String;
     FTempPos: Int64;
     FBuffer: array [0 .. FBufferSize - 1] of Byte;
@@ -1636,6 +1650,9 @@ begin
   FPosition := 0;
   FSize := FileSize(FStream.FileName);
   FMaxSize := FSize;
+{$IFDEF LINUX}
+  FReserved := FSize;
+{$ENDIF}
 {$IFDEF MSWINDOWS}
   GetSystemInfo(FSysInfo);
   FAllocGranularity := FSysInfo.dwAllocationGranularity;
@@ -1747,6 +1764,47 @@ begin
   CreateMapping;
 end;
 
+{$IFDEF LINUX}
+function posix_fallocate64(fd: LongInt; Offset, Len: Int64): LongInt; cdecl;
+  external 'c' name 'posix_fallocate64';
+
+// 0.9.9ah: the disk space up to AEnd is taken before it is written. IncSize
+// makes a file with holes, and writing to one through the mapping with the disk
+// full is a SIGBUS: a folder decode ended with "Access violation". It takes a
+// little more than asked (fewer calls), never the whole view: a file has to
+// fit where it did. Other errors (a file system that cannot do this) leave it
+// as it was.
+procedure TFileStreamEx.Reserve(AEnd: Int64);
+var
+  LTo: Int64;
+  LErr: Integer;
+
+  function Take(ATo: Int64): Integer;
+  begin
+    repeat
+      Result := posix_fallocate64(FStream.Handle, FReserved, ATo - FReserved);
+    until Result <> ESysEINTR;
+  end;
+
+begin
+  if AEnd <= FReserved then
+    exit;
+  LTo := AEnd + EnsureRange(AEnd div 8, 4096, $100000);
+  LTo := Min(FMaxSize, (LTo + 4095) and not Int64(4095));
+  LErr := Take(LTo);
+  if (LErr = ESysENOSPC) or (LErr = ESysEDQUOT) or (LErr = ESysEFBIG) then
+  begin
+    LTo := AEnd;
+    LErr := Take(LTo);
+  end;
+  if (LErr = ESysENOSPC) or (LErr = ESysEDQUOT) or (LErr = ESysEFBIG) or
+    (LErr = ESysEIO) then
+    raise EWriteError.CreateFmt('cannot write %s: %s', [FFileName,
+      SysErrorMessage(LErr)]);
+  FReserved := LTo;
+end;
+{$ENDIF}
+
 function TFileStreamEx.DoMap(APosition: Int64): Boolean;
 begin
   Result := Assigned(MapView(APosition, FViewSize));
@@ -1806,6 +1864,9 @@ begin
       if not DoMap(FPosition) then
         exit(0);
     LCount := Min(LCount, FMapSize + FMapPos - FPosition);
+{$IFDEF LINUX}
+    Reserve(FPosition + LCount);
+{$ENDIF}
     Move(Buffer, (PByte(FMapBuffer) + NativeInt(FPosition - FMapPos))^, LCount);
     Inc(FPosition, LCount);
     if FPosition > FSize then
@@ -1870,6 +1931,9 @@ begin
   CloseHandleEx(FMapHandle);
 {$ENDIF}
   FMaxSize := FSize;
+{$IFDEF LINUX}
+  FReserved := Min(FReserved, FSize);
+{$ENDIF}
   FStream.Size := FMaxSize;
   CreateMapping;
 end;
@@ -1890,6 +1954,9 @@ begin
         if not DoMap(FPosition) then
           exit;
       LCount := Min(LSize, FMapSize + FMapPos - FPosition);
+{$IFDEF LINUX}
+      Reserve(FPosition + LCount);
+{$ENDIF}
       FillChar((PByte(FMapBuffer) + NativeInt(FPosition - FMapPos))^,
         LCount, Value);
       Inc(FPosition, LCount);
@@ -2624,6 +2691,12 @@ begin
   inherited Destroy;
 end;
 
+procedure TBufferedStream.Discard;
+begin
+  if not FReadMode then
+    FBufSize := 0;
+end;
+
 function TBufferedStream.GetSize: Int64;
 begin
   Result := FSize;
@@ -2804,6 +2877,8 @@ begin
       CloseHandleEx(FLibIn)
     else
       Result := Max(0, FileWrite(FLibIn, Buffer, Count));
+    if (Count > 0) and (Result <= 0) then
+      FInputFailed := True;
     Inc(FInSize, Result);
     exit;
   end;
@@ -2813,6 +2888,8 @@ begin
     CloseHandleEx(FStdinw)
   else if WriteFile(FStdinw, Buffer, Count, BytesWritten, nil) then
     Result := BytesWritten;
+  if (Count > 0) and (Result <= 0) then
+    FInputFailed := True;
   Inc(FInSize, Result);
 end;
 
@@ -3056,6 +3133,8 @@ begin
       CloseHandleEx(FLibIn)
     else
       Result := Max(0, FileWrite(FLibIn, Buffer, Count));
+    if (Count > 0) and (Result <= 0) then
+      FInputFailed := True;
     Inc(FInSize, Result);
     exit;
   end;
@@ -3063,6 +3142,8 @@ begin
     FProcess.CloseInput
   else
     Result := FProcess.Input.Write(Buffer, Count);
+  if (Count > 0) and (Result <= 0) then
+    FInputFailed := True;
   Inc(FInSize, Result);
 end;
 
@@ -4001,6 +4082,9 @@ begin
       exit;
     FSync.Lock;
     try
+      if FError <> '' then
+        raise EWriteError.Create(FError);
+      try
       if not Assigned(FTemp) then
       begin
         FTemp := TFileStreamEx.Create(FTempFile, $100000);
@@ -4028,6 +4112,13 @@ begin
       begin
         FTemp.Position := LPos;
         Result := FTemp.Read(Buffer, Count)
+      end;
+      except
+        on E: Exception do
+        begin
+          FError := E.Message;
+          raise;
+        end;
       end;
     finally
       FSync.UnLock;
@@ -4070,6 +4161,8 @@ var
   I: Integer;
   W, X: Int64;
 begin
+  if FError <> '' then
+    raise EWriteError.Create(FError);
   for I := Low(FMemData) to High(FMemData) do
     Inc(FPositions[I], Length(FMemData) * FSize);
   if FDynamic then
@@ -4152,6 +4245,8 @@ procedure TDataStore1.LoadEx;
 var
   W, X: Int64;
 begin
+  if FError <> '' then
+    raise EWriteError.Create(FError);
   Inc(FPositions[FIndex], Length(FMemData) * FSize);
   if FDynamic then
   begin
@@ -5644,16 +5739,228 @@ begin
 end;
 {$ENDIF}
 
+{$IFDEF UNIX}
+// "*" and "?", as FPC's FindFirst (its own function for this is private)
+function MaskMatch(const Mask, Name: String): Boolean;
+var
+  M, N, Star, Mark: Integer;
+begin
+  M := 1;
+  N := 1;
+  Star := 0;
+  Mark := 0;
+  while N <= Length(Name) do
+    if (M <= Length(Mask)) and (Mask[M] = '*') then
+    begin
+      Star := M;
+      Mark := N;
+      Inc(M);
+    end
+    else if (M <= Length(Mask)) and ((Mask[M] = '?') or (Mask[M] = Name[N])) then
+    begin
+      Inc(N);
+      // "?" is a character, not a byte (UTF-8)
+      if (Mask[M] = '?') and (Name[Pred(N)] >= #$C0) then
+        while (N <= Length(Name)) and (Name[N] in [#$80 .. #$BF]) do
+          Inc(N);
+      Inc(M);
+    end
+    else if Star > 0 then
+    begin
+      Inc(Mark);
+      N := Mark;
+      M := Succ(Star);
+    end
+    else
+      exit(False);
+  while (M <= Length(Mask)) and (Mask[M] = '*') do
+    Inc(M);
+  Result := M > Length(Mask);
+end;
+{$ENDIF}
+
+// The files of Dir that match Mask and, with Sub, those of its folders. 0.9.9ah:
+// a folder that cannot be read was left out without a word, links back to a
+// folder above went round until the system refused, and hidden folders were
+// left out (a folder given as the input has none of these since 0.9.9af).
+function ListFiles(const Dir, Mask: String; Sub: Boolean): TArray<String>;
+var
+  Above: TArray<String>;
+  Count: Integer;
+  List: TArray<String>;
+
+  procedure Add(const F: String);
+  begin
+    if Count = Length(List) then
+      SetLength(List, Count * 2 + 64);
+    List[Count] := F;
+    Inc(Count);
+  end;
+
+  // D ends with PathDelim
+  procedure Walk(const D: String);
+
+  var
+    SR: TSearchRec;
+    I, N, Err: Integer;
+    Loop: Boolean;
+    Full: String;
+    Folders: TArray<String>;
+    FCount: Integer;
+{$IFDEF UNIX}
+    P: PDir;
+    E: PDirent;
+    St: Stat;
+{$ENDIF}
+
+    // room for more at a time: Windows has folders with 20000 in them
+    procedure AddFolder(const Name: String);
+    begin
+      if FCount = Length(Folders) then
+        SetLength(Folders, FCount * 2 + 16);
+      Folders[FCount] := Name;
+      Inc(FCount);
+    end;
+
+  begin
+    FCount := 0;
+    SetLength(Folders, 0);
+    if Length(Above) > MaxFolderDepth then
+      raise EFOpenError.CreateFmt('%s: more than %d folders deep (a link ' +
+        'loop?)', [D, MaxFolderDepth]);
+{$IFDEF UNIX}
+    Err := 0;
+    P := FpOpenDir(D);
+    if P = nil then
+      Err := fpgeterrno;
+{$ELSE}
+    Err := FindFirst(D + '*', faAnyFile, SR);
+    if (Err = 0) and Sub then
+      repeat
+        // a link is marked with a "/", which no name has
+        if ((SR.Attr and faDirectory) <> 0) and (SR.Name <> '.') and
+          (SR.Name <> '..') then
+          if (SR.Attr and FILE_ATTRIBUTE_REPARSE_POINT) <> 0 then
+            AddFolder('/' + SR.Name)
+          else
+            AddFolder(SR.Name);
+      until FindNext(SR) <> 0;
+    FindClose(SR);
+    if (Err = ERROR_FILE_NOT_FOUND) or (Err = ERROR_NO_MORE_FILES) then
+      Err := 0;
+{$ENDIF}
+    if Err <> 0 then
+    begin
+      // in the root of a disk, only for the system: "D:\*.pak" goes on
+      if (Length(Above) = 1) and (Err = {$IFDEF UNIX}ESysEACCES{$ELSE}
+        ERROR_ACCESS_DENIED{$ENDIF}) and
+        (IndexText(ExtractFileName(ExcludeTrailingPathDelimiter(D)),
+        ['lost+found', 'System Volume Information', '$RECYCLE.BIN']) >= 0) then
+      begin
+        DirWarn('a system folder that cannot be read',
+          ExcludeTrailingPathDelimiter(D));
+        exit;
+      end;
+      if (Length(Above) = 0) or not IsLink(D) then
+        raise EFOpenError.CreateFmt('cannot read the folder %s: %s', [D,
+          SysErrorMessage(Err)]);
+      DirWarn('a link that cannot be opened', ExcludeTrailingPathDelimiter(D));
+      exit;
+    end;
+{$IFDEF UNIX}
+    // not FindFirst, as in TDirInputStream.Walk and with its rules: a file
+    // "a\b" was stored as "b", empty, and what could not be read was left out
+    try
+      repeat
+        E := FpReadDir(P^);
+        if E = nil then
+          break;
+        Full := StrPas(PChar(@E^.d_name[0]));
+        if (Full = '.') or (Full = '..') then
+          continue;
+        if FpStat(D + Full, St) <> 0 then
+        begin
+          Err := fpgeterrno;
+          if IsLink(D + Full) then
+          begin
+            if MaskMatch(Mask, Full) then
+              DirWarn('a link to nothing', D + Full);
+          end
+          else if Err <> ESysENOENT then
+            raise EFOpenError.CreateFmt('cannot read %s: %s', [D + Full,
+              SysErrorMessage(Err)]);
+        end
+        else if FpS_ISDIR(St.st_mode) then
+        begin
+          if Sub then
+            AddFolder(Full);
+        end
+        else if MaskMatch(Mask, Full) then
+          if FpS_ISREG(St.st_mode) then
+          begin
+            DirCheckName(Full, D + Full);
+            Add(D + Full);
+          end
+          else
+            DirWarn('not a regular file: a fifo, socket or device', D + Full);
+      until False;
+    finally
+      FpCloseDir(P^);
+    end;
+    if not Sub then
+      exit;
+{$ELSE}
+    if FindFirst(D + Mask, faAnyFile, SR) = 0 then
+      repeat
+        if (SR.Attr and faDirectory) = 0 then
+          Add(D + SR.Name);
+      until FindNext(SR) <> 0;
+    FindClose(SR);
+    if not Sub then
+      exit;
+{$ENDIF}
+    Insert(D, Above, Length(Above));
+    for N := 0 to Pred(FCount) do
+    begin
+      Full := Folders[N];
+      Loop := False;
+{$IFDEF UNIX}
+      DirCheckName(Full, D + Full);
+      if IsLink(D + Full) then
+{$ELSE}
+      if Full[1] = '/' then
+      begin
+        Delete(Full, 1, 1);
+{$ENDIF}
+        for I := 0 to High(Above) do
+          Loop := Loop or SameFolder(D + Full + PathDelim, Above[I]);
+{$IFDEF MSWINDOWS}
+      end;
+{$ENDIF}
+      if Loop then
+        DirWarn('a link to a folder above it', D + Full)
+      else
+        Walk(D + Full + PathDelim);
+    end;
+    SetLength(Above, Pred(Length(Above)));
+  end;
+
+begin
+  Count := 0;
+  SetLength(Above, 0);
+  Walk(IncludeTrailingPathDelimiter(Dir));
+  SetLength(List, Count);
+  Result := List;
+end;
+
 function GetFileList(const APath: TArray<string>; SubDir: Boolean)
   : TArray<string>;
 var
   I: Integer;
-  LList: TStringDynArray;
-  LSO: TSearchOption;
+  LList: TArray<String>;
   LPath: String;
 begin
   SetLength(Result, 0);
-  LSO := TSearchOption(SubDir);
   for I := Low(APath) to High(APath) do
   begin
     LPath := TPath.GetFullPath(APath[I]);
@@ -5661,13 +5968,13 @@ begin
       Insert(LPath, Result, Length(Result))
     else if DirectoryExists(LPath) then
     begin
-      LList := TDirectory.GetFiles(LPath, '*', LSO);
+      LList := ListFiles(LPath, '*', SubDir);
       Insert(LList, Result, Length(Result));
     end
     else if (Pos('*', LPath) > 0) or (Pos('?', LPath) > 0) then
     begin
-      LList := TDirectory.GetFiles(IfThen(ExtractFileDir(LPath) = '',
-        GetCurrentDir, ExtractFilePath(LPath)), ExtractFileName(LPath), LSO);
+      LList := ListFiles(IfThen(ExtractFileDir(LPath) = '',
+        GetCurrentDir, ExtractFilePath(LPath)), ExtractFileName(LPath), SubDir);
       Insert(LList, Result, Length(Result));
     end;
   end;

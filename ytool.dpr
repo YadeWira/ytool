@@ -129,7 +129,7 @@ const
   CommandAnalyze = 'analyze';
   CommandPluginTest = 'plugin-test';
   CommandInfo = 'info';
-  YTOOL_VERSION = '0.9.9ag';
+  YTOOL_VERSION = '0.9.9ah';
 
 // 0.9.9d: a mistyped command ("analyce") printed the banner and exited 0
 // with nothing done. Known commands match by prefix, as before.
@@ -370,14 +370,10 @@ begin
       if FileExists(FPath) and not DirectoryExists(FPath) then
         raise Exception.CreateFmt('this .ytp holds a folder: give a folder as ' +
           'the output (%s is a file)', [FPath]);
-      if not DirectoryExists(FPath) then
-      begin
-        if not ForceDirectories(FPath) then
-          raise EFCreateError.CreateFmt('cannot make the folder %s', [FPath]);
-        // 0.9.9k: a folder this decode makes goes with a cancel (when empty);
-        // only once made: what was there may be a link to a missing folder
-        CleanupAddOutput(IncludeTrailingPathDelimiter(ExpandFileName(FPath)));
-      end;
+      // 0.9.9k: a folder this decode makes goes with a cancel (when empty);
+      // 0.9.9ah: and so do the folders above it that were not there
+      if not DirectoryExists(FPath) and not CleanupForceDirs(FPath) then
+        raise EFCreateError.CreateFmt('cannot make the folder %s', [FPath]);
       FReal := TDirOutputStream.Create(FPath);
       DecodeMade := FPath;
     end
@@ -987,7 +983,15 @@ begin
         WriteLine('');
         try
           try
-            PrecompMain.Encode(Input, Output, PrecompEnc);
+            try
+              PrecompMain.Encode(Input, Output, PrecompEnc);
+            except
+              // what is left is not written: with the disk full, that failed
+              // too and its error hid the first one
+              if Output is TBufferedStream then
+                TBufferedStream(Output).Discard;
+              raise;
+            end;
             // the .ytp has the size the file had at the start (RES_SIZE)
             Got := PrecompMain.UIInputTotal;
             if PrecompMain.InputIsFolder then

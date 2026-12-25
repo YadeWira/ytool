@@ -15,6 +15,10 @@ uses
 var
   Codec: TPrecompressor;
 
+// the Codec= of the streams of format Name that Method (name:options) selects,
+// once each
+function StreamCodecs(const Name, Method: String): TArray<String>;
+
 implementation
 
 type
@@ -58,6 +62,41 @@ var
   CfgList: TStringDynArray;
   CodecCfg: TArray<TArray<TCfgRecDynArray>>;
   CodecAvailable, CodecEnabled: TArray<TArray<Boolean>>;
+
+function StreamCodecs(const Name, Method: String): TArray<String>;
+var
+  X, Y: Integer;
+  S: String;
+  Some: Boolean;
+
+  // as in ConfigInit: the ones named in the options, or all of them
+  function Chosen(const Names: String): Boolean;
+  var
+    N: String;
+  begin
+    Result := False;
+    for N in DecodeStr(Names, ',') do
+      if PrecompGetParam(PChar(Method), 0, PChar(N)) <> '' then
+        exit(True);
+  end;
+
+begin
+  SetLength(Result, 0);
+  for X := Low(Codec.Names) to High(Codec.Names) do
+    if SameText(Codec.Names[X], Name) and (X <= High(CodecCfg[0])) then
+    begin
+      Some := False;
+      for Y := Low(CodecCfg[0, X]) to High(CodecCfg[0, X]) do
+        Some := Some or Chosen(CodecCfg[0, X, Y].Name);
+      for Y := Low(CodecCfg[0, X]) to High(CodecCfg[0, X]) do
+      begin
+        S := CodecCfg[0, X, Y].Codec;
+        if (S <> '') and (not Some or Chosen(CodecCfg[0, X, Y].Name)) and
+          (IndexText(S, Result) < 0) then
+          Insert(S, Result, Length(Result));
+      end;
+    end;
+end;
 
 procedure EndianMove(Source, Dest: Pointer; Size: NativeInt;
   BigEndian: Boolean = False);

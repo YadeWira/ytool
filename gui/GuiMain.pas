@@ -319,6 +319,43 @@ begin
 end;
 
 function PathSize(const P: string): Int64;
+
+  // Above: the folders over D, for a link back to one of them (ytool skips it)
+  function FolderSize(const D: string; const Above: TStringArray): Int64;
+  var
+    SR: TSearchRec;
+    Here: TStringArray;
+    F: string;
+    I: Integer;
+    Loop: Boolean;
+  begin
+    Result := 0;
+    if Length(Above) > 256 then
+      Exit;
+    Here := Copy(Above);
+    SetLength(Here, Length(Here) + 1);
+    Here[High(Here)] := D;
+    if FindFirst(D + '*', faAnyFile, SR) = 0 then
+    begin
+      repeat
+        if (SR.Name <> '.') and (SR.Name <> '..') then
+          if (SR.Attr and faDirectory) <> 0 then
+          begin
+            F := D + SR.Name;
+            Loop := False;
+            if IsLink(F) then
+              for I := 0 to High(Here) do
+                Loop := Loop or SameFolder(F + PathDelim, Here[I]);
+            if not Loop then
+              Inc(Result, FolderSize(F + PathDelim, Here));
+          end
+          else
+            Inc(Result, SR.Size);
+      until FindNext(SR) <> 0;
+      FindClose(SR);
+    end;
+  end;
+
 var
   SR: TSearchRec;
 begin
@@ -332,19 +369,7 @@ begin
     end;
   end
   else if DirectoryExists(P) then
-  begin
-    if FindFirst(IncludeTrailingPathDelimiter(P) + '*', faAnyFile, SR) = 0 then
-    begin
-      repeat
-        if (SR.Name <> '.') and (SR.Name <> '..') then
-          if (SR.Attr and faDirectory) <> 0 then
-            Inc(Result, PathSize(IncludeTrailingPathDelimiter(P) + SR.Name))
-          else
-            Inc(Result, SR.Size);
-      until FindNext(SR) <> 0;
-      FindClose(SR);
-    end;
-  end;
+    Result := FolderSize(IncludeTrailingPathDelimiter(P), nil);
 end;
 
 var

@@ -76,6 +76,9 @@ begin
     ((MM and 7) shl 15) or ((WL and 31) shl 18) or Integer($80000000);
 end;
 
+var
+  ZCfgWarned: Boolean = False;
+
 // The Resource value a stream encoded now carries. In the resource form the
 // resource is added on first use, while encoding (decode never calls this).
 function ZCfgForStream: Integer;
@@ -88,6 +91,15 @@ begin
     try
       if ZCfgResIdx < 0 then
         ZCfgResIdx := ZFuncs^.AddResourceEx(@ZCfgVals, SizeOf(ZCfgVals));
+      if ZCfgResIdx < 0 then
+      begin
+        // the stream is left as it is; said once
+        if not ZCfgWarned then
+          WriteLine('warning: zstd: no room for the -cfgzstd settings, a ' +
+            'plugin made too many resources; streams left as they are');
+        ZCfgWarned := True;
+        raise Exception.Create('zstd: no room for its settings');
+      end;
     finally
       LeaveCriticalSection(ZLock);
     end;

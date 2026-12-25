@@ -2015,6 +2015,62 @@ open('$AG/in/a.bin','wb').write(b''.join(zlib.compress(t[r.randrange(99):],6)+r.
   else echo "-- *** 0.9.9ag: comportamiento equivocado *** --"; fail=$((fail+1)); fi
 fi
 
+# 0.9.9ah: patrones como una carpeta (ocultas, ilegibles, enlaces en bucle), el
+# disco lleno al desempaquetar una carpeta, lo que dice el programa de -e, y el
+# formato .ini cuyo codec no esta
+if [ $LINUX = 1 ]; then
+  AH="$WORK/ah"; mkdir -p "$AH/p/a/b" "$AH/p/.oculta" "$AH/p/c" "$AH/pl"; ok=1
+  echo x > "$AH/p/1.pak"; echo y > "$AH/p/a/b/2.pak"; echo z > "$AH/p/.oculta/3.pak"; echo w > "$AH/p/c/4.pak"
+  ln -s .. "$AH/p/a/arriba"
+  "$XTOOL" precomp -mzlib "$AH/p/*.pak" "$AH/p.ytp" > "$AH/log" 2>&1; "$XTOOL" decode "$AH/p.ytp" "$AH/d" >/dev/null 2>&1
+  [ "$(cd "$AH/d" && find . -type f | LC_ALL=C sort | tr '\n' ' ')" = "./.oculta/3.pak ./1.pak ./a/b/2.pak ./c/4.pak " ] || { ok=0; echo "   patron: $(cd "$AH/d" && find . -type f | head -9 | tr '\n' ' ')"; }
+  grep "arriba skipped (a link to a folder above it)" "$AH/log" >/dev/null || { ok=0; echo "   patron: enlace en bucle sin aviso"; }
+  if [ "$(id -u)" != 0 ]; then
+    chmod 000 "$AH/p/c"
+    "$XTOOL" precomp -mzlib "$AH/p/*.pak" "$AH/q.ytp" > "$AH/log" 2>&1 && { ok=0; echo "   patron: carpeta ilegible, codigo 0"; }
+    chmod 755 "$AH/p/c"; grep "cannot read the folder" "$AH/log" >/dev/null || { ok=0; echo "   patron: carpeta ilegible sin mensaje"; }
+  fi
+  mkfifo "$AH/p/f.pak"; rm -rf "$AH/d"; "$XTOOL" precomp -mzlib "$AH/p/?.pak" "$AH/p.ytp" > "$AH/log" 2>&1; "$XTOOL" decode "$AH/p.ytp" "$AH/d" >/dev/null 2>&1
+  { [ -f "$AH/d/1.pak" ] && [ ! -e "$AH/d/f.pak" ] && grep "f.pak skipped (not a regular file" "$AH/log" >/dev/null; } || { ok=0; echo "   patron: un fifo no se salta con aviso"; }
+  echo datos > "$AH/p/x\\y.pak"; "$XTOOL" precomp -mzlib "$AH/p/*.pak" "$AH/q.ytp" >/dev/null 2>&1 && { ok=0; echo '   patron: un nombre con \ no da error'; }
+  head -c 9000000 /dev/urandom > "$AH/r.bin"
+  "$XTOOL" precomp -mzlib '-esh -c "head -c 99999 >/dev/null; echo sin memoria >&2; exit 5"' "$AH/r.bin" "$AH/e.ytp" > "$AH/log" 2>&1 && { ok=0; echo "   -e que falla: codigo 0"; }
+  grep "(sh) failed (exit 5): sin memoria" "$AH/log" >/dev/null || { ok=0; echo "   -e que falla: $(tail -n 1 "$AH/log")"; }
+  "$XTOOL" precomp -mzlib '-ehead -c 1000' "$AH/r.bin" "$AH/e.ytp" > "$AH/log" 2>&1 && { ok=0; echo "   -e que no lee todo: codigo 0"; }
+  [ -e "$AH/e.ytp" ] && { ok=0; echo "   -e que falla: queda un .ytp"; }
+  printf '[Stream1]\nName=foo\nCodec=nadie:l3\nStructure=Signature(4),Stream\nSignature=0x04034b50\nStreamOffset=0\nCompressedSize=10\nDecompressedSize=10\n' > "$AH/pl/formato.ini"
+  "$XTOOL" precomp "-bd$AH/pl" -mformato "$AH/p/1.pak" "$AH/i.ytp" 2>&1 | grep "formato: its codec 'nadie' is not known" >/dev/null || { ok=0; echo "   formato .ini sin su codec: sin aviso"; }
+  printf '[Stream1]\nName=foo\nCodec=nadie+zlib\nStructure=Signature(4),Stream\nSignature=0x04034b50\nStreamOffset=0\nCompressedSize=10\nDecompressedSize=10\n' > "$AH/pl/lista.ini"
+  "$XTOOL" precomp "-bd$AH/pl" -mlista "$AH/p/1.pak" "$AH/i.ytp" 2>&1 | grep "is not known" >/dev/null && { ok=0; echo "   formato .ini con un codec que si esta: aviso falso"; }
+  if gcc -O2 -shared -fPIC -o "$AH/pl/resy.so" tests/resy.c 2>/dev/null; then
+    python3 -c 'import struct,os,sys; open(sys.argv[1],"wb").write(b"".join(b"RSY1"+struct.pack("<ii",904,i)+os.urandom(900) for i in range(2000)))' "$AH/s.bin"
+    for m in resy resy:i1 resy:i4095; do
+      "$XTOOL" precomp "-bd$AH/pl" -m$m -t3 "$AH/s.bin" "$AH/s.ytp" > "$AH/log" 2>&1; "$XTOOL" decode "-bd$AH/pl" "$AH/s.ytp" "$AH/s.out" >> "$AH/log" 2>&1
+      if grep "2000 / 2000" "$AH/log" >/dev/null; then cmp -s "$AH/s.bin" "$AH/s.out" || { ok=0; echo "   recursos de un plugin (-m$m): $(tail -n 1 "$AH/log")"; }
+      elif [ $m = resy ]; then echo "   (plugin de recursos saltado: gcc no es de esta arquitectura)"; fi
+      rm -f "$AH/s.ytp" "$AH/s.out"
+    done
+  fi
+  if unshare -rm true 2>/dev/null; then
+    mkdir "$AH/mnt" "$AH/in"; for i in 1 2; do cp "$AH/r.bin" "$AH/in/$i"; done; "$XTOOL" precomp -mzlib "$AH/in" "$AH/f.ytp" >/dev/null 2>&1
+    unshare -rm bash -c 'mount -t tmpfs -o size=12m x "$2" || exit 77; "$0" decode "$1" "$2/a/b/c" 2>&1; r=$?; ls -A "$2"; exit $r' "$XTOOL" "$AH/f.ytp" "$AH/mnt" > "$AH/log" 2>&1; r=$?
+    [ $r = 77 ] || { [ $r = 1 ] && grep "No space left on device" "$AH/log" >/dev/null && [ "$(tail -n 1 "$AH/log")" != a ]; } || { ok=0; echo "   disco lleno: salida $r, $(tail -n 2 "$AH/log" | tr '\n' ' ')"; }
+    # la carpeta temporal llena mientras un plugin lee por adelantado: faltaban bytes, con codigo 0
+    if [ -f "$AH/pl/resy.so" ] && "$XTOOL" precomp "-bd$AH/pl" -mresy "$AH/s.bin" "$AH/s.ytp" 2>&1 | grep "2000 / 2000" >/dev/null; then
+      head -c 30000000 /dev/urandom > "$AH/g.bin"
+      unshare -rm bash -c 'mount -t tmpfs -o size=1m x "$1" || exit 77; cd "$1"; "$0" precomp "-bd$2" -mresy:r1 -c4mb -t1 "$3" - > "$4"' "$XTOOL" "$AH/mnt" "$AH/pl" "$AH/g.bin" "$AH/g.ytp" > "$AH/log" 2>&1; r=$?
+      [ $r = 1 ] || [ $r = 77 ] || { ok=0; echo "   carpeta temporal llena: codigo $r"; }
+      rm -f "$AH/g.bin" "$AH/g.ytp"
+    fi
+    # y lo que cabe, cabe (10 archivos de 1000 bytes en 600 KB)
+    mkdir "$AH/in2"; for i in 1 2 3 4 5 6 7 8 9 10; do head -c 1000 "$AH/r.bin" > "$AH/in2/$i"; done; "$XTOOL" precomp -mzlib "$AH/in2" "$AH/f2.ytp" >/dev/null 2>&1
+    unshare -rm bash -c 'mount -t tmpfs -o size=600k x "$2" || exit 77; "$0" decode "$1" "$2/o" >/dev/null 2>&1 && diff -r "$3" "$2/o"' "$XTOOL" "$AH/f2.ytp" "$AH/mnt" "$AH/in2" > "$AH/log" 2>&1; r=$?
+    [ $r = 0 ] || [ $r = 77 ] || { ok=0; echo "   una carpeta que cabe en el disco no se desempaqueta"; }
+  fi
+  if [ $ok = 1 ]; then echo "-- patrones, disco lleno en una carpeta, errores de -e, .ini sin su codec: ok --"; pass=$((pass+1))
+  else echo "-- *** 0.9.9ah: comportamiento equivocado *** --"; fail=$((fail+1)); fi
+fi
+
 echo "-- resumen: $pass OK, $fail FAIL ($err por exit code != 0, $dead por codec muerto) --"
 [ "$dead" -gt 0 ] && echo "AVISO: $dead caso(s) fueron reversibles pero el codec no proceso NINGUN stream (guardo literal)."
 [ "$err" -gt 0 ] && echo "AVISO: $err caso(s) abortaron; eso NO es un fallo de reversibilidad. Artefactos en $FAILDIR/"
