@@ -1753,7 +1753,7 @@ if [ -x "$XTOOL" ]; then
     # el mismo frame de zstd dos veces, sin tamaño (de una tuberia) y con ajustes
     for l in 1 3 19; do
       zstd -q -$l -c < "$AF/f" > "$AF/z"; { cat "$AF/z"; echo mid; cat "$AF/z" "$AF/z"; } > "$AF/b"
-      for o in "-t1" "-t4" "-t1 -dd"; do
+      for o in "-t1" "-t4" "-t1 -dd" "-t1 -o"; do
         rm -f "$AF/o"; "$XTOOL" precomp $o -mzstd "$AF/b" "$AF/b.ytp" >/dev/null 2>&1
         "$XTOOL" decode "$AF/b.ytp" "$AF/o" >/dev/null 2>&1; cmp -s "$AF/b" "$AF/o" || { ok=0; echo "   zstd repetido: -$l $o"; }
       done
@@ -1771,6 +1771,37 @@ if [ -x "$XTOOL" ]; then
       cmp -s "$AF/z" "$AF/o" || { ok=0; echo "   zstd con parche: $lz"; }
     done
   fi
+  # un frame que no cabe dejaba a zstd a medias, y el siguiente se probaba con sus ajustes
+  if command -v zstd >/dev/null; then
+    python3 -c "import random; r=random.Random(7); f=open('$AF/f','rb').read(); open('$AF/tiny','wb').write(f[:200]); open('$AF/noise','wb').write(r.randbytes(100000)+bytes(60)); open('$AF/mid','wb').write(f+f[1000:90000])"
+    zstd -q -3 -f "$AF/tiny" -o "$AF/t.z"; zstd -q -6 --no-check -f "$AF/mid" -o "$AF/p.z"
+    zstd -q -19 -f "$AF/noise" -o "$AF/n.z"
+    cat "$AF/n.z" "$AF/t.z" "$AF/p.z" "$AF/n.z" "$AF/p.z" > "$AF/s3"
+    # y el que fallaba con -mzstd a secas: 100000 bytes al azar, flush y 60 ceros
+    python3 - "$AF" <<'PYEOF' 2>/dev/null || cp "$AF/s3" "$AF/s4"
+import ctypes as C,ctypes.util,os,random,subprocess,sys
+L=C.CDLL(ctypes.util.find_library('zstd') or 'libzstd.so.1'); os.chdir(sys.argv[1])
+L.ZSTD_createCCtx.restype=C.c_void_p; L.ZSTD_compressStream2.restype=C.c_size_t
+class B(C.Structure): _fields_=[('p',C.c_void_p),('s',C.c_size_t),('o',C.c_size_t)]
+def fl(parts):
+    c=C.c_void_p(L.ZSTD_createCCtx()); L.ZSTD_CCtx_setParameter(c,100,3); L.ZSTD_CCtx_setParameter(c,201,1)
+    n=sum(map(len,parts)); L.ZSTD_CCtx_setPledgedSrcSize(c,C.c_ulonglong(n)); b=C.create_string_buffer(2*n+9999); o=B(C.cast(b,C.c_void_p),2*n+9999,0)
+    for i,p in enumerate(parts):
+        q=C.create_string_buffer(p,len(p)); x=B(C.cast(q,C.c_void_p),len(p),0)
+        while L.ZSTD_compressStream2(c,C.byref(o),C.byref(x),2 if i==len(parts)-1 else 1): pass
+    return b.raw[:o.o]
+out=b''
+for i in range(4):
+    open('t%d'%i,'wb').write(b'name%d=value;'%i*16)
+    out+=fl([random.Random(i).randbytes(100000),bytes(60)])+subprocess.run(['zstd','-q','-3','-c','t%d'%i],stdout=-1,check=True).stdout
+open('s4','wb').write(out)
+PYEOF
+    cat "$AF/t.z" "$AF/t.z" "$AF/p.z" "$AF/t.z" > "$AF/s5"
+    for sf in s3 s4 s5; do for o in "-mzstd:l3 -o" "-mzstd:l1" "-mzstd:l3" "-mzstd:l9" "-mzstd" "-mzstd -o" "-mzstd -pa -t4" "-mzstd:l9:b128"; do
+      rm -f "$AF/o"; timeout 60 "$XTOOL" precomp -t1 $o "$AF/$sf" "$AF/b.ytp" >/dev/null 2>&1; "$XTOOL" decode "$AF/b.ytp" "$AF/o" >/dev/null 2>&1
+      cmp -s "$AF/$sf" "$AF/o" || { ok=0; echo "   zstd tras uno que no cabe: $sf $o"; }
+    done; done
+  fi
   # una carpeta como salida de precomp: acababa con 0 sin escribir nada
   "$XTOOL" execute tests/smoke-windows.cmd "$AF/dir" cat {stdin} {stdout} >/dev/null 2>&1 && { ok=0; echo "   salida carpeta (execute)"; }
   "$XTOOL" precomp -mzlib tests/smoke-windows.cmd "$AF/dir" >/dev/null 2>&1 && { ok=0; echo "   salida carpeta"; }
@@ -1786,7 +1817,7 @@ if [ -x "$XTOOL" ]; then
     chmod 444 "$AF/in/sub"; "$XTOOL" precomp -mzlib "$AF/in" "$AF/i.ytp" >/dev/null 2>&1 && { ok=0; echo "   carpeta sin x"; }
   fi
   chmod 755 "$AF/in/sub"
-  if [ $ok = 1 ]; then echo "-- zstd repetido, salida que es una carpeta, carpeta ilegible: ok --"; pass=$((pass+1))
+  if [ $ok = 1 ]; then echo "-- zstd repetido, con parche y tras uno que no cabe, salida que es una carpeta, carpeta ilegible: ok --"; pass=$((pass+1))
   else echo "-- *** 0.9.9af: comportamiento equivocado *** --"; fail=$((fail+1)); fi
 fi
 

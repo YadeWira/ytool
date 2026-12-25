@@ -433,6 +433,11 @@ var
   Rem: size_t;
 begin
   Result := -1;
+  // 0.9.9af: a frame that did not fit leaves the context in the middle of it,
+  // and zstd then refuses the parameters below: this stream was tried with the
+  // ones of the last, matched by chance, and decode made other bytes
+  if Assigned(ZSTD_CCtx_reset) then
+    ZSTD_CCtx_reset(Ctx, ZSTD_reset_session_only);
   ZSTD_CCtx_setParameter(Ctx, ZSTD_c_compressionLevel, Level);
   ZSTD_CCtx_setParameter(Ctx, ZSTD_c_windowLog, GetBits(Option, 9, 5));
   ZSTD_CCtx_setParameter(Ctx, ZSTD_c_checksumFlag, GetBits(Option, 27, 1));
@@ -774,9 +779,12 @@ var
   Progress: NativeInt;
   EndOp: ZSTD_EndDirective;
   Rem: size_t;
+  Bad: Boolean;
   V: Integer;
+  Tried: Boolean;
 begin
   Result := False;
+  Tried := False;
   X := GetBits(StreamInfo^.Option, 0, 3);
   if not CodecReady(CodecAvailable, X) then
     exit;
@@ -803,6 +811,7 @@ begin
         Result := True;
       end;
     end;
+    Tried := True;
     Params := '';
     case X of
       ZSTD_CODEC:
@@ -912,8 +921,14 @@ begin
                   else
                     Rem := ZSTD_compress_generic(cctx[Instance], @Oup, @Inp,
                       EndOp);
-                until (Inp.Pos >= Inp.Size) and
-                  ((EndOp <> ZSTD_e_end) or (Rem = 0));
+                  // 0.9.9af: no room left (or an error): it never ended
+                  Bad := (ZSTD_isError(Rem) <> 0) or
+                    ((Oup.Pos >= Oup.Size) and ((Inp.Pos < Inp.Size) or
+                    (Rem > 0)));
+                until Bad or ((Inp.Pos >= Inp.Size) and
+                  ((EndOp <> ZSTD_e_end) or (Rem = 0)));
+                if Bad then
+                  break;
                 Inc(Progress, NativeInt(Inp.Size));
               end;
               Res1 := Oup.Pos;
@@ -931,16 +946,31 @@ begin
     if Result or (StreamInfo^.Status >= TStreamStatus.Predicted) then
       break;
   end;
-  if Result and OPTIMISE_DEC and (StreamInfo^.Status <> TStreamStatus.Database)
-    and (GetBits(StreamInfo^.Option, 8, 1) = 0) then
+  // 0.9.9af: -o may leave a level that was not asked for (-mzstd:l3 -o), and
+  // the next copy of the stream found it in the database but not in the list:
+  // nothing was compressed, and a patch was made against what Buffer had
+  if not Tried and (StreamInfo^.Status = TStreamStatus.Database) and
+    (GetBits(StreamInfo^.Option, 31, 1) = 0) then
   begin
+    I := GetBits(StreamInfo^.Option, 3, 5);
+    Tried := True;
+    Result := True;
+    Funcs^.LogProcess(ZSTDCodecs[X], PChar('l' + I.ToString),
+      StreamInfo^.OldSize, StreamInfo^.NewSize, StreamInfo^.OldSize, True);
+  end;
+  if Result and OPTIMISE_DEC and (StreamInfo^.Status <> TStreamStatus.Database)
+    and (GetBits(StreamInfo^.Option, 8, 1) = 0) and
+    (GetBits(StreamInfo^.Option, 14, 13) = 0) then
+  begin
+    // 0.9.9af: tried as decode will make it (it was with zstd's defaults)
     A := Pred(I);
     for B := A downto 1 do
     begin
       if not Assigned(cctx[Instance]) then
         cctx[Instance] := ZSTD_createCCtx;
-      Res1 := ZSTD_compressCCtx(cctx[Instance], Buffer, StreamInfo^.NewSize,
-        NewInput, StreamInfo^.NewSize, B);
+      Res1 := ZOnePass(cctx[Instance], StreamInfo^.Option,
+        StreamInfo^.Resource, B, NewInput, StreamInfo^.NewSize, Buffer,
+        StreamInfo^.NewSize);
       if (Res1 = StreamInfo^.OldSize) and CompareMem(OldInput, Buffer,
         StreamInfo^.OldSize) then
         I := B
@@ -948,7 +978,7 @@ begin
         break;
     end;
   end
-  else if (Result = False) and (PATCH_ALL or
+  else if (Result = False) and Tried and (PATCH_ALL or
     (StreamInfo^.Status >= TStreamStatus.Predicted)
     or (SOList[Instance][X].Count = 1)) and (DIFF_TOLERANCE > 0) then
   begin
@@ -983,6 +1013,7 @@ var
   Progress: NativeInt;
   EndOp: ZSTD_EndDirective;
   Rem: size_t;
+  Bad: Boolean;
 begin
   Result := False;
   X := GetBits(StreamInfo.Option, 0, 3);
@@ -1041,8 +1072,12 @@ begin
                 Rem := ZSTD_compressStream2(cctx[Instance], @Oup, @Inp, EndOp)
               else
                 Rem := ZSTD_compress_generic(cctx[Instance], @Oup, @Inp, EndOp);
-            until (Inp.Pos >= Inp.Size) and
-              ((EndOp <> ZSTD_e_end) or (Rem = 0));
+              Bad := (ZSTD_isError(Rem) <> 0) or ((Oup.Pos >= Oup.Size) and
+                ((Inp.Pos < Inp.Size) or (Rem > 0)));
+            until Bad or ((Inp.Pos >= Inp.Size) and
+              ((EndOp <> ZSTD_e_end) or (Rem = 0)));
+            if Bad then
+              break;
             Inc(Progress, NativeInt(Inp.Size));
           end;
           Res1 := Oup.Pos;
