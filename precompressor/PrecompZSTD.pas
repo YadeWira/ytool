@@ -437,7 +437,8 @@ begin
   // and zstd then refuses the parameters below: this stream was tried with the
   // ones of the last, matched by chance, and decode made other bytes
   if Assigned(ZSTD_CCtx_reset) then
-    ZSTD_CCtx_reset(Ctx, ZSTD_reset_session_only);
+    // (and the parameters: a window zstd refuses, w8, left the last one's)
+    ZSTD_CCtx_reset(Ctx, ZSTD_reset_session_and_parameters);
   ZSTD_CCtx_setParameter(Ctx, ZSTD_c_compressionLevel, Level);
   ZSTD_CCtx_setParameter(Ctx, ZSTD_c_windowLog, GetBits(Option, 9, 5));
   ZSTD_CCtx_setParameter(Ctx, ZSTD_c_checksumFlag, GetBits(Option, 27, 1));
@@ -890,6 +891,9 @@ begin
               // DESPUES. Antes esta rama no recibia el flag de checksum ni el
               // de tamaño -- solo se seteaban en la rama de una-pasada -- asi
               // que el streaming nunca podia reproducir un frame del CLI.
+              if Assigned(ZSTD_CCtx_reset) then
+                ZSTD_CCtx_reset(cctx[Instance],
+                  ZSTD_reset_session_and_parameters);
               ZSTD_initCStream(cctx[Instance],
                 IfThen(GetBits(StreamInfo^.Option, 8, 1) = 0, I, -I));
               ZSTD_CCtx_setParameter(cctx[Instance], ZSTD_c_checksumFlag,
@@ -1046,6 +1050,8 @@ begin
           // la receta nueva y Restore la vieja, Process aceptaba un candidato
           // que Restore no podia reconstruir -- medido, 1/1 en el scan y
           // round-trip roto. Cualquier cambio de un lado va del otro.
+          if Assigned(ZSTD_CCtx_reset) then
+            ZSTD_CCtx_reset(cctx[Instance], ZSTD_reset_session_and_parameters);
           ZSTD_initCStream(cctx[Instance],
             IfThen(GetBits(StreamInfo.Option, 8, 1) = 0,
             GetBits(StreamInfo.Option, 3, 5),

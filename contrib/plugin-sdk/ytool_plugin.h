@@ -118,6 +118,7 @@ typedef struct {
   bool (YT_CALL *Encrypt)(const char *Codec, void *InBuff, int32_t InSize, void *KeyBuff, int32_t KeySize);
   bool (YT_CALL *Decrypt)(const char *Codec, void *InBuff, int32_t InSize, void *KeyBuff, int32_t KeySize);
   bool (YT_CALL *Hash)(const char *Codec, void *InBuff, int32_t InSize, void *HashBuff, int32_t HashSize);
+  /* the size of the patch, or 0: it did not fit in PatchSize, or failed */
   int32_t (YT_CALL *EncodePatch)(void *OldBuff, int32_t OldSize, void *NewBuff, int32_t NewSize,
                                  void *PatchBuff, int32_t PatchSize);                /* 10 */
   int32_t (YT_CALL *DecodePatch)(void *PatchBuff, int32_t PatchSize, void *OldBuff, int32_t OldSize,

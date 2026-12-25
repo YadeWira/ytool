@@ -425,7 +425,8 @@ begin
   else if SameText(Codec, 'lz4hc') or SameText(Codec, 'lz4f') then
   begin
     Lo := 0;
-    Hi := 12;
+    // (13 to 15 are 12 for lz4, and fit in the .ytp)
+    Hi := 15;
   end
   else if (IndexText(Codec, ['lzo1x', 'lzna', 'kraken', 'mermaid', 'selkie',
     'hydra', 'leviathan']) >= 0) then
@@ -435,8 +436,8 @@ begin
   end
   else if SameText(Codec, 'zlib') then
   begin
-    // (level and memory level: l68)
-    Lo := 0;
+    // (level and memory level, each 1..9: l68)
+    Lo := 11;
     Hi := 99;
   end
   else
@@ -550,8 +551,15 @@ begin
             // 0.9.9s: a level out of the codec's range went on silently
             // (-mppa:l9 ran as l5, testillo): said and skipped now
             if OkValue and (LowerCase(Opts[I][1]) = 'l') and
-              LevelRange(Opts[0], Lo, Hi) and ((N < Lo) or (N > Hi)) then
+              LevelRange(Opts[0], Lo, Hi) and ((N < Lo) or (N > Hi) or
+              (SameText(Opts[0], 'zlib') and (N mod 10 = 0))) then
             begin
+              if SameText(Opts[0], 'zlib') then
+              begin
+                WriteLine(Format('warning: zlib: l%d is not a level and a ' +
+                  'memory level, 1 to 9 each, as l68; skipped', [N]));
+                continue;
+              end;
               WriteLine(Format('warning: %s: level %d is out of %d..%d, ' +
                 'skipped', [Opts[0], N, Lo, Hi]));
               continue;
@@ -1543,7 +1551,11 @@ type
     MemStream: TArray<TMemoryStream>;
     DataStore: TDataStore;
     MemOutput1, MemOutput2, MemOutput3: TArray<TMemoryStreamEx>;
-    CurPos1, CurPos2: TArray<Int64>;
+    // 0.9.9af: what the codecs' Process give (patches, preflate's data). It
+    // went to MemOutput1, whose streams other threads read: when it grew,
+    // they read freed memory. Under ThreadSync, for EncData reads it too.
+    MemPatch: TArray<TMemoryStreamEx>;
+    CurPos1, CurPos2, CurPosP: TArray<Int64>;
     CurTransfer: TArray<String>;
     InfoStore1: TArray<TListEx<TEncodeSI>>;
     InfoStore2: TArray<TArray<TListEx<TFutureSI>>>;
@@ -1567,6 +1579,8 @@ var
   Tasks: TArray<TTask>;
   CurCodec: TArray<Byte>;
   CurDepth: TArray<Integer>;
+  // in a codec's Process: PrecompOutput1 writes to MemPatch
+  InProcess: TArray<Boolean>;
   // Verificacion del stream restaurado contra el digest del header. Se hace
   // incremental porque en el camino no-MT los bytes se escriben directo al
   // stream de salida y nunca quedan en un buffer contiguo que se pueda hashear
@@ -1917,6 +1931,19 @@ procedure PrecompOutput1(Instance: Integer; const Buffer: Pointer;
 begin
   with ComVars1[CurDepth[Instance]] do
   begin
+    if InProcess[Instance] then
+    begin
+      ThreadSync[Instance].Acquire;
+      try
+        if Assigned(Buffer) and (Size >= 0) then
+          MemPatch[Instance].WriteBuffer(Buffer^, Size)
+        else
+          MemPatch[Instance].Position := CurPosP[Instance];
+      finally
+        ThreadSync[Instance].Release;
+      end;
+      exit;
+    end;
     if Assigned(Buffer) and (Size >= 0) then
       MemOutput1[Instance].WriteBuffer(Buffer^, Size)
     else
@@ -2137,6 +2164,12 @@ function PrecompStorage(Instance: Integer; Size: PInteger): Pointer;
 begin
   with ComVars1[CurDepth[Instance]] do
   begin
+    if InProcess[Instance] then
+    begin
+      Size^ := MemPatch[Instance].Position - CurPosP[Instance];
+      Result := PByte(MemPatch[Instance].Memory) + CurPosP[Instance];
+      exit;
+    end;
     Size^ := MemOutput1[Instance].Position - CurPos1[Instance];
     Result := PByte(MemOutput1[Instance].Memory) + CurPos1[Instance];
   end;
@@ -2572,10 +2605,11 @@ begin
           exit;
         end;
     end;
-    CurPos1[Index] := MemOutput1[Index].Position;
+    CurPosP[Index] := MemPatch[Index].Position;
     CurCodec[Index] := SI2.Codec;
     CurDepth[Index] := Depth;
     CompLabel := '';
+    InProcess[Index] := True;
     try
       if NOVERIFY and not(SI2.Codec in [5]) then
         Result := True
@@ -2588,6 +2622,7 @@ begin
       on E: Exception do
         Result := False;
     end;
+    InProcess[Index] := False;
     LValid := False;
     if (Result = False) and (REASSIGN <> '') and (Reassigned = False) then
     begin
@@ -2626,7 +2661,7 @@ begin
     CurTransfer[Index] := '';
     if LValid then
     begin
-      MemOutput1[Index].Position := CurPos1[Index];
+      MemPatch[Index].Position := CurPosP[Index];
       // 0.9.1: the retry is marked Reassigned=True unconditionally (previously it was
       // REASSIGN<>'', which did not cover the transfer-without-REASSIGN case). We only get
       // here if a fallback was armed (LValid), so the next attempt must not re-fallback.
@@ -2674,8 +2709,8 @@ begin
       SI2.Resource := SI1.Resource;
       SI2.Option := SI1.Option;
       SI2.Status := TStreamStatus.Success;
-      SI2.ExtPosition := CurPos1[Index];
-      SI2.ExtSize := MemOutput1[Index].Position - CurPos1[Index];
+      SI2.ExtPosition := CurPosP[Index];
+      SI2.ExtSize := MemPatch[Index].Position - CurPosP[Index];
       SI2.ExtThread := Index;
       InfoStore1[ThreadIndex][StreamIndex] := SI2;
       CurPos2[Index] := MemOutput2[Index].Position;
@@ -2688,7 +2723,7 @@ begin
           Load(Index, PByte(MemOutput1[ThreadIndex].Memory) + SI2.StorePosition,
             SI2.NewSize);
           Load(Index, @SI2.ExtSize, SI2.ExtSize.Size);
-          Load(Index, PByte(MemOutput1[Index].Memory) + SI2.ExtPosition,
+          Load(Index, PByte(MemPatch[Index].Memory) + SI2.ExtPosition,
             SI2.ExtSize);
         end;
         ComVars1[Succ(Depth)].InfoStore2[Index, 0].Count := 0;
@@ -2730,7 +2765,7 @@ begin
       end;
     end
     else
-      MemOutput1[Index].Position := CurPos1[Index];
+      MemPatch[Index].Position := CurPosP[Index];
   end;
 end;
 
@@ -2989,6 +3024,7 @@ begin
   SpareThreadBack := EncSpareThreadBack;
   SetLength(CurCodec, Options^.Threads);
   SetLength(CurDepth, Options^.Threads);
+  SetLength(InProcess, Options^.Threads);
   SetLength(ThrIdx, Options^.Threads);
   SetLength(WorkStream, Options^.Threads);
   SetLength(WorkLastSize, Options^.Threads);
@@ -3032,6 +3068,8 @@ begin
       SetLength(MemOutput3, Options^.Threads);
       SetLength(CurPos1, Options^.Threads);
       SetLength(CurPos2, Options^.Threads);
+      SetLength(MemPatch, Options^.Threads);
+      SetLength(CurPosP, Options^.Threads);
       SetLength(CurTransfer, Options^.Threads);
       if Options^.LowMem and (J = 0) then
         I := 1
@@ -3052,6 +3090,8 @@ begin
         MemOutput1[I] := TMemoryStreamEx.Create;
         MemOutput2[I] := TMemoryStreamEx.Create;
         MemOutput3[I] := TMemoryStreamEx.Create;
+        MemPatch[I] := TMemoryStreamEx.Create;
+        MemPatch[I].Step := $100000;
       end;
       for I := Low(InfoStore1) to High(InfoStore1) do
       begin
@@ -3228,6 +3268,7 @@ begin
         MemOutput1[I].Free;
         MemOutput2[I].Free;
         MemOutput3[I].Free;
+        MemPatch[I].Free;
         if (J = 0) and (I > 0) then
           continue;
         MemStream[I].Free;
@@ -4004,6 +4045,8 @@ begin
           ThrIdx[I] := 0;
         MemOutput1[I].Position := 0;
         MemOutput2[I].Position := 0;
+        MemPatch[I].Position := 0;
+        CurPosP[I] := 0;
         CurPos1[I] := 0;
         CurPos2[I] := 0;
         CurTransfer[I] := '';
@@ -4200,9 +4243,15 @@ begin
                 Inc(EncInfo.InflSize, StreamInfo.NewSize);
               if StreamInfo.ExtSize > 0 then
               begin
-                TempOutput.WriteBuffer
-                  ((PByte(MemOutput1[StreamInfo.ExtThread].Memory) +
-                  StreamInfo.ExtPosition)^, StreamInfo.ExtSize);
+                // (that thread may still be adding to it)
+                ThreadSync[StreamInfo.ExtThread].Acquire;
+                try
+                  TempOutput.WriteBuffer
+                    ((PByte(MemPatch[StreamInfo.ExtThread].Memory) +
+                    StreamInfo.ExtPosition)^, StreamInfo.ExtSize);
+                finally
+                  ThreadSync[StreamInfo.ExtThread].Release;
+                end;
                 TempOutput.WriteBuffer(StreamInfo.ExtSize,
                   StreamInfo.ExtSize.Size);
                 if Depth = 0 then

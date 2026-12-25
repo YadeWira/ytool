@@ -226,6 +226,8 @@ begin
     if (CompareText(S, LZ4Codecs[LZ4_CODEC]) = 0) and LZ4DLL.DLLLoaded then
     begin
       SetBits(Option^, LZ4_CODEC, 0, 3);
+      // 0.9.9af: its one level; with 0 (lz4:a5 in an .ini) it was never tried
+      SetBits(Option^, 1, 3, 4);
       SetBits(Option^, LAcceleration, 7, 7);
       SetBits(Option^, LBlockSize1, 15, 13);
       if Funcs^.GetParam(Command, I, 'a') <> '' then
@@ -733,6 +735,9 @@ begin
       LZ4Brute(Instance, OldInput, NewInput, StreamInfo, Buffer, Y);
     exit;
   end;
+  // 0.9.9af: 0 = nothing compressed (its level is not in the list), so no
+  // patch: it was made against the stream before
+  Res1 := 0;
   SOList[Instance][X].Index := 0;
   while SOList[Instance][X].Get(I) >= 0 do
   begin

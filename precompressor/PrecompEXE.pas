@@ -453,6 +453,14 @@ begin
   Inc(CodecSize[Instance], Size);
 end;
 
+// 0.9.9af: which codec an Option is of, whatever its bit 31 (a patched stream).
+// GetBits(Option, 0, 31) kept the sign, so a stream with a patch found none
+// and decode crashed.
+function ExeID(Option: Integer): Integer; inline;
+begin
+  Result := Option and $7FFFFFFF;
+end;
+
 function ExeEncode(Index, Instance: Integer; Input: Pointer;
   StreamInfo: PStrInfo2; Output: _PrecompOutput; Funcs: PPrecompFuncs): Boolean;
 var
@@ -719,7 +727,7 @@ begin
   X := -1;
   for I := Low(CodecExe) to High(CodecExe) do
   begin
-    if GetBits(CodecExe[I].ID, 0, 31) = GetBits(StreamInfo^.Option, 0, 31) then
+    if ExeID(CodecExe[I].ID) = ExeID(StreamInfo^.Option) then
     begin
       X := I;
       break;
@@ -744,12 +752,14 @@ begin
   X := -1;
   for I := Low(CodecExe) to High(CodecExe) do
   begin
-    if GetBits(CodecExe[I].ID, 0, 31) = GetBits(StreamInfo^.Option, 0, 31) then
+    if ExeID(CodecExe[I].ID) = ExeID(StreamInfo^.Option) then
     begin
       X := I;
       break;
     end;
   end;
+  if X < 0 then
+    exit(False);
   if ExeDecode(X, Instance, NewInput, StreamInfo, nil, Funcs) then
   begin
     Buffer := Funcs^.Allocator(Instance, CodecSize[Instance]);
@@ -795,12 +805,14 @@ begin
   X := -1;
   for I := Low(CodecExe) to High(CodecExe) do
   begin
-    if GetBits(CodecExe[I].ID, 0, 31) = GetBits(StreamInfo.Option, 0, 31) then
+    if ExeID(CodecExe[I].ID) = ExeID(StreamInfo.Option) then
     begin
       X := I;
       break;
     end;
   end;
+  if X < 0 then
+    exit;
   SI.OldSize := StreamInfo.OldSize;
   SI.NewSize := StreamInfo.NewSize;
   SI.Resource := StreamInfo.Resource;

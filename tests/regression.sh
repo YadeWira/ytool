@@ -1818,6 +1818,37 @@ PYEOF
       cmp -s "$AF/tiny.bin" "$AF/o" || { ok=0; echo "   parche muy chico: $o"; }
     done
   fi
+  # un codec de programa cuyo stream necesita parche: decode se caia (y la segunda copia se perdia)
+  if gcc -O2 tests/helpers/rle.c -o "$AF/rle" 2>/dev/null; then
+    mkdir -p "$AF/pl"; mv "$AF/rle" "$AF/pl/"
+    printf '[Stream1]\nName=toy\nCodec=toyx\nBigEndian=0\nSignature=0x31594F54\nStructure=Signature(4),CSize(4),DSize(4),Stream\nCompressedSize=CSize\nDecompressedSize=DSize\n' > "$AF/pl/toy.ini"
+    printf '[toyx]\nEncode=rle d <stdin> <stdout>\nDecode=rle c <stdin> <stdout>\n' > "$AF/pl/$(basename "$XTOOL" .exe).ini"
+    python3 -c "
+import random,struct; r=random.Random(3); c=b''; n=0
+for i in range(3000):
+    k=r.randrange(2,200); b=r.randrange(256); n+=k
+    c+=bytes([k,b]) if i!=1500 else bytes([1,b,k-1,b])
+open('$AF/toy.bin','wb').write((b'TOY1'+struct.pack('<ii',len(c),n)+c+b'xx')*2)"
+    "$XTOOL" precomp -t1 -bd"$(cd "$AF/pl" && pwd)" -mtoy "$AF/toy.bin" "$AF/b.ytp" >"$AF/l" 2>&1; "$XTOOL" decode -bd"$(cd "$AF/pl" && pwd)" "$AF/b.ytp" "$AF/o" >/dev/null 2>&1
+    { cmp -s "$AF/toy.bin" "$AF/o" && grep "Streams: 2 / 2" "$AF/l" >/dev/null; } || { ok=0; echo "   codec de programa con parche"; }
+  fi
+  # los parches de un hilo movian la memoria que leian otros: se perdian streams
+  if command -v zstd >/dev/null; then
+    python3 - "$AF/race.bin" <<'PYEOF'
+import random,subprocess,sys
+r=random.Random(11); T=33554432-3000; out=b''; W=[r.randbytes(r.randrange(2,9)) for _ in range(4000)]; base=b''.join(r.choice(W) for _ in range(900000)); n=0
+while n<T-1000:
+    k=min(r.choice([300000,1000000,3000000]),T-n); n+=k; o=r.randrange(len(base)-k//2-9)
+    out+=subprocess.run(['zstd','-q','-c','-5','--no-check','--stream-size=%d'%k],input=(r.randbytes(k//2)+base[o:o+k-k//2]),stdout=-1,check=True).stdout
+open(sys.argv[1],'wb').write(out)
+PYEOF
+    for t in 1 5 5 5; do
+      "$XTOOL" precomp -mzstd:l3 -df100mb -c64mb -t$t "$AF/race.bin" "$AF/b.ytp" >"$AF/l" 2>&1; "$XTOOL" decode "$AF/b.ytp" "$AF/o" >/dev/null 2>&1
+      cmp -s "$AF/race.bin" "$AF/o" || { ok=0; echo "   parches con -t$t: no decodifica"; }
+      tr '\r' '\n' < "$AF/l" | grep -oE "Streams: [0-9]+ / [0-9]+" | tail -1 >> "$AF/race.st"
+    done
+    [ "$(sort -u "$AF/race.st" | wc -l)" = 1 ] || { ok=0; echo "   parches: streams distintos segun los hilos"; }
+  fi
   # una carpeta como salida de precomp: acababa con 0 sin escribir nada
   "$XTOOL" execute tests/smoke-windows.cmd "$AF/dir" cat {stdin} {stdout} >/dev/null 2>&1 && { ok=0; echo "   salida carpeta (execute)"; }
   "$XTOOL" precomp -mzlib tests/smoke-windows.cmd "$AF/dir" >/dev/null 2>&1 && { ok=0; echo "   salida carpeta"; }

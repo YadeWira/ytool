@@ -1313,7 +1313,7 @@ begin
   // the most on 32 bits)
   ZSTDLib.ZSTD_DCtx_setParameter(Ctx,
     ZSTDLib.ZSTD_dParameter.ZSTD_d_windowLogMax,
-    IfThen(OldSize < 512, 30, highbit64(OldSize) + 1));
+    IfThen(OldSize < 512, 30, Integer(highbit64(OldSize) + 1)));
   ZSTDLib.ZSTD_DCtx_refPrefix(Ctx, OldBuff, OldSize);
   while Inp.Pos < Inp.Size do
   begin

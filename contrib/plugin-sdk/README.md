@@ -90,16 +90,18 @@ reads it: `ytool.ini` for `ytool`, `ytool-plugins.ini` for `ytool-plugins`.
 
 ```ini
 [toyx]
-Encode=rle c <stdin> <stdout>
-Decode=rle d <stdin> <stdout>
+Encode=rle d <stdin> <stdout>
+Decode=rle c <stdin> <stdout>
 ```
 
+- `Encode=` runs in `precomp` and unpacks the stream; `Decode=` runs in
+  `decode` and packs it again (also in `precomp`, to check it).
 - `<stdin>` / `<stdout>`: the data goes through pipes.
 - `[filein]` / `[fileout]`: through temporary files whose names are passed.
 - `<library>`: one process is started and kept running; for each stream ytool
   writes `int32 insize, int32 outsize, insize bytes` to its stdin, and it
   answers `int32 size, size bytes` on stdout (a size of 0 or less: failed). Much
-  faster for many small streams. `rle L c <library>` in the example.
+  faster for many small streams. `rle L d <library>` and `rle L c <library>` in the example.
 
 The section is used only if the program in `Decode=` is in the plugin folder;
 if it is missing, `-m` says so.

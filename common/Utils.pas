@@ -162,6 +162,7 @@ type
     FSize, FPosition: NativeInt;
     FCanAccess: Boolean;
     FAccessCount: Integer;
+    FStep: NativeInt;
   public
     constructor Create(AOwnMemory: Boolean = True; const AMemory: Pointer = nil;
       AMaxSize: NativeInt = 0); overload;
@@ -176,6 +177,8 @@ type
     procedure Update(const AMemory: Pointer = nil; AMaxSize: NativeInt = 0);
     function Enter: Boolean;
     procedure Leave;
+    // 0: grows by 32 MB. Otherwise by a quarter, in multiples of Step.
+    property Step: NativeInt read FStep write FStep;
   end;
 
   TMemoryStreamEx2 = class(TMemoryStream)
@@ -1487,6 +1490,19 @@ var
 begin
   Result := 0;
   LCount := Count;
+  if FOwnMemory and (FStep > 0) and (FPosition + LCount > FMaxSize) then
+  begin
+    LSize := FPosition + LCount;
+    LSize := ((LSize + LSize div 4) div FStep + 1) * FStep;
+    if FMaxSize = 0 then
+      FMemory := GetMemory(LSize)
+    else
+      FMemory := ReallocMemory(FMemory, LSize);
+    if FMemory = nil then
+      raise EOutOfMemory.Create('out of memory');
+    FMaxSize := LSize;
+    SetPointer(FMemory, FMaxSize);
+  end;
   if FOwnMemory and (FPosition + LCount > FMaxSize) then
   begin
     FCanAccess := False;
@@ -4995,6 +5011,9 @@ var
   Oup: ZSTD_outBuffer;
   Res: NativeInt;
 begin
+  Result := 0;
+  if (OldSize <= 0) or (NewSize <= 0) then
+    exit;
   Ctx := ZSTD_createCCtx;
   try
     Oup.dst := PatchBuff;
@@ -5005,20 +5024,19 @@ begin
     Inp.Pos := 0;
     ZSTD_initCStream(Ctx, 1);
     ZSTD_CCtx_setParameter(Ctx, ZSTD_cParameter.ZSTD_c_windowLog,
-      highbit64(NewSize) + 1);
+      Max(10, highbit64(NewSize) + 1));
     ZSTD_CCtx_setParameter(Ctx,
       ZSTD_cParameter.ZSTD_c_enableLongDistanceMatching, 1);
     ZSTD_CCtx_refPrefix(Ctx, NewBuff, NewSize);
     while Inp.Pos < Inp.Size do
     begin
       Res := ZSTD_compressStream(Ctx, Oup, Inp);
-      if Res < 0 then
-        exit(0)
-      else
-        break;
+      if (Res < 0) or (Oup.Pos >= Oup.Size) then
+        exit(0);
     end;
-    ZSTD_flushStream(Ctx, Oup);
-    ZSTD_endStream(Ctx, Oup);
+    // 0.9.9af: 0 when the patch does not fit; it gave a cut one as good
+    if (ZSTD_flushStream(Ctx, Oup) <> 0) or (ZSTD_endStream(Ctx, Oup) <> 0) then
+      exit(0);
     Result := Oup.Pos;
   finally
     ZSTD_freeCCtx(Ctx);
@@ -5041,6 +5059,10 @@ begin
     Inp.Size := PatchSize;
     Inp.Pos := 0;
     ZSTD_initDStream(Ctx);
+    // 0.9.9af: zstd's own limit is 27, and against 128 MB or more EncodePatch
+    // goes over it (30 is the most on 32 bits)
+    ZSTD_DCtx_setParameter(Ctx, ZSTD_dParameter.ZSTD_d_windowLogMax,
+      {$IFDEF CPU64}31{$ELSE}30{$ENDIF});
     ZSTD_DCtx_refPrefix(Ctx, OldBuff, OldSize);
     while Inp.Pos < Inp.Size do
     begin
