@@ -26,7 +26,7 @@ unit GuiMain;
 interface
 
 uses
-  Classes, SysUtils, Forms, Controls, StdCtrls, ExtCtrls, Dialogs,
+  Classes, SysUtils, DirUtils, Forms, Controls, StdCtrls, ExtCtrls, Dialogs,
   Graphics, Clipbrd, Process, LCLType, IniFiles, GuiLang, GuiTheme;
 
 type

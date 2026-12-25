@@ -12,7 +12,7 @@ uses
 {$ELSE}
   Process,
 {$ENDIF}
-  SysUtils, Classes, StrUtils,
+  SysUtils, DirUtils, Classes, StrUtils,
   Types, Math, IOUtils, IniFiles;
 
 const

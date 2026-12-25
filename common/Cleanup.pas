@@ -23,7 +23,7 @@ uses
 {$IFDEF UNIX}
   BaseUnix, Unix,
 {$ENDIF}
-  SysUtils, Classes, SyncObjs;
+  SysUtils, DirUtils, Classes, SyncObjs;
 
 const
   CANCEL_EXITCODE = 130;

@@ -13,7 +13,7 @@ uses
 {$IFDEF UNIX}
   BaseUnix, Unix, Process,
 {$ENDIF}
-  SysUtils, Classes, SyncObjs, Math, Types,
+  SysUtils, DirUtils, Classes, SyncObjs, Math, Types,
   StrUtils, IniFiles, IOUtils,
   RTLConsts, TypInfo, Character, SysConst,
   Generics.Defaults, Generics.Collections;
@@ -1906,6 +1906,8 @@ var
   LCount: Integer;
 {$IFDEF UNIX}
   Seen: array of record Dev, Ino: UInt64; end;
+{$ELSE}
+  Seen: array of String;
 {$ENDIF}
 
   procedure Add(const P, N: String);
@@ -1931,6 +1933,8 @@ var
     Name: String;
 {$ELSE}
     SR: TSearchRec;
+    I, Mark: Integer;
+    Loop: Boolean;
 {$ENDIF}
   begin
     if Depth > MaxFolderDepth then
@@ -1944,6 +1948,10 @@ var
       Seen[Mark].Dev := St.st_dev;
       Seen[Mark].Ino := St.st_ino;
     end;
+{$ELSE}
+    Mark := Length(Seen);
+    SetLength(Seen, Mark + 1);
+    Seen[Mark] := Dir;
 {$ENDIF}
     Entries := 0;
 {$IFDEF UNIX}
@@ -1999,7 +2007,16 @@ var
           Inc(Entries);
           Full := Dir + SR.Name;
           if (SR.Attr and faDirectory) <> 0 then
-            Walk(Full + PathDelim, Rel + SR.Name + PathDelim, Succ(Depth))
+          begin
+            Loop := False;
+            if (SR.Attr and FILE_ATTRIBUTE_REPARSE_POINT) <> 0 then
+              for I := 0 to High(Seen) do
+                Loop := Loop or SameFolder(Full + PathDelim, Seen[I]);
+            if Loop then
+              DirWarn('a link to a folder above it', Full)
+            else
+              Walk(Full + PathDelim, Rel + SR.Name + PathDelim, Succ(Depth));
+          end
           else
             Add(Full, Rel + SR.Name);
         until FindNext(SR) <> 0;
@@ -2010,9 +2027,7 @@ var
 {$ENDIF}
     if (Entries = 0) and (Rel <> '') then
       Add('', Rel);
-{$IFDEF UNIX}
     SetLength(Seen, Mark);
-{$ENDIF}
   end;
 
   // merge sort by name (CompareStr: byte order, the same on every system)
@@ -2294,10 +2309,10 @@ begin
   if DirectoryExists(D) then
     exit;
 {$IFDEF MSWINDOWS}
-  if Length(D) >= 248 then
+  if Length(UnicodeString(D)) >= 248 then
     raise EWriteError.CreateFmt('cannot create the folder %s: its path has ' +
       '%d characters, more than Windows allows here (248); decode to a ' +
-      'shorter folder, such as C:\x', [D, Length(D)]);
+      'shorter folder, such as C:\x', [D, Length(UnicodeString(D))]);
 {$ENDIF}
   MakeFolder(ExtractFilePath(D));
   if FileExists(D) then
@@ -2323,10 +2338,10 @@ var
 {$ENDIF}
 begin
 {$IFDEF MSWINDOWS}
-  if Length(FileName) >= 260 then
+  if Length(UnicodeString(FileName)) >= 260 then
     raise EWriteError.CreateFmt('cannot create %s: its path has %d ' +
       'characters, more than Windows allows here (259); decode to a shorter ' +
-      'folder, such as C:\x', [FileName, Length(FileName)]);
+      'folder, such as C:\x', [FileName, Length(UnicodeString(FileName))]);
   N := ExtractFileName(FileName);
   for C in N do
     if (C in ['<', '>', '"', '|', '?', '*']) or (Ord(C) < 32) then

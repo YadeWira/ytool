@@ -11,7 +11,7 @@ interface
 
 uses
   Utils, LibImport, CliUI,
-  SysUtils, Classes, StrUtils, Math, Process, IOUtils;
+  SysUtils, DirUtils, Classes, StrUtils, Math, Process, IOUtils;
 
 procedure RunPluginTest(const Plugin, Sample: String;
   const Flags: TArray<String>);

@@ -40,6 +40,7 @@ uses
 {$ENDIF}
   StdErrGuard in 'common\StdErrGuard.pas', // a closed stderr becomes the null device (FreeArc)
   SysUtils,
+  DirUtils in 'compat\DirUtils.pas',
   WinArgs in 'compat\WinArgs.pas', // ParamStr keeps accents and ñ on Windows (0.9.9n)
   StrUtils,
   Classes,
@@ -361,11 +362,14 @@ begin
       if FileExists(FPath) and not DirectoryExists(FPath) then
         raise Exception.CreateFmt('this .ytp holds a folder: give a folder as ' +
           'the output (%s is a file)', [FPath]);
-      // 0.9.9k: a folder this decode makes goes with a cancel (when empty)
       if not DirectoryExists(FPath) then
+      begin
+        if not ForceDirectories(FPath) then
+          raise EFCreateError.CreateFmt('cannot make the folder %s', [FPath]);
+        // 0.9.9k: a folder this decode makes goes with a cancel (when empty);
+        // only once made: what was there may be a link to a missing folder
         CleanupAddOutput(IncludeTrailingPathDelimiter(ExpandFileName(FPath)));
-      if not DirectoryExists(FPath) and not ForceDirectories(FPath) then
-        raise EFCreateError.CreateFmt('cannot make the folder %s', [FPath]);
+      end;
       FReal := TDirOutputStream.Create(FPath);
       DecodeMade := FPath;
     end

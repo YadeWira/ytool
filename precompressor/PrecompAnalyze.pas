@@ -18,7 +18,7 @@ interface
 uses
   WinArgs, // ParamStr keeps accents and ñ on Windows (0.9.9n)
   Utils, Cleanup, CliUI, PrecompHelp,
-  SysUtils, Classes, Process, Math, StrUtils;
+  SysUtils, DirUtils, Classes, Process, Math, StrUtils;
 
 procedure PrintHelp;
 procedure RunAnalyze(const InputPath: String; const Flags: TArray<String>);

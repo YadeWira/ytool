@@ -14,7 +14,7 @@ uses
 {$IFDEF MSWINDOWS}
   Windows, ShlObj,
 {$ENDIF}
-  SysUtils, Classes, SyncObjs, Math, Types,
+  SysUtils, DirUtils, Classes, SyncObjs, Math, Types,
   StrUtils, RTLConsts, TimeSpan, Diagnostics,
   Generics.Defaults, Generics.Collections, Character;
 
@@ -3246,7 +3246,13 @@ begin
       // 0.9.9k: next to the output (what srep or OSREP keeps there can be
       // large), and in Cleanup's list
       SrepDirName := ExcludeTrailingPathDelimiter(CleanupTempName('srep', True));
-      ForceDirectories(SrepDirName);
+      if not ForceDirectories(SrepDirName) then
+      begin
+        Result := SrepDirName;
+        SrepDirName := '';
+        raise Exception.CreateFmt('cannot make the temporary folder %s',
+          [Result]);
+      end;
     end;
     Result := IncludeTrailingPathDelimiter(SrepDirName);
   finally

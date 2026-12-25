@@ -46,7 +46,7 @@ build() { # x64|x86
   run "$U/gui.log" $F -Mobjfpc -Sh -Sc -Si -Sm -O2 -WG -dLCL -dLCLwin32 "-Fu$LCL/lcl" "-Fu$LCL/lcl/forms" \
     "-Fu$LCL/lcl/widgetset" "-Fu$LCL/lcl/interfaces/win32" "-Fu$LCL/components/lazutils" \
     "-Fu$LCL/components/freetype" "-Fi$LCL/lcl/include" "-Fi$LCL/lcl/interfaces/win32" \
-    "-Fi$LCL/components/lazutils" "-FU$U/gui" "-o$PWD/$U/gui/ytool-gui.exe" gui/ytoolgui.lpr
+    "-Fi$LCL/components/lazutils" -Fucompat "-FU$U/gui" "-o$PWD/$U/gui/ytool-gui.exe" gui/ytoolgui.lpr
   cp "$U/full/ytool.exe" "$OUT/ytool$S.exe"; cp "$U/plugins/ytool.exe" "$OUT/ytool$S-plugins.exe"
   cp "$U/gui/ytool-gui.exe" "$OUT/ytool-gui$S.exe"; echo "OK: $a"
 }

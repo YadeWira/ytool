@@ -9,7 +9,7 @@ uses
 {$IFDEF MSWINDOWS}
   Windows, ShlObj,
 {$ENDIF}
-  SysUtils, Classes, SyncObjs, Math, Types,
+  SysUtils, DirUtils, Classes, SyncObjs, Math, Types,
   StrUtils, RTLConsts, TimeSpan, Diagnostics,
   IOUtils, Generics.Defaults, Generics.Collections;
 

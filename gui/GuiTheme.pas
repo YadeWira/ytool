@@ -18,7 +18,7 @@ unit GuiTheme;
 interface
 
 uses
-  Classes, SysUtils, Controls, Graphics, ExtCtrls, Forms, StdCtrls, LCLType, LCLIntf, Types;
+  Classes, SysUtils, DirUtils, Controls, Graphics, ExtCtrls, Forms, StdCtrls, LCLType, LCLIntf, Types;
 
 const
   // colours are $BBGGRR

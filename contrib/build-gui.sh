@@ -24,6 +24,6 @@ else
      -Fi"$LAZ/lcl/interfaces/gtk2" -Fi"$LAZ/components/lazutils")
 fi
 fpc -Mobjfpc -Sh -O2 "${U[@]}" -dLCL -dLCLgtk2 \
-  -FU.fpcout-gui -o"$OUT/ytool-gui" gui/ytoolgui.lpr > .fpcout-gui/fpc.log 2>&1 \
+  -Fucompat -FU.fpcout-gui -o"$OUT/ytool-gui" gui/ytoolgui.lpr > .fpcout-gui/fpc.log 2>&1 \
   || { grep -E 'Error|Fatal' .fpcout-gui/fpc.log >&2; exit 1; }
 echo "OK: $OUT/ytool-gui"
