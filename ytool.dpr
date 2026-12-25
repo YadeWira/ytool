@@ -34,6 +34,7 @@ uses
 {$ENDIF}
 {$IFDEF UNIX}
   cthreads, // pthread thread driver; must come first (TThread/TTask)
+  BaseUnix,
 {$ENDIF}
 {$IFDEF MSWINDOWS}
   Windows,
@@ -127,7 +128,8 @@ const
   CommandDecode = 'decode';
   CommandAnalyze = 'analyze';
   CommandPluginTest = 'plugin-test';
-  YTOOL_VERSION = '0.9.9af';
+  CommandInfo = 'info';
+  YTOOL_VERSION = '0.9.9ag';
 
 // 0.9.9d: a mistyped command ("analyce") printed the banner and exited 0
 // with nothing done. Known commands match by prefix, as before.
@@ -138,7 +140,7 @@ begin
     S.StartsWith(CommandErase, True) or S.StartsWith(CommandReplace, True) or
     S.StartsWith(CommandExtract, True) or S.StartsWith(CommandExecute, True) or
     S.StartsWith(CommandDecode, True) or S.StartsWith(CommandAnalyze, True) or
-    S.StartsWith(CommandPluginTest, True);
+    S.StartsWith(CommandPluginTest, True) or S.StartsWith(CommandInfo, True);
 end;
 
 function EditDistance(const A, B: String): Integer;
@@ -176,12 +178,15 @@ begin
     Known := 'mt'
   else if Cmd.StartsWith(CommandGenerate, True) then
     Known := 'cmt'
-  else if Cmd.StartsWith(CommandExtract, True) then
+  else if Cmd.StartsWith(CommandExtract, True) or
+    Cmd.StartsWith(CommandInfo, True) then
     Known := ''
   else
     Known := 'ct';
   for O in Opts do
-    if (Length(O) < 2) or (Pos(O[2], Known) = 0) then
+    // -cancel:<name>: any command (CancelName)
+    if not O.StartsWith('-cancel', False) and
+      ((Length(O) < 2) or (Pos(O[2], Known) = 0)) then
       WriteLine('warning: ' + O + ' is not an option of ' + LowerCase(Cmd) +
         ': ignored');
 end;
@@ -189,9 +194,9 @@ end;
 // the closest command within 2 edits, or ''
 function ClosestCommand(const S: String): String;
 const
-  Names: array [0 .. 9] of String = (CommandPrecomp, CommandDecode,
+  Names: array [0 .. 10] of String = (CommandPrecomp, CommandDecode,
     CommandAnalyze, CommandPluginTest, CommandGenerate, CommandFind, CommandErase, CommandReplace,
-    CommandExtract, CommandExecute);
+    CommandExtract, CommandExecute, CommandInfo);
 var
   I, D, Best: Integer;
 begin
@@ -227,6 +232,7 @@ begin
   HelpSection('Commands');
   Cmd(CommandPrecomp, 'find compressed streams and unpack them into a .ytp file');
   Cmd(CommandDecode, 'rebuild the original from a .ytp file, byte for byte');
+  Cmd(CommandInfo, 'say what a .ytp holds: its size once unpacked, its name');
   Cmd(CommandAnalyze, 'try each codec on a file and recommend a -m combination');
   Cmd(CommandPluginTest, 'check that a plugin gives a sample back byte for byte');
   Cmd(CommandGenerate, 'build a database of known streams, a codec for precomp');
@@ -266,6 +272,8 @@ begin
     PrecompMain.PrintHelp
   else if Name.StartsWith(CommandDecode, True) then
     PrecompHelp.DecodePrintHelp
+  else if Name.StartsWith(CommandInfo, True) then
+    PrecompHelp.InfoPrintHelp
   else if Name.StartsWith(CommandAnalyze, True) then
     PrecompAnalyze.PrintHelp
   else if Name.StartsWith(CommandPluginTest, True) then
@@ -427,26 +435,81 @@ begin
     Result := FReal.Seek(Offset, Origin);
 end;
 
+function IsPlainFile(H: THandle): Boolean;
+{$IFDEF UNIX}
+var
+  St: BaseUnix.stat;
+  B: Byte;
+begin
+  // a file of /proc or /sys says it is one, with a size (0, 4096) that is not
+  // its own: the last byte has to be there, and none after it
+  Result := (FpFStat(H, St) = 0) and FpS_ISREG(St.st_mode) and
+    ((St.st_size = 0) or (FpPRead(H, @B, 1, St.st_size - 1) = 1)) and
+    (FpPRead(H, @B, 1, St.st_size) = 0);
+{$ELSE}
+begin
+  Result := GetFileType(H) = FILE_TYPE_DISK;
+{$ENDIF}
+end;
+
 // Size of the input file and the stream to read its position from, for the
 // progress line. Nothing for stdin or a URL; for a folder, its total.
 procedure SetProgressInput(Stream: TStream);
 begin
   PrecompMain.UIInputTotal := 0;
+  PrecompMain.UIInputKnown := False;
   PrecompMain.UIInputStream := nil;
   if (Stream is TBufferedStream) and
     (TBufferedStream(Stream).Instance is TDirInputStream) then
+  begin
     PrecompMain.UIInputTotal := TDirInputStream(TBufferedStream(Stream).Instance)
-      .TotalSize
+      .TotalSize;
+    PrecompMain.UIInputKnown := True;
+  end
+  else if (Stream is TBufferedStream) and
+    (TBufferedStream(Stream).Instance is TVolumeReader) then
+  begin
+    PrecompMain.UIInputStream := TBufferedStream(Stream).Instance;
+    PrecompMain.UIInputTotal := PrecompMain.UIInputStream.Size;
+    PrecompMain.UIInputKnown := True;
+  end
   else if (Stream is TBufferedStream) and
     (TBufferedStream(Stream).Instance is TFileStream) then
   begin
     PrecompMain.UIInputStream := TBufferedStream(Stream).Instance;
     try
       PrecompMain.UIInputTotal := PrecompMain.UIInputStream.Size;
+      // not a FIFO, a device or a /proc file, whose size says nothing
+      PrecompMain.UIInputKnown := IsPlainFile(TFileStream(
+        PrecompMain.UIInputStream).Handle);
     except
       PrecompMain.UIInputTotal := 0;
     end;
   end;
+end;
+
+// -cancel:<name> among the options (0.9.9ag, Windows): setting the event
+// Local\ytool-cancel-<name> stops the run as Ctrl+C does. '' without it.
+// (the options, not every argument: decode's can be a program's own)
+function CancelName(const Opts: TArray<String>): String;
+const
+  Opt = '-cancel';
+var
+  O: String;
+begin
+  Result := '';
+  for O in Opts do
+    if O.StartsWith(Opt, False) then
+    begin
+      Result := Copy(O, Length(Opt) + 2, MaxInt);
+      if (Copy(O, Length(Opt) + 1, 1) <> ':') or (Result = '') or
+        (Length(Result) > 200) or (Pos('\', Result) > 0) then
+        raise Exception.CreateFmt('%s: a name of your own, as in ' +
+          '-cancel:mysetup (no "\", 200 characters at most)', [O]);
+{$IFNDEF MSWINDOWS}
+      WriteLine('note: -cancel is for Windows; here, SIGTERM stops ytool');
+{$ENDIF}
+    end;
 end;
 
 // -chunk<size> among the options: the size of each part of the output (0.9.9g,
@@ -569,6 +632,7 @@ var
   Input, Output: TStream;
   Deferred: TDeferredOutput;
   Chunk: Int64 = 0;
+  Got: Int64 = 0;
   PrecompEnc: PrecompMain.TEncodeOptions;
   PrecompDec: PrecompMain.TDecodeOptions;
   GenerateEnc: DbgMain.TEncodeOptions;
@@ -819,8 +883,6 @@ begin
           PrecompMain.PrintZspAlgorithms;
           exit;
         end;
-    // 0.9.9k: Ctrl+C, SIGTERM, the GUI's Cancel: a clean stop (Cleanup)
-    CleanupInstall;
     IsParam := True;
     for I := 2 to ParamCount do
     begin
@@ -858,6 +920,8 @@ begin
       end;
       Insert(ParamStr(I), ParamArg[J], Length(ParamArg[J]));
     end;
+    // 0.9.9k: Ctrl+C, SIGTERM, the GUI's Cancel: a clean stop (Cleanup)
+    CleanupInstall(CancelName(ParamArg[0]));
     WarnUnknownOptions(ParamArg[0]);
     if ParamStr(1).StartsWith(CommandPrecomp, True) then
       if (Length(ParamArg[0]) = 0) and (Length(ParamArg[1]) = 0) then
@@ -883,6 +947,9 @@ begin
         SetProgressInput(Input);
         PrecompMain.InputIsFolder := TBufferedStream(Input).Instance is
           TDirInputStream;
+        if PrecompMain.InputIsFolder then
+          PrecompMain.InputFiles :=
+            TDirInputStream(TBufferedStream(Input).Instance).FileCount;
         if TBufferedStream(Input).Instance is TFileStream then
           PrecompMain.InputName := ParamArgSafe(1, 0);
         // 0.9.9g: options are read before the output is opened. A bad one
@@ -921,6 +988,17 @@ begin
         try
           try
             PrecompMain.Encode(Input, Output, PrecompEnc);
+            // the .ytp has the size the file had at the start (RES_SIZE)
+            Got := PrecompMain.UIInputTotal;
+            if PrecompMain.InputIsFolder then
+              Got := TDirInputStream(TBufferedStream(Input).Instance).BytesRead
+            else if PrecompMain.UIInputStream <> nil then
+              Got := PrecompMain.UIInputStream.Position;
+            if PrecompMain.UIInputKnown and (Got <> PrecompMain.UIInputTotal) then
+              WriteLine(Format('warning: the input changed while ytool read ' +
+                'it: %d bytes, not %d. The output has what was read, but ' +
+                'ytool info will say %1:d',
+                [Got, PrecompMain.UIInputTotal]));
           finally
             Input.Free;
             OutputClosing(Output, ParamArgSafe(1, 1));
@@ -943,6 +1021,32 @@ begin
         MissingFiles(PrecompAnalyze.PrintHelp)
       else
         PrecompAnalyze.RunAnalyze(ParamArg[1, 0], ParamArg[0]);
+    if ParamStr(1).StartsWith(CommandInfo, True) then
+      if Length(ParamArg[1]) < 1 then
+        MissingFiles(PrecompHelp.InfoPrintHelp)
+      else
+      begin
+        if Length(ParamArg[1]) > 1 then
+          raise Exception.CreateFmt('info takes one .ytp, not %d names',
+            [Length(ParamArg[1])]);
+        if (Pos('*', ParamArg[1, 0]) > 0) or (Pos('?', ParamArg[1, 0]) > 0) or
+          DirectoryExists(ParamArg[1, 0]) then
+          raise Exception.CreateFmt('info: %s is not a .ytp file',
+            [ParamArg[1, 0]]);
+        Input := TBufferedStream.Create(GetInStream(ParamArg[1, 0]), True,
+          65536);
+        try
+          SetProgressInput(Input);
+          Input.ReadBuffer(I, I.Size);
+          if (I <> YTOOL_PRECOMP) and (I <> YTOOL_PRECOMP2) then
+            raise Exception.CreateFmt('info: %s was not made by ytool precomp ' +
+              '(magic: $%.8x)', [ParamArg[1, 0], I]);
+          PrecompMain.PrintInfo(Input);
+        finally
+          PrecompMain.UIInputStream := nil;
+          Input.Free;
+        end;
+      end;
     if ParamStr(1).StartsWith(CommandPluginTest, True) then
       if Length(ParamArg[1]) < 2 then
         MissingFiles(PrecompPluginTest.PrintHelp)

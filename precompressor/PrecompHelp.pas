@@ -20,6 +20,7 @@ type
 
 procedure PrecompPrintHelp;
 procedure DecodePrintHelp;
+procedure InfoPrintHelp;
 function CodecTable: TArray<TCodecInfo>;
 // '' when the codec works here (or is not one of the table's); else the
 // library it is missing. 0.9.9f: decode says so before it starts.
@@ -196,6 +197,8 @@ begin
   HelpSection('Display');
   HelpOption('-v', 'verbose: log each stream');
   HelpOption('-bar', 'print "PROGRESS done total" lines on stderr, for programs');
+  HelpOption('-cancel:<name>', 'Windows: stop cleanly when the event');
+  WriteLine('  Local\ytool-cancel-<name> is set, for installers');
   WriteLine('');
   HelpOption('-nocolor', 'no colours (also NO_COLOR=1); none before Windows 10');
   WriteLine('');
@@ -324,7 +327,32 @@ begin
   HelpOption('-srep:<params>', 'srep decode parameters: -srep:mem600mb (legacy: -sp)');
   HelpOption('-e<program>', 'the program that unpacks what precomp -e packed: "-exz -d"');
   HelpOption('-v', 'verbose: log each stream');
-  HelpOption('-bar', 'print "PROGRESS done total" lines on stderr, for programs');
+  HelpOption('-bar', 'progress lines on stderr, for programs: "PROGRESS done total"');
+  WriteLine('  (streams) and "BYTES written total read total" (0: total not known)');
+  HelpOption('-cancel:<name>', 'Windows: stop cleanly when the event');
+  WriteLine('  Local\ytool-cancel-<name> is set, for installers');
+  WriteLine('');
+end;
+
+procedure InfoPrintHelp;
+begin
+  WriteLine(UIBold('info') + ' - say what a .ytp holds, without unpacking it');
+  WriteLine('');
+  WriteLine('Usage: ytool info file.ytp');
+  WriteLine('');
+  WriteLine('  Reads the header only. Prints name=value lines on stdout, for programs:');
+  WriteLine('    type     folder or file');
+  WriteLine('    name     the file''s name (empty for a folder)');
+  WriteLine('    size     bytes once unpacked, for a folder with its list of names');
+  WriteLine('    files    how many files (and empty folders)');
+  WriteLine('    packed   the .ytp''s size, all its parts together');
+  WriteLine('    codecs   the methods precomp was given');
+  WriteLine('  A value the file does not carry is "unknown": size and files are in');
+  WriteLine('  .ytp files from 0.9.9ag on, except those made from stdin or a URL.');
+
+  HelpSection('Examples');
+  WriteLine('  ytool info game.ytp');
+  WriteLine('  ytool info game.ytp.001');
   WriteLine('');
 end;
 

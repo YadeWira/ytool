@@ -59,6 +59,11 @@ codecs in `ytool.ini`, and libraries (`.dll` on Windows, `.so` on Linux). How to
 C header and examples: [contrib/plugin-sdk](contrib/plugin-sdk/README.md). `ytool plugin-test
 <plugin> <sample>` checks that a plugin gives the sample back byte for byte.
 
+**From an installer** (0.9.9ag): `ytool info x.ytp` prints the unpacked size and more as `name=value`
+lines, `decode -bar` reports bytes, and on Windows `-cancel:<name>` lets another program stop a run
+cleanly (on Linux, send SIGTERM). An
+Inno Setup example is in the [wiki](https://github.com/YadeWira/ytool/wiki/Inno-Setup).
+
 **Stopping a run**: Ctrl+C (or SIGTERM, or Cancel in ytool-gui) stops it cleanly: the programs it
 started (srep, OSREP, plugins) stop, and its temporary files and the unfinished output are deleted;
 the exit code is 130. Temporary files are named `ytool_<pid>_...` and go next to the output (else the
@@ -67,7 +72,7 @@ the next run there deletes them.
 
 On a terminal, precomp and decode show one progress line (bar, speed, time left, streams) and then a
 summary. Redirected to a file or a pipe they print only the summary, as plain text; `-bar` prints
-`PROGRESS done total` lines for programs. Colours follow `NO_COLOR`, and `-nocolor` turns them off for any command; before Windows 10 there are none.
+`PROGRESS done total` lines for programs, and decode also `BYTES written total read total`. Colours follow `NO_COLOR`, and `-nocolor` turns them off for any command; before Windows 10 there are none.
 
 ## Codecs
 

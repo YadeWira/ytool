@@ -79,6 +79,8 @@ var
   // file's size (0 when unknown, as for stdin) and the stream to read the
   // position from.
   UIInputTotal: Int64 = 0;
+  // UIInputTotal is the size of a file or a folder (it may be 0)
+  UIInputKnown: Boolean = False;
   UIInputStream: TStream = nil;
   // decode's output, whose Size is the bytes written so far
   UIOutputStream: TStream = nil;
@@ -92,6 +94,13 @@ var
   // into a folder given as the output under the name it had
   InputName: String = '';
   DecName: String = '';
+  // 0.9.9ag: the size of what precomp reads, when known before it starts (not
+  // stdin), and how many files a folder has. The .ytp says it (RES_SIZE), so
+  // that decode has a total for its progress and a program can ask for the
+  // space before it unpacks (ytool info). -1 = the .ytp does not say.
+  InputFiles: Int64 = 0;
+  DecSize: Int64 = -1;
+  DecFiles: Int64 = -1;
   // srep's stderr during a decode, for the top-level error message: when srep
   // fails mid-stream, ytool's own error is only a read error.
   SrepDecodeErr: TStringStream = nil;
@@ -107,6 +116,9 @@ procedure Parse(ParamArg: TArray<string>; out Options: TDecodeOptions);
   overload;
 procedure Encode(Input, Output: TStream; Options: TEncodeOptions);
 procedure Decode(Input, Output: TStream; Options: TDecodeOptions);
+// what the header of a .ytp says, on stdout, "name=value" lines (ytool info).
+// Input is right after the container's magic.
+procedure PrintInfo(Input: TStream);
 
 function PrecompAllocator(Instance: Integer; Size: Integer): Pointer cdecl;
 function PrecompReadFuture(Index: Integer; Position: NativeInt; Buffer: Pointer;
@@ -167,6 +179,8 @@ const
   // a .ytp was made from
   RES_FOLDER = 'ytool:folder';
   RES_NAME = 'ytool:name';
+  // Int64 size of the input, Int64 number of files (0 = not a folder)
+  RES_SIZE = 'ytool:size';
 
 // precomp's step (see EncStageLine)
 const
@@ -3231,6 +3245,18 @@ begin
         Move(Bytes[0], Data^, Size);
       end;
     end;
+    if UIInputKnown then
+    begin
+      SetLength(Resources, Length(Resources) + 1);
+      with Resources[High(Resources)] do
+      begin
+        Name := RES_SIZE;
+        Size := 2 * SizeOf(Int64);
+        GetMem(Data, Size);
+        PInt64(Data)^ := UIInputTotal;
+        PInt64(PByte(Data) + SizeOf(Int64))^ := InputFiles;
+      end;
+    end;
     Bytes := BytesOf(S);
     B := Length(Bytes);
     Output.WriteBuffer(B, B.Size);
@@ -4961,6 +4987,31 @@ begin
   end;
 end;
 
+// what ytool itself keeps in the header's resources
+procedure DecResource(const Res: TResData);
+var
+  Bytes: TBytes;
+begin
+  if Res.Name = RES_FOLDER then
+    DecFolder := True
+  else if (Res.Name = RES_NAME) and (Res.Size > 0) then
+  begin
+    SetLength(Bytes, Res.Size);
+    Move(Res.Data^, Bytes[0], Res.Size);
+    // a name only: nothing that climbs out of the folder it goes in
+    DecName := ExtractFileName(StringReplace(StringOf(Bytes), '\', '/',
+      [rfReplaceAll]));
+    if (DecName = '.') or (DecName = '..') then
+      DecName := '';
+  end
+  else if (Res.Name = RES_SIZE) and (Res.Size >= 2 * SizeOf(Int64)) then
+  begin
+    // only told, never trusted: nothing is reserved nor written by it
+    DecSize := Max(-1, PInt64(Res.Data)^);
+    DecFiles := Max(-1, PInt64(PByte(Res.Data) + SizeOf(Int64))^);
+  end;
+end;
+
 procedure DecInit(Input, Output: TStream; Options: PDecodeOptions);
 var
   I, J, K: Integer;
@@ -4999,18 +5050,7 @@ begin
     GetMem(LResData.Data, LResData.Size);
     Input.ReadBuffer(LResData.Data^, LResData.Size);
     Insert(LResData, Resources, Length(Resources));
-    if LResData.Name = RES_FOLDER then
-      DecFolder := True
-    else if (LResData.Name = RES_NAME) and (LResData.Size > 0) then
-    begin
-      SetLength(Bytes, LResData.Size);
-      Move(LResData.Data^, Bytes[0], LResData.Size);
-      // a name only: nothing that climbs out of the folder it goes in
-      DecName := ExtractFileName(StringReplace(StringOf(Bytes), '\', '/',
-        [rfReplaceAll]));
-      if (DecName = '.') or (DecName = '..') then
-        DecName := '';
-    end;
+    DecResource(LResData);
   end;
   if Options^.Threads > 1 then
     SetLength(Tasks, Options^.Threads);
@@ -5882,6 +5922,17 @@ begin
   EncodeSummary;
 end;
 
+// decode's -bar lines. PROGRESS counts streams, and its total grows as blocks
+// are read. BYTES (0.9.9ag) is the one for a bar: written, what it will write,
+// read, the .ytp's size; a total is 0 when not known (a .ytp made before
+// 0.9.9ag or from stdin; a .ytp read from stdin).
+procedure DecodeProgress;
+begin
+  WriteLine(Format('PROGRESS %d %d', [EncInfo.Processed, EncInfo.Count]));
+  WriteLine(Format('BYTES %d %d %d %d', [OutputDone, Max(0, DecSize),
+    InputDone, UIInputTotal]));
+end;
+
 procedure DecodeStats;
 var
   Live: Boolean;
@@ -5898,11 +5949,8 @@ begin
   begin
     if Tick mod 5 = 0 then
     begin
-      // Stream count, not bytes: decode reads the .ytp in sequential blocks
-      // (pipe/stdin-friendly, no seeking), so a byte total of what it will
-      // write is not known before the last block.
       if SHOWPROGRESS then
-        WriteLine(Format('PROGRESS %d %d', [EncInfo.Processed, EncInfo.Count]));
+        DecodeProgress;
       if Live then
         UIStatus(StatusLine(InputDone, UIInputTotal, OutputDone,
           EncInfo.Processed, EncInfo.Count, 'out',
@@ -5912,7 +5960,7 @@ begin
     Sleep(100);
   end;
   if SHOWPROGRESS then
-    WriteLine(Format('PROGRESS %d %d', [EncInfo.Processed, EncInfo.Count]));
+    DecodeProgress;
   if Live then
     UIStatusClear;
   DecodeSummary;
@@ -6096,6 +6144,84 @@ begin
   end;
 end;
 
+procedure PrintInfo(Input: TStream);
+var
+  B, Final: Byte;
+  I, J, Depth, DD: Integer;
+  Bytes: TBytes;
+  Method: String;
+  Res: TResData;
+
+  procedure Line(const Name, Value: String);
+  var
+    V: String;
+    C: Integer;
+  begin
+    // a line is a line: the name in the .ytp could hold a line break, and
+    // the rest of it would read as another name=value
+    V := Value;
+    for C := 1 to Length(V) do
+      if (V[C] < ' ') or (V[C] = #127) then
+        V[C] := '?';
+    // stdout, for a program to read; the banner is on stderr
+    WriteLn(System.Output, Name + '=' + V);
+  end;
+
+  function Known(N: Int64): String;
+  begin
+    if N < 0 then
+      Result := 'unknown'
+    else
+      Result := IntToStr(N);
+  end;
+
+begin
+  DecFolder := False;
+  DecName := '';
+  DecSize := -1;
+  DecFiles := -1;
+  Input.ReadBuffer(Depth, Depth.Size);
+  if not InRange(Depth, 1, 10) then
+    Damaged('depth ' + Depth.ToString);
+  Input.ReadBuffer(B, B.Size);
+  SetLength(Bytes, B);
+  Input.ReadBuffer(Bytes[0], B);
+  Method := StringOf(Bytes);
+  Input.ReadBuffer(I, I.Size);
+  if not InRange(I, 0, DEC_MAXRESOURCES) then
+    Damaged('resource count ' + I.ToString);
+  for J := 0 to I - 1 do
+  begin
+    Input.ReadBuffer(B, B.Size);
+    SetLength(Bytes, B);
+    Input.ReadBuffer(Bytes[0], B);
+    Res.Name := StringOf(Bytes);
+    Input.ReadBuffer(Res.Size, Res.Size.Size);
+    if not InRange(Res.Size, 0, DEC_MAXRESSIZE) then
+      Damaged('resource size ' + Res.Size.ToString);
+    GetMem(Res.Data, Res.Size);
+    try
+      Input.ReadBuffer(Res.Data^, Res.Size);
+      DecResource(Res);
+    finally
+      FreeMem(Res.Data);
+    end;
+  end;
+  Input.ReadBuffer(DD, DD.Size);
+  Input.ReadBuffer(Final, Final.Size);
+  if Final > 3 then
+    Damaged('final-stage method ' + Final.ToString);
+  if DecFolder then
+    Line('type', 'folder')
+  else
+    Line('type', 'file');
+  Line('name', DecName);
+  Line('size', Known(DecSize));
+  Line('files', Known(IfThen(DecFolder, DecFiles, 1)));
+  Line('packed', Known(IfThen(UIInputTotal > 0, UIInputTotal, -1)));
+  Line('codecs', Method);
+end;
+
 procedure Decode(Input, Output: TStream; Options: TDecodeOptions);
 var
   Compressed: Byte;
@@ -6106,6 +6232,8 @@ begin
   Compressed := 0;
   DecFolder := False;
   DecName := '';
+  DecSize := -1;
+  DecFiles := -1;
   SetLength(Codecs, 0);
   Insert(PrecompINI.Codec, Codecs, Length(Codecs));
   Insert(PrecompINIEx.Codec, Codecs, Length(Codecs));

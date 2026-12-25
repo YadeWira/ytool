@@ -275,7 +275,7 @@ begin
       Method := Names[0];
     WriteLine('');
     Work := IncludeTrailingPathDelimiter(GetTempDir(False)) + 'ytool_' +
-      GetProcessID.ToString + '_plugintest';
+      GetProcessID.ToString + '_0-plugintest';
     ForceDirectories(Work);
     try
       Ts[0] := '1';

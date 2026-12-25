@@ -6,7 +6,7 @@ unit Cleanup;
   (ytool_<pid>_<hex>-<kind>.tmp, next to the output), the output it is
   writing, and (Windows) a job its child programs run in. Ctrl+C, SIGTERM or
   SIGHUP, the console closing, or the GUI's Cancel (Windows: the event
-  Local\ytool-cancel-<pid>) stops the child programs, deletes all of it and
+  Local\ytool-cancel-<pid>, or the one -cancel:<name> gives) stops the child programs, deletes all of it and
   ends the run with exit code 130. An error does the same before exit code 1.
 
   What a cancel cannot delete (Windows: a file another thread still has open
@@ -23,7 +23,7 @@ uses
 {$IFDEF UNIX}
   BaseUnix, Unix,
 {$ENDIF}
-  SysUtils, DirUtils, Classes, SyncObjs;
+  SysUtils, DirUtils, Classes, SyncObjs, Math;
 
 const
   CANCEL_EXITCODE = 130;
@@ -68,7 +68,10 @@ procedure DropOutputFile(const Path: String);
 procedure CleanupKeepOutputs;
 // Signal and console handlers, the GUI's cancel event, the job for child
 // programs. Once, at start.
-procedure CleanupInstall;
+// EventName (0.9.9ag, Windows): a second event that cancels the run, whose
+// name the caller chose: an installer starts ytool without learning its
+// process ID. It may exist already, and be set already.
+procedure CleanupInstall(const EventName: String = '');
 // deletes the stale temporary files and folders of ytool runs that are gone
 procedure CleanupPurgeStale(const Dirs: array of String);
 // Deletes what is in the list (and the outputs when DropOutputs). The
@@ -98,7 +101,8 @@ var
   Started: Integer = 0;
 {$IFDEF MSWINDOWS}
   Job: THandle = 0;
-  CancelEvent: THandle = 0;
+  // by the process ID, and by the name of -cancel:<name> (0 without it)
+  CancelEvents: array [0 .. 1] of THandle = (0, 0);
 {$ENDIF}
 {$IFDEF UNIX}
   SigPipe: TFilDes;
@@ -921,12 +925,13 @@ type
 
 procedure TEventWatcher.Execute;
 begin
-  if WaitForSingleObject(CancelEvent, INFINITE) = WAIT_OBJECT_0 then
+  if WaitForMultipleObjects(IfThen(CancelEvents[1] <> 0, 2, 1),
+    @CancelEvents[0], False, INFINITE) <= WAIT_OBJECT_0 + 1 then
     CleanupCancel('cancelled');
 end;
 {$ENDIF}
 
-procedure CleanupInstall;
+procedure CleanupInstall(const EventName: String);
 {$IFDEF UNIX}
 var
   Na: SigActionRec;
@@ -948,9 +953,17 @@ begin
 {$ENDIF}
 {$IFDEF MSWINDOWS}
   SetConsoleCtrlHandler(@ConsoleHandler, True);
-  CancelEvent := CreateEvent(nil, True, False,
+  CancelEvents[0] := CreateEvent(nil, True, False,
     PChar('Local\ytool-cancel-' + IntToStr(GetCurrentProcessId)));
-  if CancelEvent <> 0 then
+  if EventName <> '' then
+  begin
+    CancelEvents[1] := CreateEventW(nil, True, False,
+      PWideChar(UnicodeString('Local\ytool-cancel-' + EventName)));
+    if CancelEvents[1] = 0 then
+      raise Exception.CreateFmt('-cancel:%s: cannot make that event (%s)',
+        [EventName, SysErrorMessage(GetLastError)]);
+  end;
+  if CancelEvents[0] <> 0 then
     TEventWatcher.Create(False).FreeOnTerminate := True;
   // ytool joins a job of its own, and the programs it starts with it, so
   // that a cancel finds them all (and a hard kill of ytool ends them too:

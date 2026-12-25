@@ -251,6 +251,9 @@ end;
 
 function TVolumeReader.Seek(const Offset: Int64; Origin: TSeekOrigin): Int64;
 begin
+  // Position, which the progress thread asks for while another one reads
+  if (Origin = soCurrent) and (Offset = 0) then
+    exit(FPos);
   case Origin of
     soBeginning: FPos := Offset;
     soCurrent: Inc(FPos, Offset);

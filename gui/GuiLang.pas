@@ -212,9 +212,9 @@ const
     ('Packing... %s of %s', 'Empaquetando... %s de %s', 'Empacotando... %s de %s', 'Упаковка... %s из %s'),
     // sUnpacking
     ('Unpacking...', 'Desempaquetando...', 'Desempacotando...', 'Распаковка...'),
-    // sUnpackingOf (stream %s of %s)
-    ('Unpacking... stream %s of %s', 'Desempaquetando... stream %s de %s', 'Desempacotando... stream %s de %s',
-     'Распаковка... поток %s из %s'),
+    // sUnpackingOf (%s of %s)
+    ('Unpacking... %s of %s', 'Desempaquetando... %s de %s', 'Desempacotando... %s de %s',
+     'Распаковка... %s из %s'),
     // sTrying
     ('Trying each codec on the file...', 'Probando cada códec en el archivo...', 'Testando cada codec no arquivo...',
      'Пробую каждый кодек на файле...'),

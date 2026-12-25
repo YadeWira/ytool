@@ -10,7 +10,7 @@ uses
 {$IFDEF MSWINDOWS}
   Windows, Character,
 {$ENDIF}
-  SysUtils, Classes;
+  Cleanup, SysUtils, Classes;
 
 type
   TLibImport = class
@@ -24,6 +24,9 @@ type
     FImagePtr: Pointer;
     FImageSize: NativeInt;
     procedure LoadFromTemp;
+{$IFDEF MSWINDOWS}
+    procedure LetGo;
+{$ENDIF}
   public
     constructor Create;
     destructor Destroy; override;
@@ -134,16 +137,36 @@ begin
   end;
 {$ENDIF}
   // 0.9.9k: named as ytool's other temporary files, with the process ID: a
-  // library still loaded cannot be deleted on Windows when a run is
-  // cancelled or killed, and the next run deletes it (Cleanup)
+  // library still loaded cannot be deleted on Windows when a run is killed,
+  // and the next run deletes it (Cleanup). A cancel unmaps it (LetGo).
   FTempFile := IncludeTrailingPathDelimiter(GetTempDir) + 'ytool_' +
     IntToStr(GetProcessID) + '_' + IntToHex(Random($7FFFFFFF), 8) + '-lib.tmp';
+{$IFDEF MSWINDOWS}
+  CleanupAddTemp(FTempFile);
+{$ENDIF}
   FDLLStream.SaveToFile(FTempFile);
   FDLLHandle := dynlibs.LoadLibrary(FTempFile);
   FDLLLoaded := FDLLHandle <> NilHandle;
+{$IFDEF MSWINDOWS}
+  if FDLLLoaded then
+    CleanupSetCloser(FTempFile, LetGo);
+{$ENDIF}
   FImagePtr := FDLLStream.Memory;
   FImageSize := FDLLStream.Size;
 end;
+
+{$IFDEF MSWINDOWS}
+function NtUnmapViewOfSection(Process: THandle; Base: Pointer): LONG; stdcall;
+  external 'ntdll.dll';
+
+// for a cancel (0.9.9ag): with the library's image unmapped its file can be
+// deleted. Not FreeLibrary: the other threads are stopped, and one of them may
+// hold the loader's lock. Nothing runs in the library after this.
+procedure TLibImport.LetGo;
+begin
+  NtUnmapViewOfSection(GetCurrentProcess, Pointer(FDLLHandle));
+end;
+{$ENDIF}
 
 procedure TLibImport.LoadLib(AMemory: Pointer; ASize: NativeInt);
 begin
@@ -175,7 +198,13 @@ begin
     FreeAndNil(FDLLStream);
   if FTempFile <> '' then
   begin
+{$IFDEF MSWINDOWS}
+    CleanupSetCloser(FTempFile, nil);
+{$ENDIF}
     DeleteFile(FTempFile);
+{$IFDEF MSWINDOWS}
+    CleanupRemove(FTempFile);
+{$ENDIF}
     FTempFile := '';
   end;
   FImagePtr := nil;

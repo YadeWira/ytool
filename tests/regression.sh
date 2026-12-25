@@ -1957,6 +1957,57 @@ open('$AF/w.bin','wb').write(b''.join(zlib.compress(b''.join(zlib.compress(t(900
   else echo "-- *** 0.9.9af: comportamiento equivocado *** --"; fail=$((fail+1)); fi
 fi
 
+# --- 0.9.9ag: el tamano en el .ytp (ytool info), BYTES en decode -bar ---------
+if [ -x "$XTOOL" ]; then
+  AG="$WORK/ag"; rm -rf "$AG"; mkdir -p "$AG/in/sub" "$AG/in/vacia"; ok=1
+  inf() { "$XTOOL" info "$1" 2>/dev/null | tr -d '\r' | grep -E '^(type|name|size|files)=' | tr '\n' ' '; }
+  python3 -c "
+import zlib,random
+r=random.Random(5); t=b'the quick brown fox jumps over the lazy dog '*4000
+open('$AG/in/a.bin','wb').write(b''.join(zlib.compress(t[r.randrange(99):],6)+r.randbytes(5000) for _ in range(40)))"
+  echo hola > "$AG/in/sub/b.txt"
+  n=$(wc -c < "$AG/in/a.bin" | tr -d ' ')
+  # la carpeta: por cada entrada, 2 + nombre + 8 y sus datos (a.bin, sub/b.txt, vacia/)
+  f=$((n + 5 + 3*10 + 5 + 9 + 6))
+  "$XTOOL" precomp -mzlib "$AG/in/a.bin" "$AG/1.ytp" >/dev/null 2>&1
+  "$XTOOL" precomp -mzlib - "$AG/s.ytp" < "$AG/in/a.bin" >/dev/null 2>&1
+  "$XTOOL" precomp -mzlib "$AG/in" "$AG/f.ytp" >/dev/null 2>&1
+  "$XTOOL" precomp -mzlib -chunk1mb "$AG/in" "$AG/v.ytp" >/dev/null 2>&1
+  [ "$(inf "$AG/1.ytp")" = "type=file name=a.bin size=$n files=1 " ] || { ok=0; echo "   info de un archivo: $(inf "$AG/1.ytp")"; }
+  [ "$(inf "$AG/s.ytp")" = "type=file name= size=unknown files=1 " ] || { ok=0; echo "   info de stdin: $(inf "$AG/s.ytp")"; }
+  for i in f.ytp v.ytp.001 v.ytp; do
+    [ "$(inf "$AG/$i")" = "type=folder name= size=$f files=3 " ] || { ok=0; echo "   info de una carpeta ($i): $(inf "$AG/$i"), no $f"; }
+  done
+  # uno de una version anterior no lo dice, y no es un error
+  [ "$(inf "$ROOT/tests/golden/0.9.9e/preflate_l3.ytp" | grep -c 'size=unknown')" = 1 ] || { ok=0; echo "   info de un .ytp de 0.9.9e"; }
+  for i in "$AG/in/a.bin" "$AG/in" "$AG/nada.ytp"; do
+    "$XTOOL" info "$i" >/dev/null 2>&1 && { ok=0; echo "   info $i: salida 0"; }
+  done
+  # BYTES escrito total leido total: al final, todo
+  for i in f.ytp:$f 1.ytp:$n s.ytp:0 v.ytp.001:$f; do
+    y="$AG/${i%%:*}"; rm -rf "$AG/o"
+    "$XTOOL" decode -bar "$y" "$AG/o" 2>&1 | tr -d '\r' | grep '^BYTES ' | tail -1 > "$AG/l"
+    read -r _ w t r p < "$AG/l"
+    { [ "$t" = "${i##*:}" ] && [ "$r" = "$p" ] && { [ "$w" = "$t" ] || [ "$t" = 0 ]; }; } || { ok=0; echo "   BYTES de ${i%%:*}: $(cat "$AG/l")"; }
+    if [ -d "$AG/o" ]; then diff -r "$AG/in" "$AG/o" >/dev/null; else cmp -s "$AG/in/a.bin" "$AG/o"; fi || { ok=0; echo "   decode de ${i%%:*}"; }
+  done
+  "$XTOOL" decode -cancel "$AG/1.ytp" "$AG/o2" >/dev/null 2>&1 && { ok=0; echo "   -cancel sin nombre"; }
+  "$XTOOL" decode -cancel:prueba "$AG/1.ytp" "$AG/o3" >/dev/null 2>&1; cmp -s "$AG/in/a.bin" "$AG/o3" || { ok=0; echo "   -cancel:nombre"; }
+  # la entrada crece mientras se lee: aviso (y nada que decir si no cambia)
+  cp -r "$AG/in" "$AG/gd"; head -c 30000000 /dev/urandom > "$AG/gd/a.bin"
+  for i in "$AG/gd" "$AG/gd/a.bin"; do
+    "$XTOOL" precomp -mzlib -t1 "$i" "$AG/g.ytp" 2>&1 | grep "input changed" >/dev/null && { ok=0; echo "   aviso de cambio sin cambio: $i"; }
+  done
+  # un salto de linea en el nombre no hace otra linea
+  if [ $LINUX = 1 ]; then
+    n2=$'we\nsize=5'; echo x > "$AG/$n2"; "$XTOOL" precomp -mzlib "$AG/$n2" "$AG/n.ytp" >/dev/null 2>&1
+    [ "$(inf "$AG/n.ytp")" = "type=file name=we?size=5 size=2 files=1 " ] || { ok=0; echo "   nombre con salto de linea"; }
+  fi
+  "$XTOOL" decode -cfoo "$AG/1.ytp" "$AG/o4" 2>&1 | grep "cfoo is not an option" >/dev/null || { ok=0; echo "   decode -cfoo sin aviso"; }
+  if [ $ok = 1 ]; then echo "-- ytool info, BYTES en decode -bar, -cancel:<nombre>: ok --"; pass=$((pass+1))
+  else echo "-- *** 0.9.9ag: comportamiento equivocado *** --"; fail=$((fail+1)); fi
+fi
+
 echo "-- resumen: $pass OK, $fail FAIL ($err por exit code != 0, $dead por codec muerto) --"
 [ "$dead" -gt 0 ] && echo "AVISO: $dead caso(s) fueron reversibles pero el codec no proceso NINGUN stream (guardo literal)."
 [ "$err" -gt 0 ] && echo "AVISO: $err caso(s) abortaron; eso NO es un fallo de reversibilidad. Artefactos en $FAILDIR/"

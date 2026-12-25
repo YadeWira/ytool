@@ -103,6 +103,8 @@ type
     JobTotal: Int64;
     // what ytool is doing now (its STAGE lines): kind and the programs
     StageKind, StageText: string;
+    // decode said BYTES lines (0.9.9ag on): its PROGRESS lines are not needed
+    BytesSeen: Boolean;
     Cancelled: Boolean;
     CancelAt: QWord;
     Pending: string;
@@ -2207,6 +2209,7 @@ begin
     JobTotal := Total;
     StageKind := '';
     StageText := '';
+    BytesSeen := False;
     Cancelled := False;
     Pending := '';
     Captured.Clear;
@@ -2257,7 +2260,7 @@ end;
 procedure TMainForm.HandleLine(const Line: string);
 var
   W: TStringList;
-  Done: Int64;
+  Done, Whole: Int64;
   I: Integer;
   Final: string;
 begin
@@ -2347,6 +2350,34 @@ begin
     end;
     exit;
   end;
+  // 0.9.9ag: "BYTES <written> <of> <read> <of>", decode's; a total not known
+  // is 0. What it will write when the .ytp says it, else the share read.
+  if Copy(Line, 1, 6) = 'BYTES ' then
+  begin
+    W := TStringList.Create;
+    try
+      W.Delimiter := ' ';
+      W.DelimitedText := Line;
+      if (W.Count >= 5) and (Job = jkUnpack) then
+      begin
+        BytesSeen := True;
+        I := 1;
+        if StrToInt64Def(W[2], 0) <= 0 then
+          I := 3;
+        Done := StrToInt64Def(W[I], 0);
+        Whole := StrToInt64Def(W[I + 1], 0);
+        if Whole > 0 then
+        begin
+          Bar.Position := Min(1000, Round(1000 * (Done / Whole)));
+          Status.Caption := Format(L(sUnpackingOf), [HumanSize(Done), HumanSize(Whole)]) +
+            IfThen(StageText <> '', '  (' + StageText + ')', '');
+        end;
+      end;
+    finally
+      W.Free;
+    end;
+    exit;
+  end;
   if Copy(Line, 1, 9) = 'PROGRESS ' then
   begin
     W := TStringList.Create;
@@ -2365,7 +2396,7 @@ begin
           Status.Caption := Format(L(sPackingOf), [HumanSize(Done), HumanSize(JobTotal)]) +
             IfThen(StageText <> '', '  ' + StageText, '');
         end
-        else if (Job = jkUnpack) and (Done > 0) then
+        else if (Job = jkUnpack) and (Done > 0) and not BytesSeen then
         begin
           Bar.Position := Round(1000 * StrToInt64Def(W[1], 0) / Done);
           Status.Caption := Format(L(sUnpackingOf), [W[1], W[2]]) +

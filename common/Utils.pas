@@ -241,13 +241,15 @@ type
     FLength: Word;
     FBytes: TBytes;
     FStream: TFileStream;
-    FPosition, FSize, FTotal: Int64;
+    FPosition, FSize, FTotal, FRead: Int64;
   public
     constructor Create(const APath: String);
     destructor Destroy; override;
     function Read(var Buffer; Count: LongInt): LongInt; override;
     // every byte Read gives: each file's name and size, and its data
     property TotalSize: Int64 read FTotal;
+    // after the end: TotalSize, unless a file changed meanwhile
+    property BytesRead: Int64 read FRead;
     property FileCount: Integer read FCount;
   end;
 
@@ -2224,6 +2226,7 @@ begin
       FSize := 0
     else
       FSize := FileSize(FList[FIndex].Path);
+    Inc(FRead, SizeOf(Word) + FLength + SizeOf(Int64) + FSize);
     FState := TInState.iLength;
   end;
   if FState = TInState.iLength then
@@ -2572,7 +2575,13 @@ begin
     FHTTPClient.AddHeader('Range', 'bytes=' + IntToStr(FPosition) + '-' +
       IntToStr(FPosition + Result - 1));
     FHTTPClient.HTTPMethod('GET', FUrl, FMemoryStream, [200, 206]);
-    Result := FMemoryStream.Size;
+    // 200: the server does not do ranges and sent the whole file. It was
+    // copied into Buffer whatever its size (0.9.9ag)
+    if (FHTTPClient.ResponseStatusCode = 200) and ((FPosition > 0) or
+      (FMemoryStream.Size > Result)) then
+      raise EReadError.Create('the server cannot send parts of a file ' +
+        '(HTTP ranges): download it first, ' + FUrl);
+    Result := Min(FMemoryStream.Size, Result);
     if Result > 0 then
       Move(FMemoryStream.Memory^, Buffer, Result);
     Inc(FPosition, Result);
@@ -4435,8 +4444,8 @@ end;
   through a short option on purpose: -d reads -dd, -ddo, -db, -dm; -s, -sp;
   -l, -lm.) }
 const
-  ReservedOptions: array [0 .. 9] of String = ('-chunk', '-cfg', '-zsp',
-    '-zlib', '-zstd', '-lz4', '-lzo', '-oodle', '-srep', '-osrep');
+  ReservedOptions: array [0 .. 10] of String = ('-chunk', '-cfg', '-zsp',
+    '-zlib', '-zstd', '-lz4', '-lzo', '-oodle', '-srep', '-osrep', '-cancel');
 
 function TArgParser.Owns(const Arg, Parameter: String): Boolean;
 var
