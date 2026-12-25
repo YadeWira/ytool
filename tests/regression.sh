@@ -20,6 +20,10 @@ XDIR="$(cd "$(dirname "$XTOOL")" && pwd)"
 # (CI gives XTOOL=./ytool.exe)
 XABS="$XDIR/$(basename "$XTOOL")"
 WORK="$(mktemp -d)"
+# Git Bash: a path like C:/x, which ytool.exe and a path written inside a python
+# program both understand (only whole arguments are converted from /tmp/x)
+command -v cygpath >/dev/null 2>&1 && WORK="$(cygpath -m "$WORK")"
+LINUX=0; [ "$(uname -s)" = Linux ] && LINUX=1
 CORPUS="$WORK/corpus"
 # Failure artifacts must live OUTSIDE $WORK: the trap below wipes $WORK on exit,
 # which would delete the very evidence an intermittent failure needs.
@@ -95,8 +99,24 @@ fi
 [ -x "$XTOOL" ] || { echo "binary does not exist $XTOOL"; exit 3; }
 
 # 2) corpus -----------------------------------------------------------------
+# Some samples have to be written by the very lz4 and zstd ytool has inside:
+# another version (the system's) writes other bytes. They are the libraries of
+# build-plugins-linux.sh; without them (CI, a new clone), made here from the
+# sources build-native-linux.sh left, and only the system's as a last resort.
+REF_LZ4="$ROOT/liblz4.so"; REF_ZSTD="$ROOT/libzstd.so"; CS="$ROOT/contrib/.csrc"
+if [ $LINUX = 1 ] && command -v gcc >/dev/null 2>&1; then
+  if [ ! -f "$REF_LZ4" ] && [ -d "$CS/lz4/lib" ]; then
+    ( cd "$CS/lz4/lib" && gcc -shared -fPIC -O2 -Wl,-Bsymbolic lz4.c lz4hc.c lz4frame.c xxhash.c \
+        -o "$WORK/liblz4.so" ) && REF_LZ4="$WORK/liblz4.so"
+  fi
+  if [ ! -f "$REF_ZSTD" ] && [ -d "$CS/zstd-lib/lib" ]; then
+    ( cd "$CS/zstd-lib/lib" && gcc -shared -fPIC -O2 -Wl,-Bsymbolic -DZSTD_DISABLE_ASM -DZSTD_MULTITHREAD -pthread \
+        -I. -Icommon common/*.c compress/*.c decompress/*.c -o "$WORK/libzstd.so" ) && REF_ZSTD="$WORK/libzstd.so"
+  fi
+fi
+[ -f "$REF_ZSTD" ] || REF_ZSTD=libzstd.so.1
 # 75_lz4f_fast.bin must come from the lz4 ytool loads (see gen_corpus.py).
-if [ -f "$ROOT/liblz4.so" ]; then export LZ4_LIB="$ROOT/liblz4.so"; else unset LZ4_LIB; fi
+if [ -f "$REF_LZ4" ]; then export LZ4_LIB="$REF_LZ4"; else unset LZ4_LIB; REF_LZ4=liblz4.so.1; fi
 if [ -f "$ROOT/libdeflate.so" ]; then export LIBDEFLATE_LIB="$ROOT/libdeflate.so"; else unset LIBDEFLATE_LIB; fi
 if [ -f "$ROOT/liblz.so" ]; then export LZLIB_LIB="$ROOT/liblz.so"; else unset LZLIB_LIB; fi
 python3 tests/gen_corpus.py "$CORPUS" >/dev/null || { echo "gen_corpus FAILED"; exit 3; }
@@ -863,7 +883,7 @@ if [ -x "$XTOOL" ] && [ "$(uname -s)" = Linux ] && command -v gcc >/dev/null; th
     # -cfgzstd (0.9.9): parametros avanzados. El frame lo escribe la MISMA libzstd
     # que carga ytool (la de al lado del binario, o la del sistema), via ctypes:
     # nivel 9 con hashLog/chainLog/searchLog/minMatch que el nivel solo no da.
-    ZL="$ROOT/libzstd.so"; [ -f "$ZL" ] || ZL=libzstd.so.1
+    ZL="$REF_ZSTD"
     if python3 - "$ZL" "$P3/zc.zst" <<'EOF'
 import ctypes, sys
 z = ctypes.CDLL(sys.argv[1])
@@ -991,7 +1011,7 @@ EOF
     # -cfglz4 (0.9.9): ds = favorDecSpeed de lz4f (un frame de nivel 12 con
     # favorDecSpeed=1 solo sale con la opcion) y x/ac = tamano y aceleracion de
     # un bloque lz4 crudo (igual que -mlz4:s/a). Los escribe la misma liblz4.
-    L4="$ROOT/liblz4.so"; [ -f "$L4" ] || L4=liblz4.so.1
+    L4="$REF_LZ4"
     if python3 - "$L4" "$P3" <<'EOF'
 import ctypes, sys, random
 z = ctypes.CDLL(sys.argv[1]); r = random.Random(7)
@@ -1470,8 +1490,10 @@ if [ -x "$XTOOL" ]; then
   { [ $r != 0 ] && grep -q "compressed with -e" "$JJ/l2"; } || { jok=0; why="$why decode-sin-e($r)"; }
   "$XTOOL" precomp -mzlib -eno_such_prog_xyz "$Z" "$JJ/n.ytp" > "$JJ/l3" 2>&1; r=$?
   { [ $r != 0 ] && [ ! -e "$JJ/n.ytp" ] && grep -q "not next to ytool nor in PATH" "$JJ/l3"; } || { jok=0; why="$why e-inexistente($r)"; }
-  printf '#!/bin/sh\ncat >/dev/null; echo boom >&2; exit 3\n' > "$JJ/failcomp"; chmod +x "$JJ/failcomp"
-  "$XTOOL" precomp -mzlib "-e$JJ/failcomp" "$Z" "$JJ/f.ytp" > "$JJ/l4" 2>&1; r=$?
+  FC="$JJ/failcomp"
+  if [ $LINUX = 1 ]; then printf '#!/bin/sh\ncat >/dev/null; echo boom >&2; exit 3\n' > "$FC"; chmod +x "$FC"
+  else FC="$FC.cmd"; printf '@more >nul\r\n@echo boom>&2\r\n@exit /b 3\r\n' > "$FC"; fi
+  "$XTOOL" precomp -mzlib "-e$FC" "$Z" "$JJ/f.ytp" > "$JJ/l4" 2>&1; r=$?
   { [ $r != 0 ] && [ ! -e "$JJ/f.ytp" ] && grep -q "failed (exit 3): boom" "$JJ/l4"; } || { jok=0; why="$why e-falla($r)"; }
   "$XTOOL" precomp -mzlib+libdeflate -t1 "$CORPUS/21_zlib_many.bin" "$JJ/t1.ytp" > /dev/null 2>&1
   "$XTOOL" precomp -mzlib+libdeflate -t16 "$CORPUS/21_zlib_many.bin" "$JJ/t16.ytp" > /dev/null 2>&1
@@ -1547,7 +1569,7 @@ if [ -x "$XTOOL" ]; then
   else echo "-- *** -osrep con mas de 2 GiB:$why *** --"; fail=$((fail+1)); fi
   fi
   # Salida que no se puede escribir (disco lleno): -osrep se quedaba colgado.
-  if [ -w /dev/full ]; then
+  if [ $LINUX = 1 ] && [ -w /dev/full ]; then
     head -c 20000000 /dev/urandom > "$NS/full.bin"
     timeout 60 "$XTOOL" precomp -osrep -t2 "$NS/full.bin" - > /dev/full 2> "$NS/log"; r=$?
     rm -f "$NS/full.bin"
@@ -1660,7 +1682,9 @@ if [ -x "$XTOOL" ] && [ -d "$ROOT/tests/golden/0.9.9e" ]; then
   # (YTOOL_PLUGINS=1, el binario de -dYTOOL_PLUGINS)
   SOLO="zlib_l3 zlib_many_t4_l3 raw_deflate_l3 libdeflate_l3 zstd_l3 lz4f_l3 lz4f_fast_l3 lzma_l3 lzip_l3 dedup_osrep_l3"
   # (y preflate y brunsli, incrustados: common/EmbeddedLib.pas)
-  [ "${YTOOL_PLUGINS:-0}" = 1 ] || SOLO="$SOLO flac_l3 wavpack_l3 pja_jpeg_l3 pja_j2k_l3 preflate_l3 png_l3 brunsli_l3 mixed_l3"
+  [ "${YTOOL_PLUGINS:-0}" = 1 ] || SOLO="$SOLO flac_l3 wavpack_l3 pja_jpeg_l3 pja_j2k_l3 png_l3 mixed_l3"
+  # (preflate y brunsli faltan dentro si no se construyeron: la CI no lo hace)
+  [ "${YTOOL_PLUGINS:-0}" = 1 ] || [ "$ALLOW_MISSING_CODECS" = 1 ] || SOLO="$SOLO preflate_l3 brunsli_l3"
   for gname in $SOLO; do
     gline="$(grep "^$gname|" "$ROOT/tests/golden/0.9.9e/MANIFEST")" || continue
     gi="$ROOT/tests/golden/inputs/$(echo "$gline" | cut -d'|' -f2)"
@@ -1890,9 +1914,11 @@ def t(n): o=r.randrange(len(f)-n); return f[o:o+n]
 open('$AF/w.bin','wb').write(b''.join(zlib.compress(b''.join(zlib.compress(t(9000),6)+r.randbytes(200) for _ in range(30)),6) for _ in range(20)))"
   for o in "-d1" "-d1 -zsp1" "-osrep -zsp1" "-d1 -ecat" "-dd -ecat"; do
     d=""; case "$o" in *-ecat) d=-ecat;; esac
+    # (con plugins y sin libzpaqstd al lado, como la CI de Windows, no hay -zsp)
+    case "$o" in *-zsp*) [ "${YTOOL_PLUGINS:-0}" = 1 ] && [ ! -f "$XDIR/libzpaqstd.so" ] && [ ! -f "$XDIR/zpaqstd.dll" ] && continue;; esac
     "$XTOOL" precomp -mzlib $o -t4 "$AF/w.bin" "$AF/b.ytp" >/dev/null 2>&1 || { ok=0; echo "   $o: precomp"; }
     rm -f "$AF/o"; timeout 60 "$XTOOL" decode $d -t4 "$AF/b.ytp" "$AF/o" >/dev/null 2>&1; cmp -s "$AF/w.bin" "$AF/o" || { ok=0; echo "   $o: decode"; }
-    for i in 1 2 3; do
+    [ $LINUX = 1 ] && for i in 1 2 3; do
       timeout 30 "$XTOOL" decode $d -t4 "$AF/b.ytp" /dev/full >/dev/null 2>&1; r=$?
       timeout 30 "$XTOOL" decode $d -t4 "$AF/b.ytp" - 2>/dev/null | head -c 100000 >/dev/null; r="$r ${PIPESTATUS[0]}"
       timeout 30 "$XTOOL" precomp -mzlib $o -t4 "$AF/w.bin" /dev/full >/dev/null 2>&1; r="$r $?"

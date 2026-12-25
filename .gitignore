@@ -8,6 +8,9 @@
 *.compiled
 *.or
 link*.res
+# OSREP's objects come made in its unit (contrib/fetch-osrep-unit.sh): without them
+# a clone does not link
+!contrib/osrep/*.o
 
 # ── Binario principal (se compila; ver README "Building") ────────────────────
 /ytool

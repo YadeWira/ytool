@@ -6,7 +6,7 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install FPC + build deps
         run: sudo apt-get update && sudo apt-get install -y fpc gcc
@@ -38,7 +38,7 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Chocolatey has no standalone FPC package for win64 -- Lazarus bundles
       # FPC 3.2.2 and installs to a predictable path (C:\lazarus), same
@@ -85,6 +85,8 @@ jobs:
         env:
           NO_BUILD: 1
           XTOOL: ./ytool.exe
+          # the variant built above (-dYTOOL_PLUGINS)
+          YTOOL_PLUGINS: "1"
           # Mismo motivo que el job linux: este runner no cruza ninguna DLL de
           # plugin (ver el comentario de arriba), asi que no se le puede exigir
           # que los codecs procesen streams.
