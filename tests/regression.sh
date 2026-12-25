@@ -1569,6 +1569,17 @@ if [ -x "$XTOOL" ]; then
   if [ $gok = 1 ]; then echo "-- -osrep:m1 y m2 con mas de 2 GiB: ok --"; pass=$((pass+1))
   else echo "-- *** -osrep con mas de 2 GiB:$why *** --"; fail=$((fail+1)); fi
   fi
+  # 0.9.9ag: en 32 bits, un indice de 4 GiB o mas (-l32 con mas de 4 GiB)
+  # acababa en "Access violation" (OSREP < 1.1.1). Se niega al empezar.
+  if [ $LINUX = 1 ] && [ "$(od -An -tu1 -j4 -N1 "$XTOOL" | tr -d ' ')" = 1 ] \
+     && [ "$(df -Pk "$NS" | awk 'NR==2 {print $4}')" -gt 5000000 ]; then
+    truncate -s 4500000000 "$NS/4g.bin"
+    "$XTOOL" precomp -osrep:m6:l32 -t2 "$NS/4g.bin" "$NS/4g.ytp" > "$NS/4g.log" 2>&1; r=$?
+    if [ $r != 0 ] && [ ! -e "$NS/4g.ytp" ] && grep -q "more than a 32-bit program can have" "$NS/4g.log"; then
+      echo "-- -osrep:m6:l32 de 32 bits con mas de 4 GiB: error claro: ok --"; pass=$((pass+1))
+    else echo "-- *** -osrep:m6:l32 de 32 bits con mas de 4 GiB: exit $r *** --"; fail=$((fail+1)); fi
+    rm -f "$NS"/4g.*
+  fi
   # Salida que no se puede escribir (disco lleno): -osrep se quedaba colgado.
   if [ $LINUX = 1 ] && [ -w /dev/full ]; then
     head -c 20000000 /dev/urandom > "$NS/full.bin"

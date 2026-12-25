@@ -24,9 +24,16 @@ const
   OsrepMagicHeaderV7 = LongWord($3752534F); { "OSR7", little endian }
   OsrepVersionV7        = 7;
 
+  { v8 (spec/format-v8.md): v7 with patches in the matches and a place for
+    extensions; written by -m7.  DRAFT, not frozen }
+  OsrepMagicHeaderV8 = LongWord($3852534F); { "OSR8", little endian }
+  OsrepVersionV8        = 8;
+  OsrepMaxExtSize       = 16 shl 20;
+  OsrepNearBlockSize    = 32 shl 20;   { -m7's default }
+
   { the product version, not the format version }
-  OsrepProductVersion   = '1.0.0';
-  OsrepProductDate      = '2026-12-24';
+  OsrepProductVersion   = '1.1.1';
+  OsrepProductDate      = '2026-12-25';
 
   OsrepHeaderSize       = 28;
   OsrepFooterSize       = 36;
