@@ -4568,6 +4568,9 @@ type
     StreamIdx: TArray<PInteger>;
     BlockPos: TArray<PInt64>;
     LitState: TArray<XXH64_state_t>;   // per Index: this block's literal hash
+    // per Index (all in 0 at depth 0): the tasks in the block being restored,
+    // and its number
+    Helpers, BlockGen: TArray<Integer>;
   end;
 
 procedure TStreamInfo.Init;
@@ -4649,6 +4652,7 @@ begin
 end;
 
 procedure DecThread(X, Y, Z: IntPtr); forward;
+procedure DecTask(X, Y, Z, G: IntPtr); forward;
 
 // 0.9.9d: what the decoder reads from a container is checked before it is
 // used. A damaged header field (a size, a count, a codec number) was trusted
@@ -4678,8 +4682,9 @@ begin
       try
         if Tasks[I].Status = TThreadStatus.tsReady then
         begin
-          Tasks[I].Update(Index, I, Depth);
-          Tasks[I].Perform(DecThread);
+          Tasks[I].Update(Index, I, Depth, ComVars2[Depth].BlockGen[
+            IfThen(Depth = 0, 0, Index)]);
+          Tasks[I].Perform(DecTask);
           Tasks[I].Start;
         end;
       finally
@@ -4926,6 +4931,25 @@ begin
   Restore(True, X, Y, Z);
 end;
 
+// What a task runs: the streams of a block, unless the block ended before the
+// task began (G is the block's number; see DecChunk).
+procedure DecTask(X, Y, Z, G: IntPtr);
+var
+  I: Integer;
+begin
+  I := IfThen(Z = 0, 0, X);
+  with ComVars2[Z] do
+  begin
+    AtomicIncrement(Helpers[I]);
+    try
+      if AtomicIncrement(BlockGen[I], 0) = G then
+        DecThread(X, Y, Z);
+    finally
+      AtomicDecrement(Helpers[I]);
+    end;
+  end;
+end;
+
 procedure DecInit(Input, Output: TStream; Options: PDecodeOptions);
 var
   I, J, K: Integer;
@@ -5040,6 +5064,8 @@ begin
       SetLength(MemOutput1, Options^.Threads);
       SetLength(MemOutput2, Options^.Threads);
       SetLength(StreamCount, Options^.Threads);
+      SetLength(Helpers, Options^.Threads);
+      SetLength(BlockGen, Options^.Threads);
       SetLength(StreamInfo, Options^.Threads);
       SetLength(StreamIdx, Options^.Threads);
       SetLength(BlockPos, Options^.Threads);
@@ -5311,8 +5337,8 @@ begin
               try
                 if Tasks[I].Status = TThreadStatus.tsReady then
                 begin
-                  Tasks[I].Update(I, I, Depth);
-                  Tasks[I].Perform(DecThread);
+                  Tasks[I].Update(I, I, Depth, BlockGen[0]);
+                  Tasks[I].Perform(DecTask);
                   Tasks[I].Start;
                 end;
               finally
@@ -5372,6 +5398,16 @@ begin
                 ((PByte(MemInput[Index].Memory) + StreamInfo[Index]^.Pos[J])^,
                 StreamHeader^.OldSize);
           end;
+          // 0.9.9af: a task started for this block may not have begun yet, and
+          // it took its stream from the next block, half read: with -d1 and
+          // up decode failed or never ended. (WaitForAll was not done for
+          // nested blocks, and a task it has passed can be started again by
+          // one still running.) The block is closed: a task that comes late
+          // leaves, and those already in it are waited for.
+          I := IfThen(Depth = 0, 0, Index);
+          AtomicIncrement(BlockGen[I]);
+          while AtomicIncrement(Helpers[I], 0) > 0 do
+            Sleep(0);
           if Depth = 0 then
             WaitForAll(Tasks);
         end

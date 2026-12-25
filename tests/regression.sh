@@ -1849,6 +1849,16 @@ PYEOF
     done
     [ "$(sort -u "$AF/race.st" | wc -l)" = 1 ] || { ok=0; echo "   parches: streams distintos segun los hilos"; }
   fi
+  # streams anidados y varios hilos: un hilo que llegaba tarde tomaba un stream del bloque siguiente
+  python3 -c "
+import random,zlib; r=random.Random(9); f=open('$AF/f','rb').read()
+def t(n): o=r.randrange(len(f)-n); return f[o:o+n]
+z=lambda d: zlib.compress(d,6)
+open('$AF/nest.bin','wb').write(z(b''.join(z(b''.join(z(t(r.randrange(200,900))) for _ in range(r.randrange(1,4)))+t(50)) for _ in range(1200))))"
+  "$XTOOL" precomp -mzlib -d2 -t4 "$AF/nest.bin" "$AF/b.ytp" >/dev/null 2>&1
+  for t in 1 2 5 5 5 8; do
+    rm -f "$AF/o"; timeout 60 "$XTOOL" decode -t$t "$AF/b.ytp" "$AF/o" >/dev/null 2>&1; cmp -s "$AF/nest.bin" "$AF/o" || { ok=0; echo "   anidados: decode -t$t"; }
+  done
   # una carpeta como salida de precomp: acababa con 0 sin escribir nada
   "$XTOOL" execute tests/smoke-windows.cmd "$AF/dir" cat {stdin} {stdout} >/dev/null 2>&1 && { ok=0; echo "   salida carpeta (execute)"; }
   "$XTOOL" precomp -mzlib tests/smoke-windows.cmd "$AF/dir" >/dev/null 2>&1 && { ok=0; echo "   salida carpeta"; }
