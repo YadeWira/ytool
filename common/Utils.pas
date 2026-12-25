@@ -2834,14 +2834,18 @@ var
   Buffer: array [0 .. BufferSize - 1] of Byte;
   BytesWritten: DWORD;
 begin
-  BytesWritten := FInput.Read(Buffer[0], BufferSize);
-  while WriteFile(FStdinw, Buffer[0], BytesWritten, BytesWritten, nil) and
-    (BytesWritten > 0) do
-  begin
-    Inc(FInSize, BytesWritten);
+  // closed also when the input cannot be read: the program waited for more
+  try
     BytesWritten := FInput.Read(Buffer[0], BufferSize);
+    while WriteFile(FStdinw, Buffer[0], BytesWritten, BytesWritten, nil) and
+      (BytesWritten > 0) do
+    begin
+      Inc(FInSize, BytesWritten);
+      BytesWritten := FInput.Read(Buffer[0], BufferSize);
+    end;
+  finally
+    CloseHandleEx(FStdinw);
   end;
-  CloseHandleEx(FStdinw);
 end;
 
 procedure TProcessStream.ExecErrorTask;
@@ -2981,9 +2985,13 @@ begin
   Result := False;
   if Assigned(FRunner) then
     exit(LibDone);
-  CloseHandleEx(FStdinw);
-  CloseHandleEx(FStdoutr);
-  CloseHandleEx(FStderrr);
+  // 0.9.9af: an end that a task uses is closed by that task. Closed here, the
+  // rest of the program's output was lost when ytool's output was slow, with
+  // exit code 0 (precomp -e).
+  if not Assigned(FInput) then
+    CloseHandleEx(FStdinw);
+  if not Assigned(FOutput) then
+    CloseHandleEx(FStdoutr);
   FTask.Wait;
   FTask2.Wait;
   WaitForSingleObject(FProcessInfo.hProcess, INFINITE);
@@ -3078,14 +3086,18 @@ var
   Buffer: array [0 .. BufferSize - 1] of Byte;
   BytesRead: LongInt;
 begin
-  BytesRead := FInput.Read(Buffer[0], BufferSize);
-  while BytesRead > 0 do
-  begin
-    FProcess.Input.WriteBuffer(Buffer[0], BytesRead);
-    Inc(FInSize, BytesRead);
+  // closed also when the input cannot be read: the program waited for more
+  try
     BytesRead := FInput.Read(Buffer[0], BufferSize);
+    while BytesRead > 0 do
+    begin
+      FProcess.Input.WriteBuffer(Buffer[0], BytesRead);
+      Inc(FInSize, BytesRead);
+      BytesRead := FInput.Read(Buffer[0], BufferSize);
+    end;
+  finally
+    FProcess.CloseInput;
   end;
-  FProcess.CloseInput;
 end;
 
 procedure TProcessStream.ExecErrorTask;
@@ -3161,7 +3173,9 @@ function TProcessStream.Done: Boolean;
 begin
   if Assigned(FRunner) then
     exit(LibDone);
-  FProcess.CloseInput;
+  // with FInput, ExecWriteTask uses it and closes it
+  if not Assigned(FInput) then
+    FProcess.CloseInput;
   FTask.Wait;
   FTask2.Wait;
   FProcess.WaitOnExit;
@@ -3364,7 +3378,10 @@ end;
 
 function TProcessStream.LibDone: Boolean;
 begin
-  CloseHandleEx(FLibIn);
+  // with FInput, LibWriteTask uses it and closes it (closed here, it went on
+  // writing to handle 0, the terminal)
+  if not Assigned(FInput) then
+    CloseHandleEx(FLibIn);
   FTask.Wait;
   FTask2.Wait;
   FLibTask.Wait;
@@ -3380,7 +3397,8 @@ begin
     exit;
   if Assigned(FLibTask) then
   begin
-    CloseHandleEx(FLibIn);
+    if not Assigned(FInput) then
+      CloseHandleEx(FLibIn);
     FLibTask.Wait;
     FTask.Wait;
     FTask2.Wait;
