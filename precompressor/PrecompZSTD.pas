@@ -862,6 +862,13 @@ begin
                 SetBits(StreamInfo^.Option, 0, 30, 1);
                 StreamInfo^.Resource := StreamInfo^.Resource and
                   not Integer($20000000);
+                // 0.9.9af: a patch is made against Buffer, and decode makes
+                // the plain variant: leave that one there, not the last tried
+                if DIFF_TOLERANCE > 0 then
+                  Res1 := ZOnePass(cctx[Instance], StreamInfo^.Option,
+                    StreamInfo^.Resource, IfThen(GetBits(StreamInfo^.Option, 8,
+                    1) = 0, I, -I), NewInput, StreamInfo^.NewSize, Buffer,
+                    StreamInfo^.NewSize);
               end;
             end
             else

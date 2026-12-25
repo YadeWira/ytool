@@ -17,8 +17,8 @@ interface
 function DirectoryExists(const Dir: String): Boolean;
 { True if the folder is there at the end, whoever made it }
 function ForceDirectories(const Dir: String): Boolean;
-{$IFDEF MSWINDOWS}
 function IsLink(const Dir: String): Boolean;
+{$IFDEF MSWINDOWS}
 { True if both are there and are one folder, by whatever links }
 function SameFolder(const A, B: String): Boolean;
 {$ENDIF}
@@ -28,6 +28,9 @@ implementation
 uses
 {$IFDEF MSWINDOWS}
   Windows,
+{$ENDIF}
+{$IFDEF UNIX}
+  BaseUnix,
 {$ENDIF}
   SysUtils;
 
@@ -93,33 +96,39 @@ begin
     (Attr and FILE_ATTRIBUTE_REPARSE_POINT <> 0);
 end;
 
+function GetFinalPathNameByHandleW(H: THandle; Path: PWideChar;
+  Size, Flags: DWORD): DWORD; stdcall;
+  external 'kernel32.dll' name 'GetFinalPathNameByHandleW';
+
+// By the real path of each. The numbers that tell files apart are no use
+// here: under Wine two disks may have the same ones, and one mounted inside
+// the other was left out as a loop
 function SameFolder(const A, B: String): Boolean;
 
-  function Info(const Dir: String; out I: TByHandleFileInformation): Boolean;
+  function Final(const Dir: String): UnicodeString;
   var
     H: THandle;
+    N: DWORD;
   begin
+    Result := '';
     H := CreateFileW(PWideChar(UnicodeString(Dir)), 0, FILE_SHARE_READ or
       FILE_SHARE_WRITE or FILE_SHARE_DELETE, nil, OPEN_EXISTING,
       FILE_FLAG_BACKUP_SEMANTICS, 0);
     if H = INVALID_HANDLE_VALUE then
-      exit(False);
-    Result := GetFileInformationByHandle(H, I);
+      exit;
+    SetLength(Result, 32768);
+    N := GetFinalPathNameByHandleW(H, PWideChar(Result), Length(Result), 0);
+    if N >= DWORD(Length(Result)) then
+      N := 0;
+    SetLength(Result, N);
     CloseHandle(H);
   end;
 
 var
-  X, Y: TByHandleFileInformation;
+  X: UnicodeString;
 begin
-  Result := Info(A, X) and Info(B, Y) and
-    (X.dwVolumeSerialNumber = Y.dwVolumeSerialNumber) and
-    (X.nFileIndexHigh = Y.nFileIndexHigh) and
-    (X.nFileIndexLow = Y.nFileIndexLow) and
-    (X.nFileIndexHigh or X.nFileIndexLow <> 0) and   // 0: a disk without them
-    // Wine: several disks have the serial number 0, and their roots the same
-    // index. When in doubt they are two folders: the data is kept
-    (Int64(X.ftCreationTime) = Int64(Y.ftCreationTime)) and
-    (Int64(X.ftLastWriteTime) = Int64(Y.ftLastWriteTime));
+  X := Final(A);
+  Result := (X <> '') and (X = Final(B));
 end;
 
 {$ELSE}
@@ -132,6 +141,14 @@ end;
 function ForceDirectories(const Dir: String): Boolean;
 begin
   Result := SysUtils.ForceDirectories(Dir);
+end;
+
+function IsLink(const Dir: String): Boolean;
+var
+  St: Stat;
+begin
+  Result := (FpLStat(ExcludeTrailingPathDelimiter(Dir), St) = 0) and
+    FpS_ISLNK(St.st_mode);
 end;
 
 {$ENDIF}

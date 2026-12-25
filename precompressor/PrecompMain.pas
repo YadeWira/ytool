@@ -2522,7 +2522,9 @@ begin
           // 0.9.9af: it was forgotten, and what zstd keeps there (a frame
           // written from a pipe, -cfgzstd) is needed to rebuild the stream:
           // the second copy of such a frame could not be decoded
-          SI1.Resource := DBTyp.Resource;
+          // (a plugin's is its own: it is given back what its scan found)
+          if @Codecs[SI2.Codec].Process <> @PrecompDLL.Codec.Process then
+            SI1.Resource := DBTyp.Resource;
           SI1.Status := TStreamStatus.Database;
         end;
       end;

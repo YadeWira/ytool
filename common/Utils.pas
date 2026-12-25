@@ -1959,9 +1959,17 @@ var
     // separator, and a file "a\b" came back as "b" (missing, skipped)
     D := FpOpenDir(Dir);
     // 0.9.9af: it was stored as an empty folder, without a word
+    // (a link to one is skipped, with a warning)
     if D = nil then
-      raise EFOpenError.CreateFmt('cannot read the folder %s: %s', [Dir,
-        SysErrorMessage(fpgeterrno)]);
+    begin
+      I := fpgeterrno;
+      if (Rel = '') or not IsLink(Dir) then
+        raise EFOpenError.CreateFmt('cannot read the folder %s: %s', [Dir,
+          SysErrorMessage(I)]);
+      DirWarn('a link that cannot be opened', ExcludeTrailingPathDelimiter(Dir));
+      SetLength(Seen, Mark);
+      exit;
+    end;
     begin
       try
         repeat
@@ -1976,7 +1984,12 @@ var
           DirCheckName(Name, Full);
           if FpStat(Full, St) <> 0 then
           begin
-            DirWarn('a link to nothing', Full);
+            I := fpgeterrno;
+            if IsLink(Full) then
+              DirWarn('a link to nothing', Full)
+            else if I <> ESysENOENT then   // that one: deleted meanwhile
+              raise EFOpenError.CreateFmt('cannot read %s: %s', [Full,
+                SysErrorMessage(I)]);
             continue;
           end;
           if FpS_ISDIR(St.st_mode) then

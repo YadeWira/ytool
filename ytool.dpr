@@ -534,6 +534,14 @@ begin
     Result := CreateOutputFile(Output);
 end;
 
+// 0.9.9af: precomp and execute ended with 0 and wrote nothing
+procedure RefuseFolder(const Output: string);
+begin
+  if (Output <> '') and DirectoryExists(Output) then
+    raise Exception.CreateFmt('%s is a folder: give a file name as the output',
+      [Output]);
+end;
+
 {$IFDEF MSWINDOWS}
 function CheckInstance(const InstanceName: string): boolean;
 var
@@ -902,11 +910,7 @@ begin
         end
         else
         begin
-          // 0.9.9af: it ended with 0 and wrote nothing
-          if (ParamArgSafe(1, 1) <> '') and DirectoryExists(ParamArgSafe(1, 1))
-          then
-            raise Exception.CreateFmt('%s is a folder: give a file name as the ' +
-              'output', [ParamArgSafe(1, 1)]);
+          RefuseFolder(ParamArgSafe(1, 1));
           Output := TBufferedStream.Create(GetOutStream(ParamArgSafe(1, 1)),
             False, BufferSize);
         end;
@@ -1017,6 +1021,7 @@ begin
           BufferSize);
         IOExecute.Parse(ParamArg[0], ExecuteEnc);
         IOExecute.CheckProgram(StrArray);
+        RefuseFolder(ParamArg[1, 1]);
         Output := TBufferedStream.Create(GetOutStream(ParamArg[1, 1]), False,
           BufferSize);
         try

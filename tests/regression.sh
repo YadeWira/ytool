@@ -1762,12 +1762,28 @@ if [ -x "$XTOOL" ]; then
     n="$("$XTOOL" precomp -t1 -mzstd -cfgzstd:st5:wl18:hl17:cl18:sl4:mm4:tl24 "$AF/b" "$AF/b.ytp" 2>&1 | sed -n 's/^Streams: \([0-9]*\) .*/\1/p')"
     "$XTOOL" decode "$AF/b.ytp" "$AF/o" >/dev/null 2>&1; { cmp -s "$AF/b" "$AF/o" && [ "$n" = 2 ]; } || { ok=0; echo "   zstd repetido: -cfgzstd ($n)"; }
   fi
+  # un frame de tuberia que solo sale con parche (nivel pedido distinto del suyo)
+  if command -v zstd >/dev/null; then
+    python3 -c "import base64,random,sys; r=random.Random(5); sys.stdout.buffer.write(base64.b64encode(r.randbytes(150000))+open('$AF/f','rb').read(8000))" > "$AF/r"
+    for lz in "-6 l7" "-8 l9" "-4 l3" "-12 l13"; do
+      zstd -q ${lz% *} -c < "$AF/r" > "$AF/z"; rm -f "$AF/o"
+      "$XTOOL" precomp -t1 -mzstd:${lz#* } "$AF/z" "$AF/b.ytp" >/dev/null 2>&1; "$XTOOL" decode "$AF/b.ytp" "$AF/o" >/dev/null 2>&1
+      cmp -s "$AF/z" "$AF/o" || { ok=0; echo "   zstd con parche: $lz"; }
+    done
+  fi
   # una carpeta como salida de precomp: acababa con 0 sin escribir nada
+  "$XTOOL" execute tests/smoke-windows.cmd "$AF/dir" cat {stdin} {stdout} >/dev/null 2>&1 && { ok=0; echo "   salida carpeta (execute)"; }
   "$XTOOL" precomp -mzlib tests/smoke-windows.cmd "$AF/dir" >/dev/null 2>&1 && { ok=0; echo "   salida carpeta"; }
   # una subcarpeta ilegible se guardaba vacia
   echo x > "$AF/in/sub/x"; chmod 000 "$AF/in/sub"
   if ! ls "$AF/in/sub" >/dev/null 2>&1; then
     "$XTOOL" precomp -mzlib "$AF/in" "$AF/i.ytp" >/dev/null 2>&1 && { ok=0; echo "   carpeta ilegible"; }
+  fi
+  # un enlace a ella es solo un aviso; una carpeta sin permiso de paso, un error
+  mkdir -p "$AF/ln"; echo y > "$AF/ln/y"; ln -s "$AF/in/sub" "$AF/ln/l"; rm -rf "$AF/lo"
+  if ! ls "$AF/in/sub" >/dev/null 2>&1; then
+    { "$XTOOL" precomp -mzlib "$AF/ln" "$AF/l.ytp" 2>&1 | grep "cannot be opened" >/dev/null && "$XTOOL" decode "$AF/l.ytp" "$AF/lo" >/dev/null 2>&1 && cmp -s "$AF/ln/y" "$AF/lo/y"; } || { ok=0; echo "   enlace a carpeta ilegible"; }
+    chmod 444 "$AF/in/sub"; "$XTOOL" precomp -mzlib "$AF/in" "$AF/i.ytp" >/dev/null 2>&1 && { ok=0; echo "   carpeta sin x"; }
   fi
   chmod 755 "$AF/in/sub"
   if [ $ok = 1 ]; then echo "-- zstd repetido, salida que es una carpeta, carpeta ilegible: ok --"; pass=$((pass+1))
