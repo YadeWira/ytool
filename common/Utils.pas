@@ -1958,7 +1958,10 @@ var
     // opendir/readdir, not FindFirst: FPC's takes "\" in a name for a
     // separator, and a file "a\b" came back as "b" (missing, skipped)
     D := FpOpenDir(Dir);
-    if D <> nil then
+    // 0.9.9af: it was stored as an empty folder, without a word
+    if D = nil then
+      raise EFOpenError.CreateFmt('cannot read the folder %s: %s', [Dir,
+        SysErrorMessage(fpgeterrno)]);
     begin
       try
         repeat
@@ -1997,8 +2000,22 @@ var
       end;
     end;
 {$ELSE}
-    if FindFirst(Dir + '*', faAnyFile or faDirectory or faHidden or
-      faSysFile, SR) = 0 then
+    I := FindFirst(Dir + '*', faAnyFile or faDirectory or faHidden or
+      faSysFile, SR);
+    // 0.9.9af: it was stored as an empty folder, without a word. Of the links
+    // some are not to be opened (Windows has them in every user's folder)
+    if (I <> 0) and (I <> ERROR_FILE_NOT_FOUND) and (I <> ERROR_NO_MORE_FILES)
+    then
+    begin
+      FindClose(SR);
+      if (Rel = '') or not IsLink(Dir) then
+        raise EFOpenError.CreateFmt('cannot read the folder %s: %s', [Dir,
+          SysErrorMessage(I)]);
+      DirWarn('a link that cannot be opened', ExcludeTrailingPathDelimiter(Dir));
+      SetLength(Seen, Mark);
+      exit;
+    end;
+    if I = 0 then
     begin
       try
         repeat

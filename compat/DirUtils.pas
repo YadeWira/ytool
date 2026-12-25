@@ -18,6 +18,7 @@ function DirectoryExists(const Dir: String): Boolean;
 { True if the folder is there at the end, whoever made it }
 function ForceDirectories(const Dir: String): Boolean;
 {$IFDEF MSWINDOWS}
+function IsLink(const Dir: String): Boolean;
 { True if both are there and are one folder, by whatever links }
 function SameFolder(const A, B: String): Boolean;
 {$ENDIF}
@@ -82,6 +83,16 @@ begin
   Result := Make(SetDirSeparators(Dir)) and DirectoryExists(Dir);
 end;
 
+function IsLink(const Dir: String): Boolean;
+var
+  Attr: DWORD;
+begin
+  Attr := GetFileAttributesW(PWideChar(UnicodeString(
+    ExcludeTrailingPathDelimiter(Dir))));
+  Result := (Attr <> INVALID_FILE_ATTRIBUTES) and
+    (Attr and FILE_ATTRIBUTE_REPARSE_POINT <> 0);
+end;
+
 function SameFolder(const A, B: String): Boolean;
 
   function Info(const Dir: String; out I: TByHandleFileInformation): Boolean;
@@ -104,7 +115,11 @@ begin
     (X.dwVolumeSerialNumber = Y.dwVolumeSerialNumber) and
     (X.nFileIndexHigh = Y.nFileIndexHigh) and
     (X.nFileIndexLow = Y.nFileIndexLow) and
-    (X.nFileIndexHigh or X.nFileIndexLow <> 0);   // 0: a disk without them
+    (X.nFileIndexHigh or X.nFileIndexLow <> 0) and   // 0: a disk without them
+    // Wine: several disks have the serial number 0, and their roots the same
+    // index. When in doubt they are two folders: the data is kept
+    (Int64(X.ftCreationTime) = Int64(Y.ftCreationTime)) and
+    (Int64(X.ftLastWriteTime) = Int64(Y.ftLastWriteTime));
 end;
 
 {$ELSE}

@@ -1745,6 +1745,35 @@ PYEOF
   fi
 fi
 
+# --- 0.9.9af: lo que daba un .ytp malo o incompleto sin decirlo -------------------
+if [ -x "$XTOOL" ]; then
+  AF="$WORK/af"; rm -rf "$AF"; mkdir -p "$AF/in/sub" "$AF/dir"; ok=1
+  head -c 200000 common/Utils.pas > "$AF/f"
+  if command -v zstd >/dev/null; then
+    # el mismo frame de zstd dos veces, sin tamaño (de una tuberia) y con ajustes
+    for l in 1 3 19; do
+      zstd -q -$l -c < "$AF/f" > "$AF/z"; { cat "$AF/z"; echo mid; cat "$AF/z" "$AF/z"; } > "$AF/b"
+      for o in "-t1" "-t4" "-t1 -dd"; do
+        rm -f "$AF/o"; "$XTOOL" precomp $o -mzstd "$AF/b" "$AF/b.ytp" >/dev/null 2>&1
+        "$XTOOL" decode "$AF/b.ytp" "$AF/o" >/dev/null 2>&1; cmp -s "$AF/b" "$AF/o" || { ok=0; echo "   zstd repetido: -$l $o"; }
+      done
+    done
+    zstd -q -f --zstd=strategy=5,windowLog=18,hashLog=17,chainLog=18,searchLog=4,minMatch=4,targetLength=24 "$AF/f" -o "$AF/z"; cat "$AF/z" "$AF/z" > "$AF/b"; rm -f "$AF/o"
+    n="$("$XTOOL" precomp -t1 -mzstd -cfgzstd:st5:wl18:hl17:cl18:sl4:mm4:tl24 "$AF/b" "$AF/b.ytp" 2>&1 | sed -n 's/^Streams: \([0-9]*\) .*/\1/p')"
+    "$XTOOL" decode "$AF/b.ytp" "$AF/o" >/dev/null 2>&1; { cmp -s "$AF/b" "$AF/o" && [ "$n" = 2 ]; } || { ok=0; echo "   zstd repetido: -cfgzstd ($n)"; }
+  fi
+  # una carpeta como salida de precomp: acababa con 0 sin escribir nada
+  "$XTOOL" precomp -mzlib tests/smoke-windows.cmd "$AF/dir" >/dev/null 2>&1 && { ok=0; echo "   salida carpeta"; }
+  # una subcarpeta ilegible se guardaba vacia
+  echo x > "$AF/in/sub/x"; chmod 000 "$AF/in/sub"
+  if ! ls "$AF/in/sub" >/dev/null 2>&1; then
+    "$XTOOL" precomp -mzlib "$AF/in" "$AF/i.ytp" >/dev/null 2>&1 && { ok=0; echo "   carpeta ilegible"; }
+  fi
+  chmod 755 "$AF/in/sub"
+  if [ $ok = 1 ]; then echo "-- zstd repetido, salida que es una carpeta, carpeta ilegible: ok --"; pass=$((pass+1))
+  else echo "-- *** 0.9.9af: comportamiento equivocado *** --"; fail=$((fail+1)); fi
+fi
+
 echo "-- resumen: $pass OK, $fail FAIL ($err por exit code != 0, $dead por codec muerto) --"
 [ "$dead" -gt 0 ] && echo "AVISO: $dead caso(s) fueron reversibles pero el codec no proceso NINGUN stream (guardo literal)."
 [ "$err" -gt 0 ] && echo "AVISO: $err caso(s) abortaron; eso NO es un fallo de reversibilidad. Artefactos en $FAILDIR/"

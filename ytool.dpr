@@ -901,8 +901,15 @@ begin
             Chunk), False, BufferSize);
         end
         else
+        begin
+          // 0.9.9af: it ended with 0 and wrote nothing
+          if (ParamArgSafe(1, 1) <> '') and DirectoryExists(ParamArgSafe(1, 1))
+          then
+            raise Exception.CreateFmt('%s is a folder: give a file name as the ' +
+              'output', [ParamArgSafe(1, 1)]);
           Output := TBufferedStream.Create(GetOutStream(ParamArgSafe(1, 1)),
             False, BufferSize);
+        end;
         RegisterOutput(Output, ParamArgSafe(1, 1));
         // as xtool 0.9.9 does, before the stats
         WriteLine('Processing input: ' + ParamArgSafe(1, 0));

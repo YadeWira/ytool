@@ -2154,18 +2154,24 @@ var
 begin
   Result := False;
   Move(StreamInfo.Checksum, A, A.Size);
-  AtomicExchange(LCount, DBCount[A]);
-  for I := 0 to LCount - 1 do
-  begin
-    DB := @DBInfo[A, I];
-    if (DB^.Size = StreamInfo.OldSize) and CompareMem(@DB^.Checksum,
-      @StreamInfo.Checksum, SizeOf(DB^.Checksum)) then
+  // 0.9.9af: locked, AddDB on another thread may move the array
+  GlobalSync.Acquire;
+  try
+    LCount := DBCount[A];
+    for I := 0 to LCount - 1 do
     begin
-      if Assigned(Database) then
-        Move(DB^, Database^, SizeOf(TDatabase));
-      Result := True;
-      break;
+      DB := @DBInfo[A, I];
+      if (DB^.Size = StreamInfo.OldSize) and CompareMem(@DB^.Checksum,
+        @StreamInfo.Checksum, SizeOf(DB^.Checksum)) then
+      begin
+        if Assigned(Database) then
+          Move(DB^, Database^, SizeOf(TDatabase));
+        Result := True;
+        break;
+      end;
     end;
+  finally
+    GlobalSync.Release;
   end;
 end;
 
@@ -2183,6 +2189,7 @@ begin
       DB.Size := StreamInfo.OldSize;
       DB.Codec := StreamInfo.Codec;
       DB.Option := StreamInfo.Option;
+      DB.Resource := StreamInfo.Resource;
       Move(StreamInfo.Checksum, DB.Checksum, SizeOf(DB.Checksum));
       DB.Status := StreamInfo.Status;
       // 0.8.3: same as DDInfo1 â geometric growth; the live count is DBCount[A]
@@ -2512,6 +2519,10 @@ begin
         else
         begin
           SI1.Option := DBTyp.Option;
+          // 0.9.9af: it was forgotten, and what zstd keeps there (a frame
+          // written from a pipe, -cfgzstd) is needed to rebuild the stream:
+          // the second copy of such a frame could not be decoded
+          SI1.Resource := DBTyp.Resource;
           SI1.Status := TStreamStatus.Database;
         end;
       end;
@@ -2623,6 +2634,7 @@ begin
         if Result then
         begin
           SI2.Option := SI1.Option;
+          SI2.Resource := SI1.Resource;
           SI2.Status := TStreamStatus.Predicted
         end
         else

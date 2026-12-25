@@ -275,6 +275,7 @@ type
     Size: Integer;
     Codec: Byte;
     Option: Integer;
+    Resource: Integer;
     Checksum: XXH128_hash_t;
     Status: TStreamStatus;
   end;
