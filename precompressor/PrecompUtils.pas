@@ -1216,6 +1216,8 @@ var
 
 begin
   Result := 0;
+  if (OldSize <= 0) or (NewSize <= 0) then
+    exit;
   BufferSize := Min(ZSTDLib.ZSTD_CStreamOutSize, Length(Buffer));
   Ctx := _PrecompVar[Instance].ZSTDCtx1;
   Oup.dst := @Buffer[0];
@@ -1226,7 +1228,10 @@ begin
   Inp.Pos := 0;
   ZSTDLib.ZSTD_initCStream(Ctx, DIFF_CLEVEL);
   ZSTDLib.ZSTD_CCtx_setParameter(Ctx, ZSTDLib.ZSTD_cParameter.ZSTD_c_windowLog,
-    highbit64(NewSize) + 1);
+    // 0.9.9af: 10 is zstd's least. Under 512 bytes it refused the value and
+    // kept the last patch's, and decode, which had seen others, could not
+    // open the patch
+    Max(10, highbit64(NewSize) + 1));
   ZSTDLib.ZSTD_CCtx_setParameter(Ctx,
     ZSTDLib.ZSTD_cParameter.ZSTD_c_enableLongDistanceMatching, 1);
   ZSTDLib.ZSTD_CCtx_refPrefix(Ctx, NewBuff, NewSize);
@@ -1304,8 +1309,11 @@ begin
   Inp.src := PatchBuff;
   Inp.Size := PatchSize;
   Inp.Pos := 0;
+  // (under 512 bytes: any window, for the files written before 0.9.9af; 30 is
+  // the most on 32 bits)
   ZSTDLib.ZSTD_DCtx_setParameter(Ctx,
-    ZSTDLib.ZSTD_dParameter.ZSTD_d_windowLogMax, highbit64(OldSize) + 1);
+    ZSTDLib.ZSTD_dParameter.ZSTD_d_windowLogMax,
+    IfThen(OldSize < 512, 30, highbit64(OldSize) + 1));
   ZSTDLib.ZSTD_DCtx_refPrefix(Ctx, OldBuff, OldSize);
   while Inp.Pos < Inp.Size do
   begin

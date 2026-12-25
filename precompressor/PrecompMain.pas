@@ -417,12 +417,28 @@ begin
   end
   else if SameText(Codec, 'zstd') then
   begin
-    // (libzstd's own: ZSTD_minCLevel, ZSTD_maxCLevel)
-    Lo := -131072;
+    // (0.9.9af: the .ytp has no room for the sign: with l-3 it did not decode.
+    // zstd's --fast levels are f1)
+    Lo := 0;
     Hi := 22;
   end
-  // (zlib's l is level and memory level, l68; the others are left to the
-  // codec)
+  else if SameText(Codec, 'lz4hc') or SameText(Codec, 'lz4f') then
+  begin
+    Lo := 0;
+    Hi := 12;
+  end
+  else if (IndexText(Codec, ['lzo1x', 'lzna', 'kraken', 'mermaid', 'selkie',
+    'hydra', 'leviathan']) >= 0) then
+  begin
+    Lo := 0;
+    Hi := 9;
+  end
+  else if SameText(Codec, 'zlib') then
+  begin
+    // (level and memory level: l68)
+    Lo := 0;
+    Hi := 99;
+  end
   else
     Result := False;
 end;

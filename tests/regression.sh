@@ -1802,6 +1802,22 @@ PYEOF
       cmp -s "$AF/$sf" "$AF/o" || { ok=0; echo "   zstd tras uno que no cabe: $sf $o"; }
     done; done
   fi
+  # niveles que no caben en el .ytp (l-3 se leia como l29): se saltan con aviso
+  if command -v zstd >/dev/null; then
+    zstd -q --fast=3 --no-check -f "$AF/f" -o "$AF/neg"
+    for o in -mzstd:l-3 -mlz4f:l-5 -mlz4hc:l16 -mzstd:f1; do
+      "$XTOOL" precomp -t1 $o "$AF/neg" "$AF/b.ytp" >"$AF/l" 2>&1; "$XTOOL" decode -t1 "$AF/b.ytp" "$AF/o" >/dev/null 2>&1
+      cmp -s "$AF/neg" "$AF/o" || { ok=0; echo "   nivel fuera de rango: $o"; }
+      [ "$o" = -mzstd:f1 ] || grep "is out of" "$AF/l" >/dev/null || { ok=0; echo "   nivel sin aviso: $o"; }
+    done
+  fi
+  # parches contra menos de 512 bytes, tras otros parches (tests/zstd-tiny.py)
+  if command -v zstd >/dev/null && python3 tests/zstd-tiny.py "$AF/tiny.bin" 2>/dev/null; then
+    for o in "-mzstd:l3" "-mzstd:l3 -df10p" "-mzstd:l3 -df4kb"; do
+      "$XTOOL" precomp -t1 $o "$AF/tiny.bin" "$AF/b.ytp" >/dev/null 2>&1; "$XTOOL" decode -t1 "$AF/b.ytp" "$AF/o" >/dev/null 2>&1
+      cmp -s "$AF/tiny.bin" "$AF/o" || { ok=0; echo "   parche muy chico: $o"; }
+    done
+  fi
   # una carpeta como salida de precomp: acababa con 0 sin escribir nada
   "$XTOOL" execute tests/smoke-windows.cmd "$AF/dir" cat {stdin} {stdout} >/dev/null 2>&1 && { ok=0; echo "   salida carpeta (execute)"; }
   "$XTOOL" precomp -mzlib tests/smoke-windows.cmd "$AF/dir" >/dev/null 2>&1 && { ok=0; echo "   salida carpeta"; }
