@@ -324,6 +324,7 @@ type
     FLibTask: TTask;
     FLibExit: Integer;
     FLibRunning: Boolean;
+    FOutClosed: Boolean;
 {$IFDEF MSWINDOWS}
     FProcessInfo: TProcessInformation;
     FStdinr, FStdinw: THandle;
@@ -356,6 +357,13 @@ type
     function Write(const Buffer; Count: LongInt): LongInt; override;
     function Execute: Boolean;
     procedure Wait;
+    // Nobody will read what is left of its output: a program that still
+    // writes gets an error instead of waiting for ever (Wait and Done do not
+    // end while it does). For after an error.
+    procedure CloseOutput;
+    // after Done: what it wrote could not be stored (a full disk). Its exit
+    // code can be 0 all the same
+    function OutputFailed: Boolean;
     function Done: Boolean;
     function Running: Boolean;
     property InSize: Int64 read FInSize;
@@ -2756,6 +2764,8 @@ var
   BytesRead: DWORD;
 begin
   Result := 0;
+  if FOutClosed then
+    exit;
   if Assigned(FRunner) then
   begin
     if Assigned(FOutput) then
@@ -2804,13 +2814,17 @@ var
   Buffer: array [0 .. BufferSize - 1] of Byte;
   BytesRead: DWORD;
 begin
-  while ReadFile(FStdoutr, Buffer[0], Length(Buffer), BytesRead, nil) and
-    (BytesRead > 0) do
-  begin
-    Inc(FOutSize, BytesRead);
-    FOutput.WriteBuffer(Buffer[0], BytesRead);
+  // closed also when the output cannot be written: see LibReadTask
+  try
+    while ReadFile(FStdoutr, Buffer[0], Length(Buffer), BytesRead, nil) and
+      (BytesRead > 0) do
+    begin
+      Inc(FOutSize, BytesRead);
+      FOutput.WriteBuffer(Buffer[0], BytesRead);
+    end;
+  finally
+    CloseHandleEx(FStdoutr);
   end;
-  CloseHandleEx(FStdoutr);
 end;
 
 procedure TProcessStream.ExecWriteTask;
@@ -2978,7 +2992,7 @@ begin
   FExitCode := Integer(dwExitCode);
   if FTask.Status <> TThreadStatus.tsErrored then
     FTask.RaiseLastError;
-  Result := dwExitCode = 0;
+  Result := (dwExitCode = 0) and not OutputFailed;
 end;
 
 function TProcessStream.Running: Boolean;
@@ -3002,6 +3016,8 @@ function TProcessStream.Read(var Buffer; Count: LongInt): LongInt;
 begin
   if Assigned(FOutput) then
     raise EReadError.CreateRes(@SReadError);
+  if FOutClosed then
+    exit(0);
   if Assigned(FRunner) then
   begin
     Result := Max(0, FileRead(FLibOut, Buffer, Count));
@@ -3040,14 +3056,19 @@ var
   Buffer: array [0 .. BufferSize - 1] of Byte;
   BytesRead: LongInt;
 begin
-  repeat
-    BytesRead := FProcess.Output.Read(Buffer[0], BufferSize);
-    if BytesRead > 0 then
-    begin
-      Inc(FOutSize, BytesRead);
-      FOutput.WriteBuffer(Buffer[0], BytesRead);
-    end;
-  until BytesRead <= 0;
+  // closed also when the output cannot be written: see LibReadTask
+  try
+    repeat
+      BytesRead := FProcess.Output.Read(Buffer[0], BufferSize);
+      if BytesRead > 0 then
+      begin
+        Inc(FOutSize, BytesRead);
+        FOutput.WriteBuffer(Buffer[0], BytesRead);
+      end;
+    until BytesRead <= 0;
+  finally
+    FProcess.CloseOutput;
+  end;
 end;
 
 procedure TProcessStream.ExecWriteTask;
@@ -3154,7 +3175,7 @@ begin
       FExitCode := FProcess.ExitStatus;
   if FTask.Status <> TThreadStatus.tsErrored then
     FTask.RaiseLastError;
-  Result := FProcess.ExitStatus = 0;
+  Result := (FProcess.ExitStatus = 0) and not OutputFailed;
 end;
 
 function TProcessStream.Running: Boolean;
@@ -3212,6 +3233,27 @@ begin
     FpFcntl(R, F_SETFD, 1); // FD_CLOEXEC
     FpFcntl(W, F_SETFD, 1);
   end;
+{$ENDIF}
+end;
+
+function TProcessStream.OutputFailed: Boolean;
+begin
+  Result := Assigned(FOutput) and (FTask.Status = TThreadStatus.tsErrored);
+end;
+
+procedure TProcessStream.CloseOutput;
+begin
+  if FOutClosed or Assigned(FOutput) then
+    exit;
+  FOutClosed := True;
+  if Assigned(FRunner) then
+    CloseHandleEx(FLibOut)
+  else
+{$IFDEF MSWINDOWS}
+    CloseHandleEx(FStdoutr);
+{$ELSE}
+  if Assigned(FProcess) then
+    FProcess.CloseOutput;
 {$ENDIF}
 end;
 
@@ -3329,7 +3371,7 @@ begin
   FExitCode := FLibExit;
   if FTask.Status <> TThreadStatus.tsErrored then
     FTask.RaiseLastError;
-  Result := FLibExit = 0;
+  Result := (FLibExit = 0) and not OutputFailed;
 end;
 
 procedure TProcessStream.LibFree;

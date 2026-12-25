@@ -4675,6 +4675,8 @@ var
   // set by DecFree: no task is started and those running leave (an error in
   // the middle of a block)
   DecStopping: Boolean = False;
+  // srep or OSREP while decode reads from it
+  DecDDStream: TProcessStream = nil;
 
 procedure DecCallThreads(Index, Depth: Integer);
 var
@@ -5268,6 +5270,7 @@ begin
       SrepDecodeErr := SrepErr;
       LStream2 := TProcessStream.Create(ExpandPath(PluginsPath + DDExe, True),
         DDDecodeArgs, SrepDir, Input, nil, SrepErr, SrepSeedEnv);
+      DecDDStream := LStream2;
       if not LStream2.Execute then
         raise EReadError.CreateRes(@SReadError);
       if Assigned(LCache) then
@@ -5389,8 +5392,11 @@ begin
             StreamHeader := PStreamHeader(MemStream1[Index].Memory) + J;
             LitCopy(Index, Depth);
             while (StreamInfo[Index]^.Completed[J] = False) and
-              (IsErrored(Tasks) = False) do
+              (IsErrored(Tasks) = False) and not DecStopping do
               Sleep(1);
+            // (only a task gets here: the main thread is in DecFree)
+            if DecStopping then
+              raise Exception.Create('stopped');
             if IsErrored(Tasks) then
               for I := Low(Tasks) to High(Tasks) do
                 Tasks[I].RaiseError;
@@ -5447,6 +5453,7 @@ begin
         Damaged('data after the end');
     if (Depth = 0) and (StoreDD > 0) then
     begin
+      DecDDStream := nil;
       LStream2.Wait;
       SrepFinish(LStream2, SrepErr, 'decompressing');
     end;
@@ -5931,9 +5938,10 @@ var
   I64: Int64;
   // what -e's program or zpaq-std writes on its stderr, for the error below
   FinalErr: TStringStream;
-  FinalOk: Boolean;
+  FinalOk, FinalWrite: Boolean;
   FinalExit: Integer;
 begin
+  FinalWrite := False;
   FinalErr := nil;
   FinalOk := True;
   FinalExit := 0;
@@ -6027,6 +6035,8 @@ begin
             // memory on 32 bits, several runs at once) left a .ytp cut short
             // and exit 0; decode then failed with "Stream read error".
             FinalOk := TProcessStream(TBufferedStream(LOutput).Instance).Done;
+            FinalWrite := TProcessStream(TBufferedStream(LOutput).Instance)
+              .OutputFailed;
             FinalExit := TProcessStream(TBufferedStream(LOutput).Instance)
               .ExitCode;
           end;
@@ -6058,7 +6068,9 @@ begin
     I64 := FinalExit;
     try
       raise Exception.CreateFmt('the final compressor (%s) failed (exit %d)%s',
-        [FinalName(COMPRESS), I64, IfThen(Trim(FinalErr.DataString) <> '',
+        [FinalName(COMPRESS), I64, IfThen(FinalWrite, ': its output could ' +
+        'not be written (disk full?)', '') +
+        IfThen(Trim(FinalErr.DataString) <> '',
         ': ' + Trim(FinalErr.DataString), '')]);
     finally
       FreeAndNil(FinalErr);
@@ -6090,6 +6102,7 @@ var
   LInput: TStream;
 begin
   LInput := nil;
+  DecDDStream := nil;
   Compressed := 0;
   DecFolder := False;
   DecName := '';
@@ -6180,11 +6193,21 @@ begin
     Stopwatch.Stop;
     ConTask.Wait;
     UIInputStream := nil;
+    // 0.9.9af: after an error (a full disk, the reader gone) srep and the
+    // final stage's program still have output to write and nobody reads it:
+    // decode waited for them for ever. (srep first: it reads the other's.)
+    if Assigned(DecDDStream) then
+    begin
+      DecDDStream.CloseOutput;
+      DecDDStream.Done;
+      DecDDStream := nil;
+    end;
     if (Compressed > 0) and Assigned(LInput) and (LInput <> Input) then
     begin
       if Compressed in [2, 3] then
         with LInput as TProcessStream do
         begin
+          CloseOutput;
           Wait;
           Done;
         end;

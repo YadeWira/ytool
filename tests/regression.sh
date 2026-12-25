@@ -1883,6 +1883,22 @@ y[a]=(y[a]-1)&255; open('$AF/dn.ytp','wb').write(y)"; then
       { [ $r = 0 ] || [ $r = 124 ]; } && { ok=0; echo "   anidado dañado: salida $r"; break; }
     done
   else ok=0; echo "   anidado dañado: no se pudo preparar"; fi
+  # salida que no se puede escribir (disco lleno, lector que se fue): error, sin quedarse colgado
+  python3 -c "
+import random,zlib; r=random.Random(3); f=open('$AF/f','rb').read()
+def t(n): o=r.randrange(len(f)-n); return f[o:o+n]
+open('$AF/w.bin','wb').write(b''.join(zlib.compress(b''.join(zlib.compress(t(9000),6)+r.randbytes(200) for _ in range(30)),6) for _ in range(20)))"
+  for o in "-d1" "-d1 -zsp1" "-osrep -zsp1" "-d1 -ecat" "-dd -ecat"; do
+    d=""; case "$o" in *-ecat) d=-ecat;; esac
+    "$XTOOL" precomp -mzlib $o -t4 "$AF/w.bin" "$AF/b.ytp" >/dev/null 2>&1 || { ok=0; echo "   $o: precomp"; }
+    rm -f "$AF/o"; timeout 60 "$XTOOL" decode $d -t4 "$AF/b.ytp" "$AF/o" >/dev/null 2>&1; cmp -s "$AF/w.bin" "$AF/o" || { ok=0; echo "   $o: decode"; }
+    for i in 1 2 3; do
+      timeout 30 "$XTOOL" decode $d -t4 "$AF/b.ytp" /dev/full >/dev/null 2>&1; r=$?
+      timeout 30 "$XTOOL" decode $d -t4 "$AF/b.ytp" - 2>/dev/null | head -c 100000 >/dev/null; r="$r ${PIPESTATUS[0]}"
+      timeout 30 "$XTOOL" precomp -mzlib $o -t4 "$AF/w.bin" /dev/full >/dev/null 2>&1; r="$r $?"
+      [ "$r" = "1 1 1" ] || { ok=0; echo "   $o, salida que falla: $r"; break; }
+    done
+  done
   # una carpeta como salida de precomp: acababa con 0 sin escribir nada
   "$XTOOL" execute tests/smoke-windows.cmd "$AF/dir" cat {stdin} {stdout} >/dev/null 2>&1 && { ok=0; echo "   salida carpeta (execute)"; }
   "$XTOOL" precomp -mzlib tests/smoke-windows.cmd "$AF/dir" >/dev/null 2>&1 && { ok=0; echo "   salida carpeta"; }
