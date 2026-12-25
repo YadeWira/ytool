@@ -1859,6 +1859,30 @@ open('$AF/nest.bin','wb').write(z(b''.join(z(b''.join(z(t(r.randrange(200,900)))
   for t in 1 2 5 5 5 8; do
     rm -f "$AF/o"; timeout 60 "$XTOOL" decode -t$t "$AF/b.ytp" "$AF/o" >/dev/null 2>&1; cmp -s "$AF/nest.bin" "$AF/o" || { ok=0; echo "   anidados: decode -t$t"; }
   done
+  # bloques de un solo stream, sin -d: los hilos entraban en el bloque siguiente
+  python3 -c "
+import random,zlib; r=random.Random(5); f=open('$AF/f','rb').read()
+def t(n): o=r.randrange(len(f)-n); return f[o:o+n]
+open('$AF/one.bin','wb').write(b''.join(zlib.compress(t(r.randrange(900,2500)),6)+t(10) for _ in range(900)))"
+  "$XTOOL" precomp -mzlib -t4 -db1kb "$AF/one.bin" "$AF/b.ytp" >/dev/null 2>&1
+  for t in 1 2 5 5 5 5 8 8; do
+    rm -f "$AF/o"; timeout 60 "$XTOOL" decode -t$t "$AF/b.ytp" "$AF/o" >/dev/null 2>&1; cmp -s "$AF/one.bin" "$AF/o" || { ok=0; echo "   bloques de un stream: decode -t$t"; }
+  done
+  # anidado y dañado: con varios hilos podia salir con 0 y otros bytes
+  python3 -c "
+import random,zlib; r=random.Random(7); f=open('$AF/f','rb').read()
+def t(n): o=r.randrange(len(f)-n); return f[o:o+n]
+open('$AF/dn.bin','wb').write(b'xx'+b'yy'.join(zlib.compress(b''.join(zlib.compress(t(300+20*i+s),6)+t(20) for i in range(12)),6) for s in range(2)))"
+  "$XTOOL" precomp -mzlib -d1 -t1 "$AF/dn.bin" "$AF/b.ytp" >/dev/null 2>&1
+  if python3 -c "
+import struct,sys; y=bytearray(open('$AF/b.ytp','rb').read()); a=y.rfind(struct.pack('<i',421))-4
+if a<0: sys.exit(1)
+y[a]=(y[a]-1)&255; open('$AF/dn.ytp','wb').write(y)"; then
+    for i in $(seq 25); do
+      rm -f "$AF/o"; timeout 20 "$XTOOL" decode -t5 "$AF/dn.ytp" "$AF/o" >/dev/null 2>&1; r=$?
+      { [ $r = 0 ] || [ $r = 124 ]; } && { ok=0; echo "   anidado dañado: salida $r"; break; }
+    done
+  else ok=0; echo "   anidado dañado: no se pudo preparar"; fi
   # una carpeta como salida de precomp: acababa con 0 sin escribir nada
   "$XTOOL" execute tests/smoke-windows.cmd "$AF/dir" cat {stdin} {stdout} >/dev/null 2>&1 && { ok=0; echo "   salida carpeta (execute)"; }
   "$XTOOL" precomp -mzlib tests/smoke-windows.cmd "$AF/dir" >/dev/null 2>&1 && { ok=0; echo "   salida carpeta"; }

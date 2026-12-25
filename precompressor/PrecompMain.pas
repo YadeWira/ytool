@@ -4020,7 +4020,7 @@ begin
       if (Depth = 0) and (Length(Tasks) > 1) then
         if IsErrored(Tasks) then
           for I := Low(Tasks) to High(Tasks) do
-            Tasks[I].RaiseLastError;
+            Tasks[I].RaiseError;
       for I := Low(InfoStore1) to High(InfoStore1) do
       begin
         if (Depth > 0) and (I <> Index) then
@@ -4068,7 +4068,7 @@ begin
             if Length(Tasks) > 1 then
               if IsErrored(Tasks) then
                 for X := Low(Tasks) to High(Tasks) do
-                  Tasks[X].RaiseLastError;
+                  Tasks[X].RaiseError;
             Sleep(10);
           end;
           for J := Low(ThrIdx) to High(ThrIdx) do
@@ -4077,7 +4077,7 @@ begin
               if Length(Tasks) > 1 then
                 if IsErrored(Tasks) then
                   for X := Low(Tasks) to High(Tasks) do
-                    Tasks[X].RaiseLastError;
+                    Tasks[X].RaiseError;
               Sleep(10);
             end;
           // Counted once the slot is processed, not when its wait starts: the
@@ -4671,6 +4671,11 @@ begin
   raise Exception.Create('the container is damaged: ' + What);
 end;
 
+var
+  // set by DecFree: no task is started and those running leave (an error in
+  // the middle of a block)
+  DecStopping: Boolean = False;
+
 procedure DecCallThreads(Index, Depth: Integer);
 var
   I: Integer;
@@ -4680,7 +4685,7 @@ begin
     begin
       ThreadSync[I].Acquire;
       try
-        if Tasks[I].Status = TThreadStatus.tsReady then
+        if not DecStopping and (Tasks[I].Status = TThreadStatus.tsReady) then
         begin
           Tasks[I].Update(Index, I, Depth, ComVars2[Depth].BlockGen[
             IfThen(Depth = 0, 0, Index)]);
@@ -4758,7 +4763,11 @@ begin
     X := AtomicIncrement(StreamIdx[Index1]^);
     while X < StreamCount[Index1]^ do
     begin
-      if (Succ(Depth) = Length(ComVars2)) and (Length(Tasks) > 1) then
+      if DecStopping then
+        exit;
+      // (not MT: the block's only stream, nothing to help with, and nobody
+      // closes the block: the tasks took streams of the next)
+      if MT and (Succ(Depth) = Length(ComVars2)) and (Length(Tasks) > 1) then
         DecCallThreads(Index1, Depth);
       SH := PStreamHeader(MemStream1[Index1].Memory) + X;
       AtomicIncrement(EncInfo.Count);
@@ -4769,7 +4778,7 @@ begin
         X64 := Pos + Max(SH^.OldSize, SH^.NewSize);
         while (BlockPos[Index1]^ < X64) do
         begin
-          if IsErrored(Tasks) or (BlockPos[Index1]^ < 0) then
+          if IsErrored(Tasks) or (BlockPos[Index1]^ < 0) or DecStopping then
             exit;
           Sleep(1);
         end;
@@ -4960,6 +4969,7 @@ var
   UI32: UInt32;
   LResData: TResData;
 begin
+  DecStopping := False;
   GlobalSync := TCriticalSection.Create;
   _Init(Options^.Threads);
   SetLength(ThreadSync, Options^.Threads);
@@ -5107,6 +5117,14 @@ procedure DecFree;
 var
   I, J: Integer;
 begin
+  // after this no task is started: DecCallThreads looks under the same lock
+  DecStopping := True;
+  for I := Low(ThreadSync) to High(ThreadSync) do
+    if Assigned(ThreadSync[I]) then
+    begin
+      ThreadSync[I].Acquire;
+      ThreadSync[I].Release;
+    end;
   WaitForAll(Tasks);
   CodecFree(Length(ThreadSync));
   for I := Low(VerifyMem) to High(VerifyMem) do
@@ -5274,7 +5292,7 @@ begin
     begin
       if IsErrored(Tasks) then
         for I := Low(Tasks) to High(Tasks) do
-          Tasks[I].RaiseLastError;
+          Tasks[I].RaiseError;
       DecInput[Index].ReadBuffer(BlockSize, BlockSize.Size);
       if not InRange(BlockSize, 0, DEC_MAXBLOCK) then
         Damaged('block size ' + BlockSize.ToString);
@@ -5375,7 +5393,7 @@ begin
               Sleep(1);
             if IsErrored(Tasks) then
               for I := Low(Tasks) to High(Tasks) do
-                Tasks[I].RaiseLastError;
+                Tasks[I].RaiseError;
             if (StoreDD > -2) and (Depth = 0) then
             begin
               Inc(DDIndex1);

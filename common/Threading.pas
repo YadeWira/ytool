@@ -75,6 +75,7 @@ type
     procedure Start;
     procedure Wait;
     procedure RaiseLastError;
+    procedure RaiseError;
     property Status: TThreadStatus read GetStatus;
     property Sync: Boolean read FSync write FSync;
   end;
@@ -328,6 +329,16 @@ begin
     FErrorMsg := '';
     raise EThreadException.Create(Msg);
   end;
+end;
+
+// 0.9.9af: as RaiseLastError, but the message stays. When a helper of a nested
+// block failed, the block's thread took it, and the main thread found a task
+// in error with nothing to raise and went on: a damaged .ytp could decode to
+// wrong bytes with no error.
+procedure TTask.RaiseError;
+begin
+  if GetStatus = tsErrored then
+    raise EThreadException.Create(FErrorMsg);
 end;
 
 procedure WaitForAll(const Tasks: array of TTask);
