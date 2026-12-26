@@ -5,6 +5,9 @@ unit PrecompMain;
 interface
 
 uses
+{$IFDEF UNIX}
+  BaseUnix, // first: the names of the others win
+{$ENDIF}
   InitCode,
   Threading, Utils, Cleanup, CliUI, SynCommons, ParseClass, ParseExpr, FLZMA2DLL, XXHASHLIB,
   PrecompUtils, PrecompCrypto, PrecompZLib, PrecompLZ4, PrecompLZO, PrecompZSTD,
@@ -4617,7 +4620,7 @@ type
   TStreamInfo = record
     Count: Integer;
     Pos: TArray<Int64>;
-    Completed: TArray<Boolean>;
+    Completed: TArray<Byte>; // SI_*
     procedure Init;
     procedure Free;
     procedure SetCount(ACount: Integer);
@@ -4632,12 +4635,19 @@ type
     StreamCount: TArray<PInteger>;
     StreamInfo: TArray<PStreamInfo>;
     StreamIdx: TArray<PInteger>;
-    BlockPos: TArray<PInt64>;
     LitState: TArray<XXH64_state_t>;   // per Index: this block's literal hash
-    // per Index (all in 0 at depth 0): the tasks in the block being restored,
+    // nested blocks only, per Index: the tasks in the block being restored,
     // and its number
     Helpers, BlockGen: TArray<Integer>;
   end;
+
+const
+  // a stream of an open block: waiting or being restored, done, or left for
+  // later by a task with no memory for it
+  SI_OPEN = 0;
+  SI_DONE = 1;
+  SI_AGAIN = 2;
+  SI_FAILED = 3;  // its error is in DecFails
 
 procedure TStreamInfo.Init;
 begin
@@ -4661,7 +4671,7 @@ begin
   Count := ACount;
 end;
 
-function CalcDupSysMem: Int64;
+function CalcDupSysMem(Ahead: Int64): Int64;
 begin
   if DupSysMem <= 0 then
     Result := Max(0, Abs(DupSysMem) - GetUsedProcessMemory({$IFDEF MSWINDOWS}GetCurrentProcess{$ELSE}0{$ENDIF}))
@@ -4669,8 +4679,78 @@ begin
     Result := Max(0, DupSysMem - GetUsedSystemMemory);
   Result := Min(Result,
     Max(0, Min(YTOOL_MEMLIMIT - GetUsedProcessMemory({$IFDEF MSWINDOWS}GetCurrentProcess{$ELSE}0{$ENDIF}),
-    GetFreeSystemMemory - YTOOL_FREEMEM)));
+    GetFreeSystemMemory - YTOOL_FREEMEM) - Ahead));
 end;
+
+{$IFDEF LINUX}
+// the address space in use
+function DecVmSize: Int64;
+var
+  F: TextFile;
+  L: String;
+begin
+  Result := 0;
+  AssignFile(F, '/proc/self/statm');
+  {$I-}
+  Reset(F);
+  if IOResult <> 0 then
+    exit;
+  ReadLn(F, L);
+  CloseFile(F);
+  {$I+}
+  if IOResult = 0 then
+    Result := StrToInt64Def(L.Split([' '])[0], 0) * 4096;
+end;
+{$ENDIF}
+
+// How much of the blocks that follow decode keeps in memory (DecAhead). Files
+// with fast streams do not fill it: it reads ahead only while it waits.
+// YTOOL_AHEAD=<MB> sets it, for tests; 0 is one block at a time.
+function DecAheadSize(Threads: Integer; Nested: Boolean): Int64;
+var
+  N: Integer;
+  Room: Int64;
+{$IFDEF LINUX}
+  Lim: TRLimit;
+{$ENDIF}
+begin
+  if Threads < 2 then
+    exit(0);
+  if TryStrToInt(GetEnvironmentVariable('YTOOL_AHEAD'), N) and (N >= 0) then
+    exit(Int64(N) shl 20);
+{$IFDEF CPU64}
+  Result := EnsureRange(Int64(Threads) shl 25, Int64(1) shl 26,
+    Int64(1) shl 29);
+{$ELSE}
+  Result := EnsureRange(Int64(Threads) shl 22, Int64(1) shl 24,
+    Int64(1) shl 26);
+  Result := Min(Result, Max(0, YTOOL_MEMLIMIT - GetUsedProcessMemory(
+    {$IFDEF MSWINDOWS}GetCurrentProcess{$ELSE}0{$ENDIF})) div 8);
+{$ENDIF}
+  Room := GetFreeSystemMemory;
+{$IFDEF LINUX}
+  // ulimit -v
+  if (FpGetRLimit(RLIMIT_AS, @Lim) = 0) and (Lim.rlim_cur > 0) and
+    (Lim.rlim_cur < High(PtrInt)) then
+    // nested streams and duplicates take memory of their own, and cannot
+    // give it back half way
+    if Nested or (StoreDD > -2) then
+      Result := 0
+    else
+      Result := Min(Result, Max(0, Int64(Lim.rlim_cur) - DecVmSize) div 4);
+{$ENDIF}
+  if Room <= 0 then
+    Result := Min(Result, Int64(1) shl 26)
+  else
+    Result := Min(Result, Max(0, Room - YTOOL_FREEMEM) div 4);
+end;
+
+type
+  TDecFail = record
+    Slot, Stream: Integer;
+    Cls: ExceptClass;
+    Msg: String;
+  end;
 
 var
   NStream: TArrayStream;
@@ -4679,6 +4759,39 @@ var
   DDList2: TArray<TDuplicate2>;
   DDCount2: Integer;
   DDIndex1, DDIndex2: Integer;
+
+  // 0.9.9ai: decode with several tasks restores the streams of the blocks
+  // that follow while the first one is finished (DecAhead). A block took
+  // 16 MB of the input and ended before the next was read: with slow streams
+  // of very different sizes (-mfsb) one of them kept the other threads
+  // waiting (TUNIC, -t16: 4.5 threads busy, 12 minutes).
+  // At depth 0 the arrays of ComVars2 that hold a block go by slot; block Q
+  // is in slot Q mod DecSlots.
+  DecSlots: Integer = 1;
+  DecClosed, DecOpened: Integer;       // the blocks between them are open
+  // Streams are given to tasks only when all their data is in memory. DecLock
+  // guards these (and DecClosed, DecOpened); nothing else is locked, read,
+  // written or restored while it is held.
+  DecLock: TCriticalSection = nil;
+  DecPending: Integer = 0;             // read and not taken, in all slots
+  DecReady, DecNext: TArray<Integer>;  // per slot: streams read, taken
+  DecWindow: Int64 = 0;                // bytes of blocks in memory
+  DecTrim: Int64 = 0;                  // what a task keeps between streams
+  // the main thread restores a stream itself, as task 0
+  DecDirect: Boolean = False;
+  // what is written of what was read, in millionths: the position in the input
+  // runs ahead of the output (InputDone)
+  DecShare: Integer = 1000000;
+  DecShown: Int64 = 0;
+  // a task had no memory for its stream (DecAheadTask)
+  DecNoMem: Boolean = False;
+  // per task: its stream may have been changed in place, so it cannot be
+  // restored again (the crypto codecs)
+  DecTouched: TArray<Boolean>;
+  // Streams of depth 0 with an error (DecLock). The main thread raises it when
+  // it gets there: of several, the first of the file, as when one block was
+  // read at a time.
+  DecFails: TArray<TDecFail>;
 
 procedure PrecompOutput2(Instance: Integer; const Buffer: Pointer;
   Size: Integer);
@@ -4719,6 +4832,7 @@ end;
 
 procedure DecThread(X, Y, Z: IntPtr); forward;
 procedure DecTask(X, Y, Z, G: IntPtr); forward;
+procedure DecAheadTask(Y: IntPtr); forward;
 
 // 0.9.9d: what the decoder reads from a container is checked before it is
 // used. A damaged header field (a size, a count, a codec number) was trusted
@@ -4747,14 +4861,15 @@ var
   I: Integer;
 begin
   for I := Low(Tasks) to High(Tasks) do
-    if I <> Index then
+    // (0.9.9ai: not task 0 while the main thread works in its place: a stream
+    // inside two others could start it, on the same buffers)
+    if (I <> Index) and not (DecDirect and (I = 0)) then
     begin
       ThreadSync[I].Acquire;
       try
         if not DecStopping and (Tasks[I].Status = TThreadStatus.tsReady) then
         begin
-          Tasks[I].Update(Index, I, Depth, ComVars2[Depth].BlockGen[
-            IfThen(Depth = 0, 0, Index)]);
+          Tasks[I].Update(Index, I, Depth, ComVars2[Depth].BlockGen[Index]);
           Tasks[I].Perform(DecTask);
           Tasks[I].Start;
         end;
@@ -4810,17 +4925,219 @@ begin
   end;
 end;
 
-procedure Restore(MT: Boolean; Index1, Index2, Depth: Integer);
+// A task gives back what a big stream made it take: the largest one of each
+// kind stayed in every task until the end.
+procedure DecTrimTask(T: IntPtr);
+begin
+  with ComVars2[0] do
+  begin
+    if MemOutput1[T].Size > DecTrim then
+      MemOutput1[T].Clear;
+    if MemOutput2[T].Size > DecTrim then
+      MemOutput2[T].Clear;
+  end;
+  if WorkStream[T].Size > DecTrim then
+  begin
+    WorkStream[T].Size := 0; // Clear does not free it (TMemoryStreamEx2)
+    WorkLastSize[T] := 0;
+  end;
+end;
+
+// Stream X of the block Index1, by task Index2. Pos: where it is in the
+// block; not MT, moved to the next one.
+procedure RestoreStream(MT: Boolean; X: Integer; var Pos: Int64;
+  Index1, Index2, Depth: Integer);
 var
-  X, Y: Integer;
-  Pos: Int64;
-  X64: Int64;
+  Y: Integer;
   SI: _StrInfo3;
   SH: PStreamHeader;
   UI32: UInt32;
   Ptr1, Ptr2: PByte;
   LOutput: _PrecompOutput;
   VerifyHash: XXH128_hash_t;
+begin
+  with ComVars2[Depth] do
+  begin
+    SH := PStreamHeader(MemStream1[Index1].Memory) + X;
+    if MT then
+    begin
+      LOutput := @PrecompOutput3;
+      MemOutput1[Index2].Position := 0;
+    end
+    else
+    begin
+      if (StoreDD > -2) and (Depth = 0) then
+      begin
+        Inc(DDIndex1);
+        if ((DDIndex2 < DDCount2) and (DDIndex1 = DDList2[DDIndex2].Index))
+        then
+          DataMgr.Add(DDIndex1, SH^.OldSize, DDList2[DDIndex2].Count);
+      end;
+      LOutput := @PrecompOutput2;
+      LitCopy(Index1, Depth);
+    end;
+    SI.OldSize := SH^.OldSize;
+    SI.NewSize := SH^.NewSize;
+    SI.Resource := SH^.Resource;
+    SI.Option := SH^.Option;
+    if Pos + SH^.NewSize > MemInput[Index1].Size then
+      Damaged(Format('stream #%d runs past its block', [X]));
+    Ptr1 := PByte(MemInput[Index1].Memory) + Pos;
+    if SH^.Kind and EXTENDED_STREAM = EXTENDED_STREAM then
+    begin
+      if SI.NewSize < SI.NewSize.Size then
+        Damaged(Format('stream #%d: extended data', [X]));
+      SI.ExtSize := PInteger(Ptr1 + SI.NewSize - SI.NewSize.Size)^;
+      if not InRange(SI.ExtSize, 0, SI.NewSize - SI.NewSize.Size) then
+        Damaged(Format('stream #%d: extended size %d', [X, SI.ExtSize]));
+      SI.NewSize := SI.NewSize - SI.ExtSize - SI.ExtSize.Size;
+      Ptr2 := PByte(MemInput[Index1].Memory) + Pos + SI.NewSize;
+    end
+    else
+    begin
+      // a stale ExtSize from the previous stream let a codec read a patch
+      // through a nil pointer (damaged Option asking for one)
+      SI.ExtSize := 0;
+      Ptr2 := nil;
+    end;
+    if SH^.Kind and NESTED_STREAM = NESTED_STREAM then
+    begin
+      MemStream2[Index2].Update(Ptr1, SI.NewSize);
+      MemStream2[Index2].Size := SI.NewSize;
+      MemStream2[Index2].Position := 0;
+      MemOutput2[Index2].Position := 0;
+      DecChunk(MemStream2[Index2], MemOutput2[Index2], Index2, Succ(Depth));
+      if MemOutput2[Index2].Position < 2 * SI.NewSize.Size then
+        Damaged(Format('nested stream #%d', [X]));
+      SI.NewSize := PInteger(MemOutput2[Index2].Memory)^;
+      if not InRange(SI.NewSize, 0, MemOutput2[Index2].Position - 2 *
+        SI.NewSize.Size) then
+        Damaged(Format('nested stream #%d: size %d', [X, SI.NewSize]));
+      Ptr1 := PByte(MemOutput2[Index2].Memory) + SI.NewSize.Size;
+      SI.ExtSize := PInteger(PByte(MemOutput2[Index2].Memory) +
+        SI.NewSize.Size + SI.NewSize)^;
+      if not InRange(SI.ExtSize, 0, MemOutput2[Index2].Position - 2 *
+        SI.NewSize.Size - SI.NewSize) then
+        Damaged(Format('nested stream #%d: extended size %d', [X, SI.ExtSize]));
+      Ptr2 := PByte(MemOutput2[Index2].Memory) + SI.NewSize.Size + SI.NewSize
+        + SI.ExtSize.Size;
+    end;
+    if SH^.Kind and DUPLICATED_STREAM = DUPLICATED_STREAM then
+    begin
+      if not MT then
+        DataMgr.CopyData(SH^.Option, DecOutput[Index1]);
+      AtomicIncrement(EncInfo.Processed);
+      if MT then
+      begin
+        ReadWriteBarrier;
+        StreamInfo[Index1]^.Completed[X] := SI_DONE;
+      end;
+      exit;
+    end;
+    // (0.9.9ai: of the task. Index1 is a block)
+    CurCodec[Index2] := SH^.Codec;
+    CurDepth[Index2] := Depth;
+    Y := GetBits(SI.Option, 0, 3);
+    if not InRange(Y, 0, Pred(Length(Codecs[SH^.Codec].Names))) then
+      Y := 0;
+    // Verificacion de contenido. Solo a profundidad 0: un stream anidado se
+    // restaura dentro de la restauracion del padre y sus bytes ya entran en
+    // el digest del padre, asi que hashearlo aparte contaria dos veces.
+    VerifyOn[Index2] := (Depth = 0) and
+      not((SH^.Checksum.low64 = 0) and (SH^.Checksum.high64 = 0));
+    // XTP2 (0.9.9b on) writes every stream's checksum, and a 128-bit hash
+    // of 0 does not happen: a zero there is damage that turned the check off
+    if (Depth = 0) and LITHASH and not VerifyOn[Index2] then
+      Damaged(Format('stream #%d: no checksum', [X]));
+    if VerifyOn[Index2] then
+      XXH3_128bits_reset(VerifySt[Index2]^);
+    RestoredBytes[Index2] := 0;
+    if MT and (Depth = 0) then
+    begin
+      // room for the result now: with no memory for it, the stream has not
+      // been touched (DecAheadTask). The block has a place as large.
+      if MemOutput1[Index2].Size < SH^.OldSize then
+      begin
+        MemOutput1[Index2].Clear;
+        MemOutput1[Index2].Size := SH^.OldSize;
+        MemOutput1[Index2].Position := 0;
+      end;
+      DecTouched[Index2] := (Length(Codecs[SH^.Codec].Names) > 0) and
+        (Codecs[SH^.Codec].Names[0] = PrecompCrypto.Codec.Names[0]);
+    end;
+    // its library missing, a codec called a nil function (preflate: an
+    // access violation in 0.9.9f); this way it gets the error that names
+    // the library, below
+    if (Length(Codecs[SH^.Codec].Names) > 0) and
+      (CodecMissingLib(Codecs[SH^.Codec].Names[Y]) <> '') then
+      raise Exception.CreateFmt('stream #%d needs ''%s'', whose library ' +
+        '%s is not next to ytool', [X, Codecs[SH^.Codec].Names[Y],
+        CodecMissingLib(Codecs[SH^.Codec].Names[Y])]);
+    if (Codecs[SH^.Codec].Restore(Index2, Depth, Ptr1, Ptr2, SI, LOutput,
+      @PrecompFunctions) = False) then
+    begin
+      VerifyOn[Index2] := False;
+      // a codec slot with no names (a retired codec) has nothing at [Y]
+      // (an if, not IfThen: IfThen evaluates both)
+      if (Length(Codecs[SH^.Codec].Names) > 0) and
+        (CodecMissingLib(Codecs[SH^.Codec].Names[Y]) <> '') then
+        raise Exception.CreateFmt('stream #%d needs ''%s'', whose library ' +
+          '%s is not next to ytool', [X, Codecs[SH^.Codec].Names[Y],
+          CodecMissingLib(Codecs[SH^.Codec].Names[Y])])
+      else if Length(Codecs[SH^.Codec].Names) > 0 then
+        raise Exception.CreateFmt(SPrecompError3,
+          [Codecs[SH^.Codec].Names[Y], X, Pos, Depth])
+      else
+        raise Exception.CreateFmt(SPrecompError3,
+          ['#' + SH^.Codec.ToString, X, Pos, Depth]);
+    end;
+    if VerifyOn[Index2] then
+    begin
+      VerifyOn[Index2] := False;
+      VerifyHash := XXH3_128bits_digest(VerifySt[Index2]^);
+      // Esto es lo que antes no existia: hasta ahora el decode aceptaba un
+      // stream restaurado comparando SOLO el tamano, asi que una corrupcion
+      // en el cuerpo salia con exit 0 y datos distintos. Medido: 40 de 40
+      // flips de un byte pasaban sin error.
+      if (VerifyHash.low64 <> SH^.Checksum.low64) or
+        (VerifyHash.high64 <> SH^.Checksum.high64) then
+        raise Exception.CreateFmt(SPrecompError4,
+          [Codecs[SH^.Codec].Names[Y], X, Pos, Depth]);
+    end;
+    // The stream's size is in its header, which the checksum above does not
+    // cover: with OldSize damaged, the bytes checked were right but -t>1
+    // wrote OldSize bytes of the block (exit 0, other bytes; found by
+    // fuzzing), and copied past the restored data.
+    if RestoredBytes[Index2] <> SH^.OldSize then
+      Damaged(Format('stream #%d: %d bytes restored, header says %d',
+        [X, RestoredBytes[Index2], SH^.OldSize]));
+    if MT then
+    begin
+      Ptr1 := PByte(MemInput[Index1].Memory) + Pos;
+      Move(MemOutput1[Index2].Memory^, Ptr1^, SI.OldSize);
+      if Depth = 0 then
+        DecTrimTask(Index2);
+      AtomicIncrement(EncInfo.Processed);
+      // the last a task does with the block: its slot may take another one
+      ReadWriteBarrier;
+      StreamInfo[Index1]^.Completed[X] := SI_DONE;
+    end
+    else
+    begin
+      AtomicIncrement(EncInfo.Processed);
+      if (StoreDD > -2) and (Depth = 0) then
+        if ((DDIndex2 < DDCount2) and (DDIndex1 = DDList2[DDIndex2].Index))
+        then
+          Inc(DDIndex2);
+      Inc(Pos, SH^.NewSize);
+    end;
+  end;
+end;
+
+procedure Restore(MT: Boolean; Index1, Index2, Depth: Integer);
+var
+  X: Integer;
+  Pos: Int64;
 begin
   with ComVars2[Depth] do
   begin
@@ -4835,171 +5152,15 @@ begin
       // closes the block: the tasks took streams of the next)
       if MT and (Succ(Depth) = Length(ComVars2)) and (Length(Tasks) > 1) then
         DecCallThreads(Index1, Depth);
-      SH := PStreamHeader(MemStream1[Index1].Memory) + X;
       AtomicIncrement(EncInfo.Count);
       if MT then
-      begin
-        LOutput := @PrecompOutput3;
         Pos := StreamInfo[Index1]^.Pos[X];
-        X64 := Pos + Max(SH^.OldSize, SH^.NewSize);
-        while (BlockPos[Index1]^ < X64) do
-        begin
-          if IsErrored(Tasks) or (BlockPos[Index1]^ < 0) or DecStopping then
-            exit;
-          Sleep(1);
-        end;
-        MemOutput1[Index2].Position := 0;
-      end
-      else
-      begin
-        if (StoreDD > -2) and (Depth = 0) then
-        begin
-          Inc(DDIndex1);
-          if ((DDIndex2 < DDCount2) and (DDIndex1 = DDList2[DDIndex2].Index))
-          then
-            DataMgr.Add(DDIndex1, SH^.OldSize, DDList2[DDIndex2].Count);
-        end;
-        LOutput := @PrecompOutput2;
-        LitCopy(Index1, Depth);
-      end;
-      SI.OldSize := SH^.OldSize;
-      SI.NewSize := SH^.NewSize;
-      SI.Resource := SH^.Resource;
-      SI.Option := SH^.Option;
-      if Pos + SH^.NewSize > MemInput[Index1].Size then
-        Damaged(Format('stream #%d runs past its block', [X]));
-      Ptr1 := PByte(MemInput[Index1].Memory) + Pos;
-      if SH^.Kind and EXTENDED_STREAM = EXTENDED_STREAM then
-      begin
-        if SI.NewSize < SI.NewSize.Size then
-          Damaged(Format('stream #%d: extended data', [X]));
-        SI.ExtSize := PInteger(Ptr1 + SI.NewSize - SI.NewSize.Size)^;
-        if not InRange(SI.ExtSize, 0, SI.NewSize - SI.NewSize.Size) then
-          Damaged(Format('stream #%d: extended size %d', [X, SI.ExtSize]));
-        SI.NewSize := SI.NewSize - SI.ExtSize - SI.ExtSize.Size;
-        Ptr2 := PByte(MemInput[Index1].Memory) + Pos + SI.NewSize;
-      end
-      else
-      begin
-        // a stale ExtSize from the previous stream let a codec read a patch
-        // through a nil pointer (damaged Option asking for one)
-        SI.ExtSize := 0;
-        Ptr2 := nil;
-      end;
-      if SH^.Kind and NESTED_STREAM = NESTED_STREAM then
-      begin
-        MemStream2[Index2].Update(Ptr1, SI.NewSize);
-        MemStream2[Index2].Size := SI.NewSize;
-        MemStream2[Index2].Position := 0;
-        MemOutput2[Index2].Position := 0;
-        DecChunk(MemStream2[Index2], MemOutput2[Index2], Index2, Succ(Depth));
-        if MemOutput2[Index2].Position < 2 * SI.NewSize.Size then
-          Damaged(Format('nested stream #%d', [X]));
-        SI.NewSize := PInteger(MemOutput2[Index2].Memory)^;
-        if not InRange(SI.NewSize, 0, MemOutput2[Index2].Position - 2 *
-          SI.NewSize.Size) then
-          Damaged(Format('nested stream #%d: size %d', [X, SI.NewSize]));
-        Ptr1 := PByte(MemOutput2[Index2].Memory) + SI.NewSize.Size;
-        SI.ExtSize := PInteger(PByte(MemOutput2[Index2].Memory) +
-          SI.NewSize.Size + SI.NewSize)^;
-        if not InRange(SI.ExtSize, 0, MemOutput2[Index2].Position - 2 *
-          SI.NewSize.Size - SI.NewSize) then
-          Damaged(Format('nested stream #%d: extended size %d', [X, SI.ExtSize]));
-        Ptr2 := PByte(MemOutput2[Index2].Memory) + SI.NewSize.Size + SI.NewSize
-          + SI.ExtSize.Size;
-      end;
-      if SH^.Kind and DUPLICATED_STREAM = DUPLICATED_STREAM then
-      begin
-        if MT then
-          StreamInfo[Index1]^.Completed[X] := True
-        else
-          DataMgr.CopyData(SH^.Option, DecOutput[Index1]);
-        AtomicIncrement(EncInfo.Processed);
-        X := AtomicIncrement(StreamIdx[Index1]^);
-        continue;
-      end;
-      CurCodec[Index1] := SH^.Codec;
-      CurDepth[Index1] := Depth;
-      Y := GetBits(SI.Option, 0, 3);
-      if not InRange(Y, 0, Pred(Length(Codecs[SH^.Codec].Names))) then
-        Y := 0;
-      // Verificacion de contenido. Solo a profundidad 0: un stream anidado se
-      // restaura dentro de la restauracion del padre y sus bytes ya entran en
-      // el digest del padre, asi que hashearlo aparte contaria dos veces.
-      VerifyOn[Index2] := (Depth = 0) and
-        not((SH^.Checksum.low64 = 0) and (SH^.Checksum.high64 = 0));
-      // XTP2 (0.9.9b on) writes every stream's checksum, and a 128-bit hash
-      // of 0 does not happen: a zero there is damage that turned the check off
-      if (Depth = 0) and LITHASH and not VerifyOn[Index2] then
-        Damaged(Format('stream #%d: no checksum', [X]));
-      if VerifyOn[Index2] then
-        XXH3_128bits_reset(VerifySt[Index2]^);
-      RestoredBytes[Index2] := 0;
-      // its library missing, a codec called a nil function (preflate: an
-      // access violation in 0.9.9f); this way it gets the error that names
-      // the library, below
-      if (Length(Codecs[SH^.Codec].Names) > 0) and
-        (CodecMissingLib(Codecs[SH^.Codec].Names[Y]) <> '') then
-        raise Exception.CreateFmt('stream #%d needs ''%s'', whose library ' +
-          '%s is not next to ytool', [X, Codecs[SH^.Codec].Names[Y],
-          CodecMissingLib(Codecs[SH^.Codec].Names[Y])]);
-      if (Codecs[SH^.Codec].Restore(Index2, Depth, Ptr1, Ptr2, SI, LOutput,
-        @PrecompFunctions) = False) then
-      begin
-        VerifyOn[Index2] := False;
-        // a codec slot with no names (a retired codec) has nothing at [Y]
-        // (an if, not IfThen: IfThen evaluates both)
-        if (Length(Codecs[SH^.Codec].Names) > 0) and
-          (CodecMissingLib(Codecs[SH^.Codec].Names[Y]) <> '') then
-          raise Exception.CreateFmt('stream #%d needs ''%s'', whose library ' +
-            '%s is not next to ytool', [X, Codecs[SH^.Codec].Names[Y],
-            CodecMissingLib(Codecs[SH^.Codec].Names[Y])])
-        else if Length(Codecs[SH^.Codec].Names) > 0 then
-          raise Exception.CreateFmt(SPrecompError3,
-            [Codecs[SH^.Codec].Names[Y], X, Pos, Depth])
-        else
-          raise Exception.CreateFmt(SPrecompError3,
-            ['#' + SH^.Codec.ToString, X, Pos, Depth]);
-      end;
-      if VerifyOn[Index2] then
-      begin
-        VerifyOn[Index2] := False;
-        VerifyHash := XXH3_128bits_digest(VerifySt[Index2]^);
-        // Esto es lo que antes no existia: hasta ahora el decode aceptaba un
-        // stream restaurado comparando SOLO el tamano, asi que una corrupcion
-        // en el cuerpo salia con exit 0 y datos distintos. Medido: 40 de 40
-        // flips de un byte pasaban sin error.
-        if (VerifyHash.low64 <> SH^.Checksum.low64) or
-          (VerifyHash.high64 <> SH^.Checksum.high64) then
-          raise Exception.CreateFmt(SPrecompError4,
-            [Codecs[SH^.Codec].Names[Y], X, Pos, Depth]);
-      end;
-      // The stream's size is in its header, which the checksum above does not
-      // cover: with OldSize damaged, the bytes checked were right but -t>1
-      // wrote OldSize bytes of the block (exit 0, other bytes; found by
-      // fuzzing), and copied past the restored data.
-      if RestoredBytes[Index2] <> SH^.OldSize then
-        Damaged(Format('stream #%d: %d bytes restored, header says %d',
-          [X, RestoredBytes[Index2], SH^.OldSize]));
-      AtomicIncrement(EncInfo.Processed);
-      if MT then
-      begin
-        Ptr1 := PByte(MemInput[Index1].Memory) + Pos;
-        Move(MemOutput1[Index2].Memory^, Ptr1^, SI.OldSize);
-        StreamInfo[Index1]^.Completed[X] := True;
-      end
-      else
-      begin
-        if (StoreDD > -2) and (Depth = 0) then
-          if ((DDIndex2 < DDCount2) and (DDIndex1 = DDList2[DDIndex2].Index))
-          then
-            Inc(DDIndex2);
-        Inc(Pos, SH^.NewSize);
-      end;
+      RestoreStream(MT, X, Pos, Index1, Index2, Depth);
       X := AtomicIncrement(StreamIdx[Index1]^);
     end;
   end;
 end;
+
 
 procedure DecThread(X, Y, Z: IntPtr);
 begin
@@ -5009,18 +5170,139 @@ end;
 // What a task runs: the streams of a block, unless the block ended before the
 // task began (G is the block's number; see DecChunk).
 procedure DecTask(X, Y, Z, G: IntPtr);
-var
-  I: Integer;
 begin
-  I := IfThen(Z = 0, 0, X);
   with ComVars2[Z] do
   begin
-    AtomicIncrement(Helpers[I]);
+    AtomicIncrement(Helpers[X]);
     try
-      if AtomicIncrement(BlockGen[I], 0) = G then
+      if AtomicIncrement(BlockGen[X], 0) = G then
         DecThread(X, Y, Z);
     finally
-      AtomicDecrement(Helpers[I]);
+      AtomicDecrement(Helpers[X]);
+    end;
+  end;
+  DecAheadTask(Y);
+end;
+
+// Streams X..N-1 of the slot S, for a task: the oldest that nobody has. Small
+// ones go together, not to lock for each.
+function DecTake(out S, X, N: Integer): Boolean;
+var
+  Q: Integer;
+begin
+  Result := False;
+  if DecStopping or (DecPending = 0) then
+    exit; // (seen late it is no harm: the main thread calls again)
+  DecLock.Acquire;
+  try
+    for Q := DecClosed to DecOpened - 1 do
+    begin
+      S := Q mod DecSlots;
+      if DecNext[S] < DecReady[S] then
+      begin
+        X := DecNext[S];
+        N := X;
+        with ComVars2[0].StreamInfo[S]^ do
+          repeat
+            Inc(N);
+          until (N >= DecReady[S]) or (N - X >= 32) or
+            (Pos[N] - Pos[X] >= 65536);
+        DecNext[S] := N;
+        Dec(DecPending, N - X);
+        exit(True);
+      end;
+    end;
+  finally
+    DecLock.Release;
+  end;
+end;
+
+// what the tasks run at depth 0: streams of any open block until none is left
+procedure DecAheadTask(Y: IntPtr);
+var
+  S, X, N: Integer;
+  Pos: Int64;
+  Fail: TDecFail;
+begin
+  while DecTake(S, X, N) do
+    while X < N do
+    begin
+      if DecStopping then
+        exit;
+      AtomicIncrement(EncInfo.Count);
+      Pos := ComVars2[0].StreamInfo[S]^.Pos[X];
+      DecTouched[Y] := False;
+      try
+        RestoreStream(True, X, Pos, S, Y, 0);
+      except
+        on E: Exception do
+        begin
+          // (to be told where it was: common/Threading.pas)
+          if GetEnvironmentVariable('YTOOL_TRACE') <> '' then
+            raise;
+          if not (E is EOutOfMemory) or DecTouched[Y] or (Length(ComVars2) > 1)
+          then
+          begin
+            Fail.Slot := S;
+            Fail.Stream := X;
+            Fail.Cls := ExceptClass(E.ClassType);
+            Fail.Msg := E.Message;
+            DecLock.Acquire;
+            try
+              Insert(Fail, DecFails, Length(DecFails));
+            finally
+              DecLock.Release;
+            end;
+            VerifyOn[Y] := False;
+            ReadWriteBarrier;
+            ComVars2[0].StreamInfo[S]^.Completed[X] := SI_FAILED;
+            Inc(X);
+            continue;
+          end;
+          // No memory: maybe because of what was read ahead. The stream's data
+          // is whole (the result is copied over it last), so it is left, with
+          // those taken along, for the main thread (Again). Not with nested
+          // streams: other tasks may be inside this one.
+          AtomicDecrement(EncInfo.Count);
+          VerifyOn[Y] := False;
+          DecNoMem := True;
+          ReadWriteBarrier;
+          while X < N do
+          begin
+            ComVars2[0].StreamInfo[S]^.Completed[X] := SI_AGAIN;
+            Inc(X);
+          end;
+          exit;
+        end;
+      end;
+      Inc(X);
+    end;
+end;
+
+// Starts idle tasks for the streams that wait. Main thread only.
+procedure DecKick;
+var
+  I, N: Integer;
+begin
+  N := DecPending;
+  for I := Low(Tasks) to High(Tasks) do
+  begin
+    if N <= 0 then
+      exit;
+    ThreadSync[I].Acquire;
+    try
+      // 0.9.9j: the status is looked at and the task started under one lock,
+      // the one of DecCallThreads. Apart, Perform came to a task already
+      // running: it clears the procedure first, and the task called nil.
+      if not DecStopping and (Tasks[I].Status = TThreadStatus.tsReady) then
+      begin
+        Tasks[I].Update(I);
+        Tasks[I].Perform(DecAheadTask);
+        Tasks[I].Start;
+        Dec(N);
+      end;
+    finally
+      ThreadSync[I].Release;
     end;
   end;
 end;
@@ -5061,6 +5343,17 @@ var
   LResData: TResData;
 begin
   DecStopping := False;
+  DecClosed := 0;
+  DecOpened := 0;
+  DecPending := 0;
+  DecDirect := False;
+  DecShare := 1000000;
+  DecShown := 0;
+  DecNoMem := False;
+  DecFails := nil;
+  DecTouched := nil;
+  SetLength(DecTouched, Options^.Threads);
+  DecLock := TCriticalSection.Create;
   ResDecode := True;
   GlobalSync := TCriticalSection.Create;
   _Init(Options^.Threads);
@@ -5143,45 +5436,41 @@ begin
         [PrecompGetCodec(PChar(Options^.Method), I, False), S]));
     Inc(I);
   end;
+  DecSlots := IfThen(Options^.Threads > 1, Max(64, 4 * Options^.Threads), 1);
+  SetLength(DecReady, DecSlots);
+  SetLength(DecNext, DecSlots);
   SetLength(ComVars2, Options^.Depth);
   for J := Low(ComVars2) to High(ComVars2) do
     with ComVars2[J] do
     begin
-      SetLength(DecInput, Options^.Threads);
-      SetLength(DecOutput, Options^.Threads);
-      SetLength(MemStream1, Options^.Threads);
+      // per block: a slot at depth 0, the task that opened it in the others
+      K := IfThen(J = 0, Max(DecSlots, Options^.Threads), Options^.Threads);
+      SetLength(DecInput, K);
+      SetLength(DecOutput, K);
+      SetLength(MemStream1, K);
+      SetLength(MemInput, K);
+      SetLength(StreamCount, K);
+      SetLength(StreamInfo, K);
+      SetLength(StreamIdx, K);
+      SetLength(LitState, K);
+      for I := 0 to K - 1 do
+      begin
+        MemStream1[I] := TMemoryStream.Create;
+        if (J > 0) or (DecSlots = 1) then
+          MemInput[I] := TMemoryStream.Create; // else DecAhead gives it
+        New(StreamCount[I]);
+        New(StreamInfo[I]);
+        StreamInfo[I]^.Init;
+        New(StreamIdx[I]);
+      end;
+      // per task
       SetLength(MemStream2, Options^.Threads);
-      SetLength(MemInput, Options^.Threads);
       SetLength(MemOutput1, Options^.Threads);
       SetLength(MemOutput2, Options^.Threads);
-      SetLength(StreamCount, Options^.Threads);
       SetLength(Helpers, Options^.Threads);
       SetLength(BlockGen, Options^.Threads);
-      SetLength(StreamInfo, Options^.Threads);
-      SetLength(StreamIdx, Options^.Threads);
-      SetLength(BlockPos, Options^.Threads);
-      SetLength(LitState, Options^.Threads);
-      for I := Low(ThreadSync) to High(ThreadSync) do
+      for I := 0 to Options^.Threads - 1 do
       begin
-        if (J = 0) and (I > 0) then
-        begin
-          MemStream1[I] := MemStream1[0];
-          MemInput[I] := MemInput[0];
-          StreamCount[I] := StreamCount[0];
-          StreamInfo[I] := StreamInfo[0];
-          StreamIdx[I] := StreamIdx[0];
-          BlockPos[I] := BlockPos[0];
-        end
-        else
-        begin
-          MemStream1[I] := TMemoryStream.Create;
-          MemInput[I] := TMemoryStream.Create;
-          New(StreamCount[I]);
-          New(StreamInfo[I]);
-          StreamInfo[I]^.Init;
-          New(StreamIdx[I]);
-          New(BlockPos[I]);
-        end;
         MemStream2[I] := TMemoryStreamEx.Create(False);
         MemOutput1[I] := TMemoryStream.Create;
         MemOutput2[I] := TMemoryStream.Create;
@@ -5215,33 +5504,30 @@ begin
   for J := Low(ComVars2) to High(ComVars2) do
     with ComVars2[J] do
     begin
-      for I := Low(ThreadSync) to High(ThreadSync) do
-      begin
-        if I < Length(MemStream2) then
-          FreeAndNil(MemStream2[I]);
-        if I < Length(MemOutput1) then
-          FreeAndNil(MemOutput1[I]);
-        if I < Length(MemOutput2) then
-          FreeAndNil(MemOutput2[I]);
-        if (J = 0) and (I > 0) then
-          continue;
-        if I < Length(MemStream1) then
-          FreeAndNil(MemStream1[I]);
-        if I < Length(MemInput) then
-          FreeAndNil(MemInput[I]);
-        if (I < Length(StreamCount)) and Assigned(StreamCount[I]) then
+      for I := Low(MemStream2) to High(MemStream2) do
+        FreeAndNil(MemStream2[I]);
+      for I := Low(MemOutput1) to High(MemOutput1) do
+        FreeAndNil(MemOutput1[I]);
+      for I := Low(MemOutput2) to High(MemOutput2) do
+        FreeAndNil(MemOutput2[I]);
+      for I := Low(MemStream1) to High(MemStream1) do
+        FreeAndNil(MemStream1[I]);
+      for I := Low(MemInput) to High(MemInput) do
+        FreeAndNil(MemInput[I]);
+      for I := Low(StreamCount) to High(StreamCount) do
+        if Assigned(StreamCount[I]) then
           Dispose(StreamCount[I]);
-        if (I < Length(StreamInfo)) and Assigned(StreamInfo[I]) then
+      for I := Low(StreamInfo) to High(StreamInfo) do
+        if Assigned(StreamInfo[I]) then
         begin
           StreamInfo[I]^.Free;
           Dispose(StreamInfo[I]);
         end;
-        if (I < Length(StreamIdx)) and Assigned(StreamIdx[I]) then
+      for I := Low(StreamIdx) to High(StreamIdx) do
+        if Assigned(StreamIdx[I]) then
           Dispose(StreamIdx[I]);
-        if (I < Length(BlockPos)) and Assigned(BlockPos[I]) then
-          Dispose(BlockPos[I]);
-      end;
     end;
+  ComVars2 := nil;
   for I := Low(ThreadSync) to High(ThreadSync) do
   begin
     if (Length(Tasks) > 1) and (I < Length(Tasks)) then
@@ -5249,12 +5535,756 @@ begin
     if I < Length(WorkStream) then
       FreeAndNil(WorkStream[I]);
   end;
+  FreeAndNil(DecLock);
   FreeResources;
   _Free;
   FreeAndNil(GlobalSync);
   for I := Low(ThreadSync) to High(ThreadSync) do
     FreeAndNil(ThreadSync[I]);
 end;
+
+// What the container has between blocks, read the same by DecChunk and
+// DecAhead: the resources new since the last block, the next block's count of
+// streams, and its headers.
+procedure DecLoadResources(Src: TStream);
+var
+  C, D: Integer;
+  B: Byte;
+  Bytes: TBytes;
+  LResData: TResData;
+begin
+  Src.ReadBuffer(C, C.Size);
+  if not InRange(C, 0, DEC_MAXRESOURCES) then
+    Damaged('resource count ' + C.ToString);
+  for D := 0 to C - 1 do
+  begin
+    Src.ReadBuffer(B, B.Size);
+    SetLength(Bytes, B);
+    Src.ReadBuffer(Bytes[0], B);
+    LResData.Name := StringOf(Bytes);
+    Src.ReadBuffer(LResData.Size, LResData.Size.Size);
+    if not InRange(LResData.Size, 0, DEC_MAXRESSIZE) then
+      Damaged('resource size ' + LResData.Size.ToString);
+    GetMem(LResData.Data, LResData.Size);
+    Src.ReadBuffer(LResData.Data^, LResData.Size);
+    EnterCriticalSection(ResLock);
+    Insert(LResData, Resources, Length(Resources));
+    ResCount := Length(Resources);
+    LeaveCriticalSection(ResLock);
+  end;
+end;
+
+function DecReadCount(Src: TStream): Integer;
+begin
+  Src.ReadBuffer(Result, Result.Size);
+  // Integer.MinValue ends the container (what EncData writes); any other
+  // negative count is damage (it ended the decode early, exit 0 and nothing
+  // written)
+  if (Result <> Integer.MinValue) and not InRange(Result, 0, DEC_MAXSTREAMS)
+  then
+    Damaged('stream count ' + Result.ToString);
+end;
+
+procedure DecReadHeaders(Src: TStream; Index, Depth, Count: Integer;
+  out BlockSize: Int64);
+var
+  J: Integer;
+  StreamHeader: PStreamHeader;
+begin
+  with ComVars2[Depth] do
+  begin
+    Src.ReadBuffer(BlockSize, BlockSize.Size);
+    if not InRange(BlockSize, 0, DEC_MAXBLOCK) then
+      Damaged('block size ' + BlockSize.ToString);
+    XXH64_reset(LitState[Index], 0);
+    if Count = 0 then
+      exit;
+    MemStream1[Index].Position := 0;
+    CopyStreamEx(Src, MemStream1[Index], Count * SizeOf(TStreamHeader));
+    // every stream header, before anything is sized or indexed from it
+    for J := 0 to Count - 1 do
+    begin
+      StreamHeader := PStreamHeader(MemStream1[Index].Memory) + J;
+      if (StreamHeader^.OldSize < 0) or (StreamHeader^.NewSize < 0) or
+        (StreamHeader^.NewSize > BlockSize) then
+        Damaged(Format('stream #%d: sizes %d, %d', [J, StreamHeader^.OldSize,
+          StreamHeader^.NewSize]));
+      if (StreamHeader^.Kind and DUPLICATED_STREAM <> DUPLICATED_STREAM) and
+        ((StreamHeader^.Codec > High(Codecs)) or
+        not Assigned(Codecs[StreamHeader^.Codec].Restore)) then
+        Damaged(Format('stream #%d: codec %d', [J, StreamHeader^.Codec]));
+    end;
+  end;
+end;
+
+// Depth 0 with several tasks (0.9.9ai). The main thread is the only one that
+// reads, writes, and opens and closes blocks. It writes the first open block
+// in order, and while it waits for one of its streams it reads on: the rest
+// of the newest block (its literals, kept in a queue, and its end), then the
+// next one, as long as they fit in DecWindow; the tasks restore streams of any
+// open block. It never waits for room: a block that does not fit is opened when
+// it is the first, and literals with no room go from the input to the output.
+//
+// An error in a task stops decode at once, as it did. One found reading ahead
+// is kept, and raised when what comes before it has been written.
+procedure DecAhead(Src, Output: TStream);
+const
+  LITCHUNK = 1 shl 20;
+var
+  Count: Integer;              // streams of the next block, < 0: no more
+  HdrRead: Boolean;            // its headers are in its slot
+  BlockSize, Need: Int64;      // its size, and what its streams take
+  Window, Held: Int64;         // the limit and what is in memory
+  HdrHeld: TArray<Int64>;
+  Spare: TArray<TMemoryStream>;
+  LitBuf: TArray<PByte>;       // literals read ahead, from LitR to LitW
+  LitR, LitW: Int64;
+  LitLen: TArray<TArray<UInt32>>; // per slot: the length of each segment
+  // the newest block, while its literals and its end are still in Src:
+  // its slot, the next segment, and what is left of the one before
+  Tail: Boolean;
+  TailSlot, RSeg: Integer;
+  RLeft: UInt32;
+  KeptClass: ExceptClass;
+  KeptMsg: String;
+  InBytes, OutBytes, Shown: Int64;
+  Reclaimed: Boolean;
+
+  procedure RaiseKept;
+  begin
+    if KeptClass <> nil then
+      raise KeptClass.Create(KeptMsg);
+  end;
+
+  procedure RaiseTask;
+  var
+    I: Integer;
+  begin
+    if IsErrored(Tasks) then
+      for I := Low(Tasks) to High(Tasks) do
+        Tasks[I].RaiseError;
+  end;
+
+  // The error of stream J of the first block. One alone in its block was
+  // restored by the main thread before 0.9.9ai: its error keeps its class.
+  procedure RaiseStream(S: Integer; Cls: ExceptClass; const Msg: String);
+  begin
+    if ComVars2[0].StreamCount[S]^ = 1 then
+      raise Cls.Create(Msg);
+    raise EThreadException.Create(Msg);
+  end;
+
+  procedure RaiseFail(S, J: Integer);
+  var
+    I: Integer;
+    F: TDecFail;
+  begin
+    F.Slot := -1;
+    DecLock.Acquire;
+    try
+      for I := Low(DecFails) to High(DecFails) do
+        if (DecFails[I].Slot = S) and (DecFails[I].Stream = J) then
+          F := DecFails[I];
+    finally
+      DecLock.Release;
+    end;
+    if F.Slot = S then
+      RaiseStream(S, F.Cls, F.Msg);
+  end;
+
+  // Progress. Taking is called before the bytes are read: after, the position
+  // would be seen with the share of before, and a bar does not go back.
+  procedure Share(Force: Boolean);
+  begin
+    if Force or (InBytes + OutBytes - Shown >= 262144) then
+    begin
+      Shown := InBytes + OutBytes;
+      DecShare := Round(OutBytes / Max(1, InBytes) * 1000000);
+    end;
+  end;
+
+  procedure Taking(N: Int64);
+  begin
+    Inc(InBytes, N);
+    Share(N >= 65536);
+  end;
+
+  procedure Written(N: Int64);
+  begin
+    Inc(OutBytes, N);
+    Share(False);
+  end;
+
+  procedure FreeSpares;
+  var
+    K: Integer;
+  begin
+    for K := Low(Spare) to High(Spare) do
+    begin
+      Dec(Held, Spare[K].Size);
+      Spare[K].Free;
+    end;
+    Spare := nil;
+  end;
+
+  // All the memory that can be given back, with no task at work; from here
+  // one block at a time, and nothing kept between streams.
+  procedure Reclaim;
+  var
+    I: Integer;
+    Kept: DWord;
+  begin
+    WaitForAll(Tasks);
+    RaiseTask;
+    Window := 0;
+    FreeSpares;
+    DecTrim := 65536;
+    Reclaimed := True;
+    // each task its own: what a thread took from FPC's heap and another one
+    // frees is only free when the first asks for more; and the heap keeps
+    // four of the freed pieces for each thread, whatever their size
+    Kept := MaxKeptOSChunks;
+    MaxKeptOSChunks := 0;
+    for I := Low(Tasks) to High(Tasks) do
+    begin
+      Tasks[I].Update(I);
+      Tasks[I].Perform(DecTrimTask);
+      Tasks[I].Start;
+    end;
+    WaitForAll(Tasks);
+    MaxKeptOSChunks := Kept;
+    RaiseTask;
+  end;
+
+  // A buffer of N bytes. Must: over the limit too (the first block)
+  function GetBuf(N: Int64; Must: Boolean; out B: TMemoryStream): Boolean;
+  var
+    K, Best: Integer;
+  begin
+    // the smallest that fits, and not much larger: one of twice the size went
+    // round and left no room for reading ahead
+    Best := -1;
+    for K := Low(Spare) to High(Spare) do
+      if (Spare[K].Size >= N) and (Spare[K].Size <= N + N div 4 + LITCHUNK) and
+        ((Best < 0) or (Spare[K].Size < Spare[Best].Size)) then
+        Best := K;
+    if Best >= 0 then
+    begin
+      B := Spare[Best];
+      Delete(Spare, Best, 1);
+      exit(True);
+    end;
+    B := nil;
+    if Held + N > Window then
+      FreeSpares;
+    if not Must and (Held + N > Window) then
+      exit(False);
+    B := TMemoryStream.Create;
+    try
+      B.Size := N;
+    except
+      on E: Exception do
+      begin
+        FreeAndNil(B);
+        // no memory for more: one block at a time from here
+        if not Must then
+        begin
+          Window := 0;
+          exit(False);
+        end;
+        if Reclaimed then
+          raise;
+        Reclaim;
+        exit(GetBuf(N, True, B));
+      end;
+    end;
+    Inc(Held, N);
+    Result := True;
+  end;
+
+  // room for literals at LitW; 0: none now
+  function LitSpace: Integer;
+  var
+    K: Integer;
+  begin
+    K := (LitW div LITCHUNK) mod Length(LitBuf);
+    if LitW mod LITCHUNK = 0 then
+    begin
+      if LitBuf[K] <> nil then
+        exit(0);
+      if Held + LITCHUNK > Window then
+        FreeSpares;
+      if Held + LITCHUNK > Window then
+        exit(0);
+      try
+        GetMem(LitBuf[K], LITCHUNK);
+      except
+        on E: EOutOfMemory do
+        begin
+          LitBuf[K] := nil;
+          Window := 0;
+          exit(0);
+        end;
+      end;
+      Inc(Held, LITCHUNK);
+    end;
+    Result := LITCHUNK - LitW mod LITCHUNK;
+  end;
+
+  // Room for the next block's headers, before any of them is read. False:
+  // not now
+  function HeaderRoom: Boolean;
+  var
+    H: Integer;
+    N: Int64;
+  begin
+    N := Int64(Count) * (SizeOf(TStreamHeader) + 16);
+    if Held + N > Window then
+      FreeSpares;
+    if Held + N > Window then
+      exit(False);
+    H := DecOpened mod DecSlots;
+    try
+      if ComVars2[0].MemStream1[H].Size < Int64(Count) * SizeOf(TStreamHeader)
+      then
+        ComVars2[0].MemStream1[H].Size := Int64(Count) * SizeOf(TStreamHeader);
+      ComVars2[0].StreamInfo[H]^.SetCount(Count);
+      SetLength(LitLen[H], Count + 1);
+      Result := True;
+    except
+      on E: EOutOfMemory do
+      begin
+        Window := 0;
+        FreeSpares;
+        Result := False;
+      end;
+    end;
+  end;
+
+  // the next block's headers, into the slot it will have (a free one)
+  procedure ReadHeader;
+  var
+    H, K: Integer;
+    SH: PStreamHeader;
+  begin
+    H := DecOpened mod DecSlots;
+    Taking(Int64(Count) * SizeOf(TStreamHeader));
+    DecReadHeaders(Src, H, 0, Count, BlockSize);
+    with ComVars2[0] do
+    begin
+      StreamCount[H]^ := Count;
+      StreamInfo[H]^.SetCount(Count);
+      Need := 0;
+      for K := 0 to Count - 1 do
+      begin
+        SH := PStreamHeader(MemStream1[H].Memory) + K;
+        StreamInfo[H]^.Pos[K] := Need;
+        StreamInfo[H]^.Completed[K] := SI_OPEN;
+        Inc(Need, Max(SH^.OldSize, SH^.NewSize));
+      end;
+    end;
+    SetLength(LitLen[H], Count + 1);
+    HdrHeld[H] := Int64(Count) * (SizeOf(TStreamHeader) + 16);
+    Inc(Held, HdrHeld[H]);
+    HdrRead := True;
+  end;
+
+  // One stream larger than the window (-c1gb and a large file): restored by
+  // the main thread straight to the output, not through one more buffer.
+  // Also one whose size is not its block's: damage, which is told by the
+  // stream, not by what comes after it.
+  function Solo: Boolean;
+  begin
+    Result := (Count = 1) and ((Need > Window) or (PStreamHeader(
+      ComVars2[0].MemStream1[DecOpened mod DecSlots].Memory)^.NewSize <>
+      BlockSize));
+  end;
+
+  // the headers' memory of a closed block, if it was large
+  procedure ReleaseSlot(S: Integer);
+  begin
+    Dec(Held, HdrHeld[S]);
+    Inc(OutBytes, Int64(ComVars2[0].StreamCount[S]^) * SizeOf(TStreamHeader));
+    if HdrHeld[S] > LITCHUNK then
+    begin
+      ComVars2[0].MemStream1[S].Clear;
+      ComVars2[0].StreamInfo[S]^.Free;
+      LitLen[S] := nil;
+    end;
+    HdrHeld[S] := 0;
+  end;
+
+  // Reads the next block's streams, each for the tasks as soon as it is
+  // in. False: no room now, and nothing was read.
+  function OpenBlock(Must: Boolean): Boolean;
+  var
+    B: TMemoryStream;
+    H, K: Integer;
+    SH: PStreamHeader;
+    Acc: Int64;
+  begin
+    if not GetBuf(Need, Must, B) then
+      exit(False);
+    H := DecOpened mod DecSlots;
+    ComVars2[0].MemInput[H] := B;
+    HdrRead := False;
+    DecLock.Acquire;
+    DecReady[H] := 0;
+    DecNext[H] := 0;
+    Inc(DecOpened);
+    DecLock.Release;
+    Acc := 0;
+    for K := 0 to Count - 1 do
+    begin
+      SH := PStreamHeader(ComVars2[0].MemStream1[H].Memory) + K;
+      Taking(SH^.NewSize);
+      if SH^.NewSize > 0 then
+        Src.ReadBuffer((PByte(B.Memory) + ComVars2[0].StreamInfo[H]^.Pos[K])^,
+          SH^.NewSize);
+      Inc(Acc, SH^.NewSize);
+      if (Acc >= 262144) or (K = Count - 1) then
+      begin
+        DecLock.Acquire;
+        Inc(DecPending, K + 1 - DecReady[H]);
+        DecReady[H] := K + 1;
+        DecLock.Release;
+        DecKick;
+        Acc := 0;
+      end;
+    end;
+    TailSlot := H;
+    RSeg := 0;
+    RLeft := 0;
+    Tail := True;
+    Result := True;
+  end;
+
+  // the length of the newest block's next literal segment
+  procedure BeginSeg;
+  var
+    N: UInt32;
+  begin
+    Src.ReadBuffer(N, N.Size);
+    if LITHASH then
+      XXH64_update(ComVars2[0].LitState[TailSlot], @N, N.Size);
+    LitLen[TailSlot][RSeg] := N;
+    RLeft := N;
+    Inc(RSeg);
+  end;
+
+  // The newest block's end. The hash first: what follows a damaged length is
+  // not a block.
+  procedure ReadEnd;
+  begin
+    LitCheck(TailSlot, 0);
+    DecLoadResources(Src);
+    Count := DecReadCount(Src);
+    Tail := False;
+  end;
+
+  // up to about Limit bytes of the newest block's literals, or its end
+  function ReadTail(Limit: Integer): Boolean;
+  var
+    N: Integer;
+    P: PByte;
+  begin
+    Result := False;
+    while Limit > 0 do
+      if RLeft > 0 then
+      begin
+        N := Min(RLeft, Min(LitSpace, Limit));
+        if N = 0 then
+          exit;
+        P := LitBuf[(LitW div LITCHUNK) mod Length(LitBuf)] +
+          LitW mod LITCHUNK;
+        Taking(N);
+        Src.ReadBuffer(P^, N);
+        if LITHASH then
+          XXH64_update(ComVars2[0].LitState[TailSlot], P, N);
+        Inc(LitW, N);
+        Dec(RLeft, N);
+        Dec(Limit, N);
+        Result := True;
+      end
+      else if RSeg <= ComVars2[0].StreamCount[TailSlot]^ then
+      begin
+        BeginSeg;
+        Dec(Limit, 64);
+        Result := True;
+      end
+      else
+      begin
+        ReadEnd;
+        exit(True);
+      end;
+  end;
+
+  // one step of reading ahead; False: nothing to do now
+  function AheadStep: Boolean;
+  begin
+    Result := False;
+    if (KeptClass <> nil) or (DecFails <> nil) then
+      exit;
+    try
+      if Tail then
+        Result := ReadTail(LITCHUNK)
+      else if (Count >= 0) and (DecOpened - DecClosed < DecSlots) then
+      begin
+        if not HdrRead then
+        begin
+          if not HeaderRoom then
+            exit;
+          ReadHeader;
+        end;
+        if not Solo then
+          Result := OpenBlock(False);
+      end;
+    except
+      on E: Exception do
+      begin
+        // (the class and the text: the object itself is not kept well on
+        // i386-win32)
+        KeptClass := ExceptClass(E.ClassType);
+        KeptMsg := E.Message;
+      end;
+    end;
+  end;
+
+  // segment J of the first block's literals
+  procedure WriteLit(S, J: Integer);
+  var
+    Left: UInt32;
+    K, N: Integer;
+    Buf: array [0 .. 65535] of Byte;
+  begin
+    if Tail and (S = TailSlot) and (RSeg = J) then
+    begin
+      RaiseKept;
+      BeginSeg;
+    end;
+    Left := LitLen[S][J];
+    while Left > 0 do
+    begin
+      if LitR < LitW then
+      begin
+        K := (LitR div LITCHUNK) mod Length(LitBuf);
+        N := Min(Left, Min(LITCHUNK - LitR mod LITCHUNK, LitW - LitR));
+        Output.WriteBuffer((LitBuf[K] + LitR mod LITCHUNK)^, N);
+        Inc(LitR, N);
+        if LitR mod LITCHUNK = 0 then
+        begin
+          FreeMem(LitBuf[K]);
+          LitBuf[K] := nil;
+          Dec(Held, LITCHUNK);
+        end;
+      end
+      else
+      begin
+        // not read yet: straight through
+        RaiseKept;
+        N := Min(Left, SizeOf(Buf));
+        Taking(N);
+        Src.ReadBuffer(Buf, N);
+        if LITHASH then
+          XXH64_update(ComVars2[0].LitState[S], @Buf, N);
+        Dec(RLeft, N);
+        Output.WriteBuffer(Buf, N);
+      end;
+      Dec(Left, N);
+      Written(N);
+    end;
+  end;
+
+  // Stream J of the first block, which a task left for lack of memory: with
+  // nothing else at work, and all that can be given back given back.
+  procedure Again(S, J: Integer);
+  var
+    Pos: Int64;
+  begin
+    if Reclaimed then
+    begin
+      WaitForAll(Tasks);
+      RaiseTask;
+    end
+    else
+      Reclaim;
+    AtomicIncrement(EncInfo.Count);
+    Pos := ComVars2[0].StreamInfo[S]^.Pos[J];
+    DecDirect := True;
+    try
+      RestoreStream(True, J, Pos, S, 0, 0);
+    except
+      on E: Exception do
+        RaiseStream(S, ExceptClass(E.ClassType), E.Message);
+    end;
+    DecDirect := False;
+  end;
+
+  procedure DirectBlock;
+  var
+    H: Integer;
+    B: TMemoryStream;
+  begin
+    H := DecOpened mod DecSlots;
+    // no task may be at work: this one is done with the buffers of task 0
+    WaitForAll(Tasks);
+    RaiseTask;
+    FreeSpares;
+    GetBuf(BlockSize, True, B);
+    ComVars2[0].MemInput[H] := B;
+    B.Position := 0;
+    Taking(BlockSize);
+    CopyStreamEx(Src, B, BlockSize);
+    ComVars2[0].StreamIdx[H]^ := -1;
+    DecDirect := True;
+    try
+      Restore(False, H, 0, 0);
+    finally
+      DecDirect := False;
+    end;
+    // (tasks that helped in a nested one are done with it)
+    LitCopy(H, 0);
+    LitCheck(H, 0);
+    DecLoadResources(Src);
+    Count := DecReadCount(Src);
+    HdrRead := False;
+    Written(BlockSize);
+    ReleaseSlot(H);
+    ComVars2[0].MemInput[H] := nil;
+    Dec(Held, B.Size);
+    B.Free;
+  end;
+
+var
+  I, S, J: Integer;
+  StreamHeader: PStreamHeader;
+begin
+  Window := DecWindow;
+  Held := 0;
+  HdrRead := False;
+  Tail := False;
+  TailSlot := -1;
+  RSeg := 0;
+  RLeft := 0;
+  LitR := 0;
+  LitW := 0;
+  KeptClass := nil;
+  KeptMsg := '';
+  InBytes := 0;
+  OutBytes := 0;
+  Shown := 0;
+  Reclaimed := False;
+  DecShare := 0;
+  Spare := nil;
+  SetLength(HdrHeld, DecSlots);
+  SetLength(LitLen, DecSlots);
+  SetLength(LitBuf, Window div LITCHUNK + 2);
+  try
+    try
+      DecLoadResources(Src);
+      Count := DecReadCount(Src);
+      while True do
+      begin
+        if DecClosed = DecOpened then
+        begin
+          RaiseKept;
+          if Count < 0 then
+            break;
+          if not HdrRead then
+            ReadHeader;
+          if Solo then
+          begin
+            DirectBlock;
+            continue;
+          end;
+          OpenBlock(True);
+        end;
+        S := DecClosed mod DecSlots;
+        with ComVars2[0] do
+        begin
+          if DecReady[S] < StreamCount[S]^ then
+            RaiseKept;
+          for J := 0 to StreamCount[S]^ - 1 do
+          begin
+            StreamHeader := PStreamHeader(MemStream1[S].Memory) + J;
+            WriteLit(S, J);
+            while StreamInfo[S]^.Completed[J] <> SI_DONE do
+            begin
+              RaiseTask;
+              if DecNoMem then
+              begin
+                DecNoMem := False;
+                Window := 0; // one block at a time from here
+                FreeSpares;
+              end;
+              if StreamInfo[S]^.Completed[J] = SI_FAILED then
+                RaiseFail(S, J);
+              if StreamInfo[S]^.Completed[J] = SI_AGAIN then
+              begin
+                Again(S, J);
+                continue;
+              end;
+              DecKick;
+              if not AheadStep then
+                Sleep(1);
+            end;
+            ReadBarrier;
+            if StoreDD > -2 then
+            begin
+              Inc(DDIndex1);
+              if ((DDIndex2 < DDCount2) and (DDIndex1 = DDList2[DDIndex2].Index))
+              then
+              begin
+                DataMgr.Add(DDIndex1, StreamHeader^.OldSize,
+                  DDList2[DDIndex2].Count);
+                DataMgr.Write(DDIndex1,
+                  (PByte(MemInput[S].Memory) + StreamInfo[S]^.Pos[J]),
+                  StreamHeader^.OldSize);
+                Inc(DDIndex2);
+              end;
+            end;
+            if StreamHeader^.Kind and DUPLICATED_STREAM = DUPLICATED_STREAM then
+              DataMgr.CopyData(StreamHeader^.Option, Output)
+            else
+              Output.WriteBuffer
+                ((PByte(MemInput[S].Memory) + StreamInfo[S]^.Pos[J])^,
+                StreamHeader^.OldSize);
+            Written(StreamHeader^.NewSize);
+          end;
+          WriteLit(S, StreamCount[S]^);
+          if Tail and (S = TailSlot) then
+          begin
+            RaiseKept;
+            ReadEnd;
+          end;
+          // every stream is Completed: no task is in the block
+          DecLock.Acquire;
+          Inc(DecClosed);
+          DecLock.Release;
+          Insert(MemInput[S], Spare, Length(Spare));
+          MemInput[S] := nil;
+          ReleaseSlot(S);
+        end;
+        if Held > Window then
+          FreeSpares;
+      end;
+      WaitForAll(Tasks);
+      RaiseTask;
+      DecShare := 1000000;
+    except
+      // no slow stream is begun while Decode closes everything
+      DecStopping := True;
+      raise;
+    end;
+  finally
+    // (MemInput is DecFree's, when the tasks have ended)
+    for I := Low(LitBuf) to High(LitBuf) do
+      if LitBuf[I] <> nil then
+        FreeMem(LitBuf[I]);
+    FreeSpares;
+  end;
+end;
+
 
 procedure DecChunk(Input, Output: TStream; Index, Depth: Integer);
 var
@@ -5270,40 +6300,6 @@ var
   LCache: TStream;
   T: String;
   List: TStringDynArray;
-  procedure LoadResources;
-  var
-    C, D: Integer;
-    B: Byte;
-    Bytes: TBytes;
-    LResData: TResData;
-  begin
-    with ComVars2[Depth] do
-    begin
-      if Depth = 0 then
-      begin
-        DecInput[Index].ReadBuffer(C, C.Size);
-        if not InRange(C, 0, DEC_MAXRESOURCES) then
-          Damaged('resource count ' + C.ToString);
-        for D := 0 to C - 1 do
-        begin
-          DecInput[Index].ReadBuffer(B, B.Size);
-          SetLength(Bytes, B);
-          DecInput[Index].ReadBuffer(Bytes[0], B);
-          LResData.Name := StringOf(Bytes);
-          DecInput[Index].ReadBuffer(LResData.Size, LResData.Size.Size);
-          if not InRange(LResData.Size, 0, DEC_MAXRESSIZE) then
-            Damaged('resource size ' + LResData.Size.ToString);
-          GetMem(LResData.Data, LResData.Size);
-          DecInput[Index].ReadBuffer(LResData.Data^, LResData.Size);
-          EnterCriticalSection(ResLock);
-          Insert(LResData, Resources, Length(Resources));
-          ResCount := Length(Resources);
-          LeaveCriticalSection(ResLock);
-        end;
-      end;
-    end;
-  end;
-
 begin
   // a damaged stream flagged as nested asks for a depth the header did not
   // set up (ComVars2 has Options^.Depth entries): access violation
@@ -5329,7 +6325,9 @@ begin
       DDIndex2 := 0;
       Input.ReadBuffer(DDMemSize, DDMemSize.Size);
     end;
-    NStream.Add(TypeInfo(TMemoryStream), CalcDupSysMem);
+    DecWindow := DecAheadSize(Length(Tasks), Length(ComVars2) > 1);
+    DecTrim := Max(Int64(1) shl 20, DecWindow div Max(1, Length(Tasks)));
+    NStream.Add(TypeInfo(TMemoryStream), CalcDupSysMem(DecWindow));
     NStream.Add(TypeInfo(TPrecompVMStream));
     DataMgr := TDataManager.Create(NStream);
     LogInt64 := 0;
@@ -5365,51 +6363,40 @@ begin
     else
       DecInput[Index] := Input;
     DecOutput[Index] := Output;
-    LoadResources;
-    DecInput[Index].ReadBuffer(StreamCount[Index]^, StreamCount[Index]^.Size);
-    // Integer.MinValue ends the container (what EncData writes); any other
-    // negative count is damage (it ended the decode early, exit 0 and nothing
-    // written)
-    if (StreamCount[Index]^ <> Integer.MinValue) and
-      not InRange(StreamCount[Index]^, 0, DEC_MAXSTREAMS) then
-      Damaged('stream count ' + StreamCount[Index]^.ToString);
+    if (Depth = 0) and (Length(Tasks) > 1) then
+    begin
+      for I := Low(DecInput) to High(DecInput) do
+      begin
+        DecInput[I] := DecInput[Index];
+        DecOutput[I] := Output;
+      end;
+      DecAhead(DecInput[Index], Output);
+      StreamCount[Index]^ := Integer.MinValue;
+    end
+    else
+    begin
+      if Depth = 0 then
+        DecLoadResources(DecInput[Index]);
+      StreamCount[Index]^ := DecReadCount(DecInput[Index]);
+    end;
     while StreamCount[Index]^ >= 0 do
     begin
       if IsErrored(Tasks) then
         for I := Low(Tasks) to High(Tasks) do
           Tasks[I].RaiseError;
-      DecInput[Index].ReadBuffer(BlockSize, BlockSize.Size);
-      if not InRange(BlockSize, 0, DEC_MAXBLOCK) then
-        Damaged('block size ' + BlockSize.ToString);
-      XXH64_reset(LitState[Index], 0);
+      DecReadHeaders(DecInput[Index], Index, Depth, StreamCount[Index]^,
+        BlockSize);
       if StreamCount[Index]^ > 0 then
       begin
-        MemStream1[Index].Position := 0;
-        CopyStreamEx(DecInput[Index], MemStream1[Index],
-          StreamCount[Index]^ * SizeOf(TStreamHeader));
-        // every stream header, before anything is sized or indexed from it
-        for J := 0 to StreamCount[Index]^ - 1 do
-        begin
-          StreamHeader := PStreamHeader(MemStream1[Index].Memory) + J;
-          if (StreamHeader^.OldSize < 0) or (StreamHeader^.NewSize < 0) or
-            (StreamHeader^.NewSize > BlockSize) then
-            Damaged(Format('stream #%d: sizes %d, %d', [J, StreamHeader^.OldSize,
-              StreamHeader^.NewSize]));
-          if (StreamHeader^.Kind and DUPLICATED_STREAM <> DUPLICATED_STREAM) and
-            ((StreamHeader^.Codec > High(Codecs)) or
-            not Assigned(Codecs[StreamHeader^.Codec].Restore)) then
-            Damaged(Format('stream #%d: codec %d', [J, StreamHeader^.Codec]));
-        end;
         CurrPos := 0;
-        if ((Depth > 0) and (Length(Tasks) > 1)) or
-          ((Length(Tasks) > 1) and (StreamCount[Index]^ > 1)) then
+        // (depth 0 with tasks is DecAhead's)
+        if Length(Tasks) > 1 then
         begin
-          BlockPos[Index]^ := 0;
           StreamInfo[Index]^.SetCount(StreamCount[Index]^);
           for J := 0 to StreamCount[Index]^ - 1 do
           begin
             StreamInfo[Index]^.Pos[J] := CurrPos;
-            StreamInfo[Index]^.Completed[J] := False;
+            StreamInfo[Index]^.Completed[J] := SI_OPEN;
             StreamHeader := PStreamHeader(MemStream1[Index].Memory) + J;
             Inc(CurrPos, Max(StreamHeader^.OldSize, StreamHeader^.NewSize));
           end;
@@ -5420,60 +6407,30 @@ begin
           MemInput[Index].Size := CurrPos;
         MemInput[Index].Position := 0;
         StreamIdx[Index]^ := -1;
-        if ((Depth > 0) and (Length(Tasks) > 1)) or
-          ((Length(Tasks) > 1) and (StreamCount[Index]^ > 1)) then
+        if Length(Tasks) > 1 then
         begin
-          // 0.9.9j: the access violation now and then under heavy load. A
-          // task started here runs DecCallThreads at once, which starts the
-          // tasks that are ready (under ThreadSync); this loop then got to
-          // one of them late and called Perform on a task already running:
-          // Perform clears the procedure first, and the task called nil.
-          // Same lock and same check as DecCallThreads now.
-          // 0.9.9k: 0.9.9j also changed the first argument here from I to
-          // Index, wrongly: each task restores the streams of its own slot
-          // I. With Index every task worked on this block, and a .ytp made
-          // with -d1 or more decoded to wrong bytes (exit code 0 on Linux).
-          if Depth = 0 then
-            for I := Low(Tasks) to High(Tasks) do
-            begin
-              ThreadSync[I].Acquire;
-              try
-                if Tasks[I].Status = TThreadStatus.tsReady then
-                begin
-                  Tasks[I].Update(I, I, Depth, BlockGen[0]);
-                  Tasks[I].Perform(DecTask);
-                  Tasks[I].Start;
-                end;
-              finally
-                ThreadSync[I].Release;
-              end;
-            end;
+          // 0.9.9k: each task restores the streams of the block it is given
+          // (Index), with its own number as the second argument: mixed up,
+          // a .ytp made with -d1 or more decoded to wrong bytes.
           for J := 0 to StreamCount[Index]^ - 1 do
           begin
             StreamHeader := PStreamHeader(MemStream1[Index].Memory) + J;
             MemInput[Index].Position := StreamInfo[Index]^.Pos[J];
             if CopyStream(DecInput[Index], MemInput[Index],
               StreamHeader^.NewSize) <> StreamHeader^.NewSize then
-            begin
-              BlockPos[Index]^ := -1;
               raise EReadError.CreateRes(@SReadError);
-            end;
-            Inc(BlockPos[Index]^, Max(StreamHeader^.OldSize,
-              StreamHeader^.NewSize));
           end;
-          if Depth > 0 then
-            DecThread(Index, Index, Depth);
+          DecThread(Index, Index, Depth);
         end
         else
           CopyStreamEx(DecInput[Index], MemInput[Index], BlockSize);
-        if ((Depth > 0) and (Length(Tasks) > 1)) or
-          ((Length(Tasks) > 1) and (StreamCount[Index]^ > 1)) then
+        if Length(Tasks) > 1 then
         begin
           for J := 0 to StreamCount[Index]^ - 1 do
           begin
             StreamHeader := PStreamHeader(MemStream1[Index].Memory) + J;
             LitCopy(Index, Depth);
-            while (StreamInfo[Index]^.Completed[J] = False) and
+            while (StreamInfo[Index]^.Completed[J] = SI_OPEN) and
               (IsErrored(Tasks) = False) and not DecStopping do
               Sleep(1);
             // (only a task gets here: the main thread is in DecFree)
@@ -5482,24 +6439,10 @@ begin
             if IsErrored(Tasks) then
               for I := Low(Tasks) to High(Tasks) do
                 Tasks[I].RaiseError;
-            if (StoreDD > -2) and (Depth = 0) then
-            begin
-              Inc(DDIndex1);
-              if ((DDIndex2 < DDCount2) and (DDIndex1 = DDList2[DDIndex2].Index))
-              then
-              begin
-                // 0.8.3: same as 2643 â no per-stream readjustment of CalcDupSysMem.
-                DataMgr.Add(DDIndex1, StreamHeader^.OldSize,
-                  DDList2[DDIndex2].Count);
-                DataMgr.Write(DDIndex1,
-                  (PByte(MemInput[Index].Memory) + StreamInfo[Index]^.Pos[J]),
-                  StreamHeader^.OldSize);
-                Inc(DDIndex2);
-              end;
-            end;
-            if StreamHeader^.Kind and DUPLICATED_STREAM = DUPLICATED_STREAM then
-              DataMgr.CopyData(StreamHeader^.Option, DecOutput[Index])
-            else
+            ReadBarrier;
+            // (duplicates are of depth 0 only)
+            if StreamHeader^.Kind and DUPLICATED_STREAM <> DUPLICATED_STREAM
+            then
               DecOutput[Index].WriteBuffer
                 ((PByte(MemInput[Index].Memory) + StreamInfo[Index]^.Pos[J])^,
                 StreamHeader^.OldSize);
@@ -5510,23 +6453,18 @@ begin
           // nested blocks, and a task it has passed can be started again by
           // one still running.) The block is closed: a task that comes late
           // leaves, and those already in it are waited for.
-          I := IfThen(Depth = 0, 0, Index);
-          AtomicIncrement(BlockGen[I]);
-          while AtomicIncrement(Helpers[I], 0) > 0 do
+          AtomicIncrement(BlockGen[Index]);
+          while AtomicIncrement(Helpers[Index], 0) > 0 do
             Sleep(0);
-          if Depth = 0 then
-            WaitForAll(Tasks);
         end
         else
           Restore(False, Index, 0, Depth);
       end;
       LitCopy(Index, Depth);
       LitCheck(Index, Depth);
-      LoadResources;
-      DecInput[Index].ReadBuffer(StreamCount[Index]^, StreamCount[Index]^.Size);
-      if (StreamCount[Index]^ <> Integer.MinValue) and
-        not InRange(StreamCount[Index]^, 0, DEC_MAXSTREAMS) then
-        Damaged('stream count ' + StreamCount[Index]^.ToString);
+      if Depth = 0 then
+        DecLoadResources(DecInput[Index]);
+      StreamCount[Index]^ := DecReadCount(DecInput[Index]);
     end;
     // nothing may follow the end marker: data after it means the marker was
     // made by damage, and what follows was never decoded
@@ -5729,6 +6667,9 @@ begin
   end;
   if Result < 0 then
     Result := 0;
+  // decode reads ahead of what it writes: as if it did not, and never back
+  Result := Max(DecShown, Round(Result * (DecShare / 1000000)));
+  DecShown := Result;
 end;
 
 function OutputDone: Int64;
@@ -5966,7 +6907,7 @@ end;
 
 // decode's -bar lines. PROGRESS counts streams, and its total grows as blocks
 // are read. BYTES (0.9.9ag) is the one for a bar: written, what it will write,
-// read, the .ytp's size; a total is 0 when not known (a .ytp made before
+// read (what the written part takes, InputDone), the .ytp's size; a total is 0 when not known (a .ytp made before
 // 0.9.9ag or from stdin; a .ytp read from stdin).
 procedure DecodeProgress;
 begin

@@ -536,11 +536,17 @@ var
   I: Integer;
 begin
   Result := False;
-  for I := Low(Resources) to High(Resources) do
-  begin
-    Result := SameText(Resources[I].Name, ExtractFileName(FileName));
-    if Result then
-      break;
+  // (0.9.9ai: decode adds resources while its tasks work)
+  EnterCriticalSection(ResLock);
+  try
+    for I := Low(Resources) to High(Resources) do
+    begin
+      Result := SameText(Resources[I].Name, ExtractFileName(FileName));
+      if Result then
+        break;
+    end;
+  finally
+    LeaveCriticalSection(ResLock);
   end;
 end;
 
