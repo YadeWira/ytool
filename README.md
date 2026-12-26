@@ -125,12 +125,14 @@ precomp and decode fail with srep's own message.
 method and parameters after `:` (`-osrep:m3:l64`, `-osrep:align=1`). Likewise `-srep:m5:l64` for srep
 (method 3 when none is given). Since 0.9.9j; the older spelling still works: `-dd1`…`-dd5` = `-srep:m1`…`m5`,
 `-ddo` = `-osrep`, with the parameters in `-sp<params>` / `-osp<params>`. Given next to `-srep`/`-osrep`,
-the older options are ignored with a warning. OSREP 1.3.0
+the older options are ignored with a warning. OSREP 1.3.2
 is built into ytool (nothing to put next to it). Its formats are frozen, so `.ytp` files made with them
 keep decoding. The default is `-m6`; measured on 870 MB, it gives the size of srep's `-dd5`, with a slower
 encode. `-osrep:m7` (0.9.9aj) also finds data that is almost the same, such as two versions of a program, and
 stores the difference; its `.ytp` files need 0.9.9ai or later to decode. It is meant to be used with a final
 compressor (`-l`, `-zsp`): without one, data full of tiny differences can take more than with `-m6`.
+`-osrep:max-distance=64` (0.9.9ak; MB, or with `kb`/`mb`/`gb`; `m6` and `m7`) takes no repeat from further back
+than that: decode needs less memory, and the repeats further away are lost.
 
 ## Differences from xtool 0.9.9
 

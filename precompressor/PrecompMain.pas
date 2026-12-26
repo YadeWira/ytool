@@ -761,7 +761,7 @@ end;
 function OsrepOptions(const Cfg: String): String;
 const
   Short: array [0 .. 5] of String = ('mem', 'b', 'l', 'c', 'a', 'hash');
-  Long: array [0 .. 0] of String = ('align=');
+  Long: array [0 .. 1] of String = ('align=', 'max-distance=');
 var
   List: TStringDynArray;
   I, J: Integer;
@@ -2431,9 +2431,13 @@ begin
           @PrecompAddStream, @PrecompFunctions);
       except
         on E: Exception do
+        begin
+          // what it had written stayed before the next streams (0.9.9ak)
+          MemOutput1[Index].Position := CurPos1[Index];
           WriteLine(Format('Scan1 codec %s failed: %s',
             [IfThen(Length(Codecs[I].Names) > 0, Codecs[I].Names[0],
             I.ToString), E.Message]));
+        end;
       end;
       CurTransfer[Index] := '';
     end;
@@ -2559,9 +2563,13 @@ begin
             end;
           except
             on E: Exception do
+            begin
+              // what it had written stayed before the next streams (0.9.9ak)
+              MemOutput1[Index].Position := CurPos1[Index];
               WriteLine(Format('Scan2 codec %s failed: %s',
                 [IfThen(Length(Codecs[SI2.Codec].Names) > 0,
                 Codecs[SI2.Codec].Names[0], IntToStr(SI2.Codec)), E.Message]));
+            end;
           end;
         end
         else
@@ -3326,19 +3334,22 @@ begin
   for J := Low(ComVars1) to High(ComVars1) do
     with ComVars1[J] do
     begin
-      for I := Low(Tasks) to High(Tasks) do
-      begin
+      // each by its own length: EncInit may have stopped half way (no memory)
+      for I := Low(MemOutput1) to High(MemOutput1) do
         MemOutput1[I].Free;
+      for I := Low(MemOutput2) to High(MemOutput2) do
         MemOutput2[I].Free;
+      for I := Low(MemOutput3) to High(MemOutput3) do
         MemOutput3[I].Free;
+      for I := Low(MemPatch) to High(MemPatch) do
         MemPatch[I].Free;
-        if (J = 0) and (I > 0) then
-          continue;
-        MemStream[I].Free;
-      end;
+      for I := Low(MemStream) to High(MemStream) do
+        if (J > 0) or (I = 0) then
+          MemStream[I].Free;
       for I := Low(InfoStore1) to High(InfoStore1) do
-      begin
         InfoStore1[I].Free;
+      for I := Low(InfoStore2) to High(InfoStore2) do
+      begin
         for K := Low(InfoStore2[I]) to High(InfoStore2[I]) do
           InfoStore2[I, K].Free;
       end;
@@ -3348,7 +3359,8 @@ begin
   begin
     if Length(Tasks) > 1 then
       Tasks[I].Free;
-    WorkStream[I].Free;
+    if I <= High(WorkStream) then
+      WorkStream[I].Free;
   end;
   FreeResources;
   _Free;

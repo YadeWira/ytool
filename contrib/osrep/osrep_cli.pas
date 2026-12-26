@@ -132,6 +132,7 @@ type
     procedure WriteTo(H: THandle; const S: string);
     procedure Say(const S: string);
     procedure CmdError(const Msg: string);
+    procedure ParseMegabytes(const Name, A: string; out N: QWord);
     procedure Usage;
     function NewStdinStream: TStream;
     function OpenArchiveReader(const Name: string;
@@ -523,7 +524,7 @@ begin
   Say('  -cN      hash insertion stride (default 1)');
   Say('  -aN[/M]  hash chain depth (default 16)');
   Say('  -tN      encoder threads (default auto, up to 8)');
-  Say('  -memN    encoder memory budget, N is MB (or use kb/mb/gb)');
+  Say('  -memN    memory budget of -m3..-m5, N is MB (or use kb/mb/gb)');
   Say('  --align=N -m6: match lengths are multiples of N (default 16;');
   Say('           1 for plain LZ77 backends such as zpaq -m1)');
   Say('  --for=xz|zstd|zpaq  -m6 tuned for what comes after: xz -9, zstd');
@@ -531,6 +532,8 @@ begin
   Say('           memory; with xz and zstd, -lN is its shortest match (32;');
   Say('           -l64 and -l128 take less memory)');
   Say('  --window=N  the dictionary of that xz (default 64mb) or zstd (128mb)');
+  Say('  --max-distance=N  -m6, -m7: repeats from N MB back at most (or use');
+  Say('           kb/mb/gb): less memory to decode to a pipe');
   Say('  --seed=N deterministic VHASH seed');
   Say('  -hash-   no per-block digest');
   Say('  -dup     deduplicate before encoding');
@@ -953,6 +956,31 @@ begin
   {$endif}
 end;
 
+{ S, which ParseSize took, has no suffix: its last character may be a
+  hexadecimal digit (0xa), but a final b is the suffix of bytes }
+function BareNumber(const S: string): Boolean;
+begin
+  Result := not (S[Length(S)] in ['b', 'B', 'k', 'K', 'm', 'M', 'g', 'G']);
+end;
+
+{ --name=N: a size, where a bare number is megabytes }
+procedure TOsrepCli.ParseMegabytes(const Name, A: string; out N: QWord);
+var
+  Rest: string;
+begin
+  Rest := Copy(A, Length(Name) + 2, MaxInt);
+  if (Rest = '') or not ParseSize(Rest, N) or (N = 0) then
+    CmdError('invalid ' + Name + ' size: ' + A);
+  if BareNumber(Rest) then
+  begin
+    if N > High(QWord) shr 20 then
+      CmdError('invalid ' + Name + ' size: ' + A);
+    N := N * 1024 * 1024;
+  end;
+  if N > QWord(High(Int64)) then
+    CmdError('invalid ' + Name + ' size: ' + A);
+end;
+
 procedure TOsrepCli.ParseArgs(const Args: array of string);
 var
   I: Integer;
@@ -1022,7 +1050,7 @@ begin
       if not ParseSize(Copy(A, 3, MaxInt), N) or (N = 0) then
         CmdError('invalid -M memory limit: ' + A);
       { a bare number is megabytes, as -mem }
-      if (A[Length(A)] >= '0') and (A[Length(A)] <= '9') then
+      if BareNumber(A) then
         N := N * 1024 * 1024;
       DecMemLimit := N;
       DecMemGiven := True;
@@ -1040,7 +1068,7 @@ begin
             ((Length(A) = 4) and (A[3] in ['0'..'5']) and (A[4] in ['f', 'o'])) then
     begin
       if MethodGiven then
-        CmdError('only one method (-m0..-m6) can be given');
+        CmdError('only one method (-m0..-m7) can be given');
       if Mode <> '' then
         CmdError('only one mode can be selected');
       Mode := 'encode';
@@ -1072,7 +1100,7 @@ begin
       if (Rest = '') or not ParseSize(Rest, N) or (N = 0) then
         CmdError('invalid -mem budget: ' + A);
       { a bare number is megabytes: -mem128 = 128 MB, -mem2gb = 2 GB. }
-      if (Rest[Length(Rest)] >= '0') and (Rest[Length(Rest)] <= '9') then
+      if BareNumber(Rest) then
         N := N * 1024 * 1024;
       { the encoder's budget; with -d or --verify, as in srep, the
         decoder's limit (decided after the loop) }
@@ -1085,7 +1113,7 @@ begin
         CmdError('invalid -b block size: ' + A);
       { as srep: a bare number is megabytes (-b32 = 32 MB; before 0.0.23
         it was bytes, a 32-byte block); bytes are written with "b" }
-      if (Rest[Length(Rest)] >= '0') and (Rest[Length(Rest)] <= '9') then
+      if BareNumber(Rest) then
       begin
         if N > QWord(High(LongWord)) div (1024 * 1024) then
           CmdError('invalid -b block size: ' + A);
@@ -1144,17 +1172,12 @@ begin
     end
     else if Copy(A, 1, 9) = '--window=' then
     begin
-      Rest := Copy(A, 10, MaxInt);
-      if (Rest = '') or not ParseSize(Rest, N) or (N = 0) then
-        CmdError('invalid --window size: ' + A);
-      if (Rest[Length(Rest)] >= '0') and (Rest[Length(Rest)] <= '9') then
-        if N > High(QWord) shr 20 then
-          CmdError('invalid --window size: ' + A)
-        else
-          N := N * 1024 * 1024;
-      if N > QWord(High(Int64)) then
-        CmdError('invalid --window size: ' + A);
-      WindowArg := N;
+      ParseMegabytes('--window', A, WindowArg);
+      EncOptionsUsed := True;
+    end
+    else if Copy(A, 1, 15) = '--max-distance=' then
+    begin
+      ParseMegabytes('--max-distance', A, EncOptions.MaxDistance);
       EncOptionsUsed := True;
     end
     else if Copy(A, 1, 7) = '--temp=' then
@@ -1242,6 +1265,8 @@ begin
   { the patches of -m7 are stored by block and compress better in few }
   if (EncOptions.Method = 7) and not BlockGiven then
     EncOptions.BlockSize := OsrepNearBlockSize;
+  if (EncOptions.MaxDistance > 0) and not (EncOptions.Method in [6, 7]) then
+    CmdError('--max-distance goes with -m6 or -m7');
   if (WindowArg > 0) and (Backend <> 'xz') and (Backend <> 'zstd') then
     CmdError('--window goes with --for=xz or --for=zstd');
   if Backend <> '' then
@@ -1253,6 +1278,10 @@ begin
     ApplyLongRangeBackend(EncOptions, Backend, MinMatchArg, AlignArg,
       WindowArg);
   end;
+  { not an error: srep's scripts give -mem with any method }
+  if (EncOptions.MemLimit > 0) and not (EncOptions.Method in [3..5]) then
+    WriteTo(ErrH, Format('OSREP: warning: -mem does nothing with -m%d, only ' +
+      'with -m3 to -m5', [EncOptions.Method]) + LineEnding);
 end;
 
 function TOsrepCli.Run(const Args: array of string): LongInt;

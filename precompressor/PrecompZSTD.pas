@@ -610,6 +610,9 @@ begin
     ZSTD_CCtx_setParameter(Ctx, ZSTD_cParameter(101 + I), P[I]);
 end;
 
+const
+  ZB_NOMEM = 64; // ZSTD_error_memory_allocation
+
 procedure ZBWorker(JobPtr, Unused: IntPtr);
 var
   Job: PZBJob;
@@ -623,7 +626,21 @@ begin
   // zstd refuses a capacity short of its worst case (measured: exactly the
   // frame's size gives an error), so no stopping early on a long output.
   Cap := Job^.NewSize + (Job^.NewSize shr 7) + 65536;
-  GetMem(Dst, Cap);
+  Dst := nil;
+  if Ctx <> nil then
+    try
+      GetMem(Dst, Cap);
+    except
+      Dst := nil;
+    end;
+  // 0.9.9ak: without memory it counted as "does not match", without a word
+  if Dst = nil then
+  begin
+    BruteNoMemory;
+    if Ctx <> nil then
+      ZSTD_freeCCtx(Ctx);
+    exit;
+  end;
   try
     while True do
     begin
@@ -635,6 +652,8 @@ begin
       ZSTD_CCtx_setParameter(Ctx, ZSTD_c_contentSizeFlag, Job^.ContentSize);
       ZBSetParams(Ctx, ZBParams(Job^.Raw[I]));
       R := ZSTD_compress2(Ctx, Dst, Cap, Job^.NewInput, Job^.NewSize);
+      if R = size_t(-ZB_NOMEM) then
+        BruteNoMemory;
       Job^.Hit[I] := (ZSTD_isError(R) = 0) and (R = size_t(Job^.OldSize)) and
         CompareMem(Dst, Job^.OldInput, Job^.OldSize);
     end;
@@ -739,12 +758,25 @@ begin
       end;
       if Job.Count > 0 then
       begin
+        Job.Hit := nil; // all False: a worker without memory leaves its own
         SetLength(Job.Hit, Job.Count);
         Job.Next := 0;
+        Tasks := nil; // (all nil again)
         SetLength(Tasks, Min(Threads, Job.Count));
         for I := 0 to High(Tasks) do
         begin
-          Tasks[I] := TTask.Create(IntPtr(@Job), I);
+          // no more threads to be had: with those there are, or this one
+          Tasks[I] := nil;
+          try
+            Tasks[I] := TTask.Create(IntPtr(@Job), I);
+          except
+          end;
+          if Tasks[I] = nil then
+          begin
+            if I = 0 then
+              ZBWorker(IntPtr(@Job), 0);
+            break;
+          end;
           Tasks[I].Perform(ZBWorker);
           Tasks[I].Start;
         end;
@@ -806,7 +838,12 @@ begin
   begin
     BruteRan;
     if StreamInfo^.NewSize <= BRUTE_MAXSIZE then
-      ZSTDBrute(OldInput, NewInput, StreamInfo);
+      try
+        ZSTDBrute(OldInput, NewInput, StreamInfo);
+      except
+        on E: EOutOfMemory do
+          BruteNoMemory; // the list of all the combinations takes some 200 MB
+      end;
     exit;
   end;
   Buffer := Funcs^.Allocator(Instance, StreamInfo^.NewSize);

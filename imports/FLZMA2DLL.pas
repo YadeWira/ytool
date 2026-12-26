@@ -185,7 +185,8 @@ type
     FOutput: TStream;
     FBuffer: array [0 .. FBufferSize - 1] of Byte;
     FInSize, FOutSize: Int64;
-    FInitialized: boolean;
+    FInitialized, FFailed: boolean;
+    procedure Check(Res: size_t);
   public
     constructor Create(AOutput: TStream);
     destructor Destroy; override;
@@ -240,10 +241,26 @@ end;
 
 destructor TLZMACompressStream.Destroy;
 begin
-  Flush;
-  if FInitialized then
-    FL2_freeCCtx(FCtx);
-  inherited Destroy;
+  try
+    Flush;
+  finally
+    if FInitialized then
+      FL2_freeCCtx(FCtx);
+    inherited Destroy;
+  end;
+end;
+
+// 0.9.9ak: an error was tried again for ever (no memory: precomp -l never
+// ended). After one, nothing more is asked of fast-lzma2.
+procedure TLZMACompressStream.Check(Res: size_t);
+begin
+  if FL2_isError(Res) = 0 then
+    exit;
+  FFailed := True;
+  raise EOutOfMemory.CreateFmt('fast-lzma2 (-l) failed (error %d): not ' +
+    'enough memory? A lower level (-l5), a smaller dictionary (-l9:d16mb) ' +
+    'or fewer threads (-t2) need less',
+    [-NativeInt(Res)]);
 end;
 
 function TLZMACompressStream.Write(const Buffer; Count: LongInt): LongInt;
@@ -259,6 +276,8 @@ begin
       FCtx := FL2_createCStreamMt(FThreads, 0)
     else
       FCtx := FL2_createCStream;
+    if FCtx = nil then
+      raise EOutOfMemory.Create('not enough memory for fast-lzma2 (-l)');
     FL2_CStream_setParameter(FCtx, FL2_cParameter.FL2_p_highCompression,
       Integer(FHighCompress));
     FL2_CStream_setParameter(FCtx,
@@ -269,7 +288,7 @@ begin
     if FOverlap >= 0 then
       FL2_CStream_setParameter(FCtx, FL2_cParameter.FL2_p_overlapFraction,
         FOverlap);
-    FL2_initCStream(FCtx, 0);
+    Check(FL2_initCStream(FCtx, 0));
     FL2_CStream_setParameter(FCtx, FL2_cParameter.FL2_p_overlapFraction,
       FOverlap);
     LDict := FL2_CStream_getParameter(FCtx,
@@ -285,12 +304,10 @@ begin
   Oup.pos := 0;
   while Inp.pos < Inp.size do
   begin
-    if not boolean(FL2_isError(FL2_compressStream(FCtx, @Oup, @Inp))) then
-    begin
-      FOutput.WriteBuffer(FBuffer[0], Oup.pos);
-      Inc(FOutSize, Oup.pos);
-      Oup.pos := 0;
-    end;
+    Check(FL2_compressStream(FCtx, @Oup, @Inp));
+    FOutput.WriteBuffer(FBuffer[0], Oup.pos);
+    Inc(FOutSize, Oup.pos);
+    Oup.pos := 0;
   end;
   Result := Inp.pos;
   Inc(FInSize, Result);
@@ -301,13 +318,14 @@ var
   Oup: FL2_outBuffer;
   Res: size_t;
 begin
-  if FInitialized then
+  if FInitialized and not FFailed then
   begin
     Oup.dst := @FBuffer[0];
     Oup.size := FBufferSize;
     Oup.pos := 0;
     repeat
       Res := FL2_endStream(FCtx, @Oup);
+      Check(Res);
       FOutput.WriteBuffer(FBuffer[0], Oup.pos);
       Inc(FOutSize, Oup.pos);
       Oup.pos := 0;
@@ -358,11 +376,15 @@ begin
     if FThreads > 1 then
     begin
       FCtx := FL2_createDStreamMt(FThreads);
-      FL2_setDStreamMemoryLimitMt(FCtx, NativeInt.MaxValue);
+      if FCtx <> nil then
+        FL2_setDStreamMemoryLimitMt(FCtx, NativeInt.MaxValue);
     end
     else
       FCtx := FL2_createDStream;
-    FL2_initDStream(FCtx);
+    if FCtx = nil then
+      raise EOutOfMemory.Create('not enough memory for fast-lzma2 (-l)');
+    if FL2_isError(FL2_initDStream(FCtx)) <> 0 then
+      raise EOutOfMemory.Create('not enough memory for fast-lzma2 (-l)');
     FillChar(FInp, SizeOf(FL2_inBuffer), 0);
     FInitialized := True;
   end;
@@ -397,6 +419,9 @@ begin
           break;
       end;
     end
+    // FL2_error_memory_allocation: not damaged data, which ends as a short read
+    else if LRes = size_t(-10) then
+      raise EOutOfMemory.Create('not enough memory for fast-lzma2 (-l)')
     else
       break;
   end;

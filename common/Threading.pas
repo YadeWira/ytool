@@ -3,7 +3,7 @@ unit Threading;
 interface
 
 uses
-  SysUtils, Classes, SyncObjs;
+  {$IFDEF LINUX}dl, {$ENDIF}SysUtils, Classes, SyncObjs;
 
 type
   TThreadStatus = (tsReady, tsRunning, tsErrored, tsTerminated);
@@ -97,8 +97,9 @@ end;
 
 constructor TTask.Create(Arg1, Arg2, Arg3, Arg4: IntPtr);
 begin
-  inherited Create(True);
+  // first: a thread that could not be made is destroyed too
   FLock := TCriticalSection.Create;
+  inherited Create(True);
   FSync := False;
   FErrorMsg := '';
   FStatus := tsReady;
@@ -112,6 +113,14 @@ end;
 
 destructor TTask.Destroy;
 begin
+  // 0.9.9ak: the system gave no thread (no memory for its stack): nothing to
+  // wait for. It ended in "Access violation" instead of saying so
+  if ThreadID = TThreadID(0) then
+  begin
+    inherited Destroy;
+    FLock.Free;
+    exit;
+  end;
   SetStatus(tsTerminated);
   // FPC's TThread.Destroy waits with WaitFor, which on Unix, from the main
   // thread, polls CheckSynchronize(100): nothing wakes it when the thread
@@ -315,6 +324,9 @@ end;
 
 procedure TTask.Wait;
 begin
+  // a task of a run that stopped before it was made (WaitForAll)
+  if Self = nil then
+    exit;
   while GetStatus = tsRunning do
     Sleep(1);
 end;
@@ -382,5 +394,14 @@ begin
     end;
   end;
 end;
+
+{$IFDEF LINUX}
+initialization
+
+// The first thread that ends makes glibc load libgcc_s, and with no memory for
+// it glibc aborts the program (exit code 134). So it is loaded now (0.9.9ak),
+// and from here: another thread would reserve 64 MB of addresses for its heap.
+dlopen('libgcc_s.so.1', RTLD_NOW);
+{$ENDIF}
 
 end.

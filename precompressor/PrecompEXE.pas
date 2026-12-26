@@ -282,11 +282,17 @@ var
   Buffer: array [0 .. BufferSize - 1] of Byte;
   BytesRead: LongInt;
 begin
-  repeat
-    BytesRead := TStream(Pointer(Handle)).Read(Buffer[0], BufferSize);
-    if BytesRead > 0 then
-      PExecOutput(Pointer(Stream))^(Instance, @Buffer[0], BytesRead);
-  until BytesRead <= 0;
+  try
+    repeat
+      BytesRead := TStream(Pointer(Handle)).Read(Buffer[0], BufferSize);
+      if BytesRead > 0 then
+        PExecOutput(Pointer(Stream))^(Instance, @Buffer[0], BytesRead);
+    until BytesRead <= 0;
+  except
+    // the rest is read all the same: a codec that cannot write never ends
+    ExecDrainDiscard(Handle);
+    raise;
+  end;
 end;
 
 procedure ExecMonTask(Process, Stdin, Stdout: IntPtr);
@@ -377,7 +383,7 @@ function ExecStdioProcess(Ctx: PExecCtx; InBuff: Pointer;
   end;
 
 var
-  LTaskErr: TTask;
+  LTask, LTaskErr: TTask;
 begin
   Result := False;
   with Ctx^ do
@@ -401,6 +407,9 @@ begin
       begin
         if not Assigned(FTask) then
           FTask := TTask.Create;
+        // before FTask starts: without this one (no thread to be had) it was
+        // left reading from a process that the next stream freed
+        LTaskErr := TTask.Create(IntPtr(Pointer(Proc.Stderr)));
         // Same order as ExecReadTask(Instance, Handle, Stream). The stream
         // and the instance were swapped, so the reader thread read from
         // "TStream(FInstance)", an address made of the worker number: an
@@ -410,17 +419,22 @@ begin
           IntPtr(@@Output));
         FTask.Perform(ExecReadTask);
         FTask.Start;
-        LTaskErr := TTask.Create(IntPtr(Pointer(Proc.Stderr)));
         LTaskErr.Perform(ExecDrainDiscard);
         LTaskErr.Start;
         try
           Proc.Input.WriteBuffer(InBuff^, InSize);
         finally
           Proc.CloseInput;
-          ExecWaitTaskChecked(FTask);
+          // 0.9.9ak: FTask is forgotten first, for it is freed even when it
+          // raises; the next streams of this worker went on to use it
+          LTask := FTask;
           FTask := nil;
-          ExecWaitTaskChecked(LTaskErr);
-          Proc.WaitOnExit;
+          try
+            ExecWaitTaskChecked(LTask);
+          finally
+            ExecWaitTaskChecked(LTaskErr);
+            Proc.WaitOnExit;
+          end;
         end;
         Result := Proc.ExitStatus = 0;
       end;

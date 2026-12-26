@@ -1550,6 +1550,46 @@ if [ -x "$XTOOL" ]; then
   fi
   if [ $nok = 1 ]; then echo "-- 0.9.9j: -srep/-osrep = -dd#/-ddo con -sp/-osp (mismo .ytp), legacy ignorado con aviso, errores${SREPBIN:+ (con srep)}: ok --"; pass=$((pass+1))
   else echo "-- *** 0.9.9j -srep/-osrep:$why *** --"; fail=$((fail+1)); fi
+  # 0.9.9ak: con muy poca memoria, los bytes exactos o un error con mensaje y
+  # codigo 1. Antes: 217 sin una palabra (raise tambien pide memoria) y "Access
+  # violation" (tareas que no llegaron a crearse).
+  if [ $LINUX = 1 ]; then
+    lmok=1; why=""
+    python3 - "$NS/lm.bin" <<'PY'
+import random,sys,zlib
+R=random.Random(5); w=[R.randbytes(R.randrange(3,9)) for _ in range(3000)]
+with open(sys.argv[1],'wb') as o:
+    for i in range(80): o.write(zlib.compress(b''.join(R.choices(w,k=120000)),6)+b'pad%d'%i)
+PY
+    "$XTOOL" precomp -mzlib -c32mb -t4 "$NS/lm.bin" "$NS/lm.ytp" > "$NS/log" 2>&1 || { lmok=0; why="$why precomp"; }
+    for m in 20 30 40 50 60 80 100 110 120 125 130 135 140 150 170 200; do
+      ( rm -f "$NS/lm.$m"; ulimit -v $((m*1024)); "$XTOOL" decode -t8 "$NS/lm.ytp" "$NS/lm.$m" > "$NS/lm.log$m" 2>&1; echo $? > "$NS/lm.rc$m" ) &
+      [ $((m % 50)) = 0 ] && wait
+    done; wait
+    for m in 20 30 40 50 60 80 100 110 120 125 130 135 140 150 170 200; do
+      r=$(cat "$NS/lm.rc$m")
+      # 127: el sistema no pudo ni cargar el programa
+      case $r in 0) cmp -s "$NS/lm.$m" "$NS/lm.bin" || { lmok=0; why="$why $m-otros-bytes"; } ;;
+        1) grep -q "E[A-Za-z]*: " "$NS/lm.log$m" && ! grep -q "Access violation" "$NS/lm.log$m" || { lmok=0; why="$why $m-mensaje"; } ;;
+        127) ;; *) lmok=0; why="$why $m-codigo-$r" ;; esac
+    done
+    # precomp: sin memoria para fast-lzma2 (-l) no terminaba nunca, y con -d1 o
+    # varios hilos daba "Access violation"; un error no deja la salida a medias
+    lmp() { # lmp <MB> <opciones>
+      local m=$1 f="$NS/lmp.$1.${2//[^a-z0-9]/}"; shift
+      ( ulimit -v $((m*1024)); timeout 120 "$XTOOL" precomp -mzlib "$@" "$NS/lm.bin" "$f" > "$f.log" 2>&1; echo $? > "$f.rc" )
+      r=$(cat "$f.rc")
+      case $r in 0) "$XTOOL" decode "$f" - 2>/dev/null | cmp -s - "$NS/lm.bin" || echo "$m$*-otros-bytes" ;;
+        1) { grep -q "E[A-Za-z]*: " "$f.log" && ! grep -q "Access violation" "$f.log" && [ ! -e "$f" ]; } || echo "$m$*-mensaje" ;;
+        127) ;; *) echo "$m$*-codigo-$r" ;; esac
+    }
+    ( lmp 130 -l5 -t1; lmp 145 -l5 -t1; lmp 30 -d1 -t1 ) > "$NS/lm.p1" & ( lmp 400 -l5 -t8; lmp 600 -l5 -t8 ) > "$NS/lm.p2" &
+    ( lmp 90 -d1 -dd -t8; lmp 155 -d1 -dd -t8; lmp 185 -d1 -dd -t8 ) > "$NS/lm.p3" & wait
+    [ -z "$(cat "$NS"/lm.p?)" ] || { lmok=0; why="$why precomp: $(cat "$NS"/lm.p? | tr '\n' ' ')"; }
+    rm -f "$NS"/lm.* "$NS"/lmp.*
+    if [ $lmok = 1 ]; then echo "-- decode y precomp con muy poca memoria: exacto o error claro: ok --"; pass=$((pass+1))
+    else echo "-- *** poca memoria:$why *** --"; fail=$((fail+1)); fi
+  fi
   # 0.9.9aj: -osrep:m7, coincidencias con diferencias (parches): dos versiones
   # de un "programa" con direcciones que cambian. Tiene que ganar a m6, volver
   # igual con -t1 y -t4, y un .ytp dañado no puede dar otros bytes con codigo 0.
@@ -1570,6 +1610,12 @@ PY
     python3 -c 'import random,sys; R=random.Random(int(sys.argv[3])); d=bytearray(open(sys.argv[1],"rb").read()); p=R.randrange(len(d)); d[p]^=1<<R.randrange(8); open(sys.argv[2],"wb").write(d if R.random()<.7 else d[:p])' "$NS/m7.m7.ytp" "$NS/m7.bad" $k
     rm -f "$NS/m7.out"; "$XTOOL" decode -t4 "$NS/m7.bad" "$NS/m7.out" >/dev/null 2>&1 && ! cmp -s "$NS/m7.out" "$NS/m7.bin" && { m7ok=0; why="$why daño-$k"; }
   done
+  # 0.9.9ak: -osrep:max-distance: el segundo "programa" queda a 3 MB, mas lejos
+  # que 1 MB (la repeticion se pierde) y mas cerca que 8 (no se pierde)
+  for o in 1 8 512kb; do "$XTOOL" precomp -mzlib -osrep:m7:max-distance=$o "$NS/m7.bin" "$NS/m7.d$o.ytp" > "$NS/log" 2>&1 \
+      && "$XTOOL" decode "$NS/m7.d$o.ytp" - 2>/dev/null | cmp -s - "$NS/m7.bin" || { m7ok=0; why="$why max-distance=$o"; }; done
+  { [ $(stat -c %s "$NS/m7.d8.ytp") = $(stat -c %s "$NS/m7.m7.ytp") ] && [ $(stat -c %s "$NS/m7.d1.ytp") -gt $(stat -c %s "$NS/m7.m7.ytp") ]; } || { m7ok=0; why="$why max-distance-tamaño"; }
+  "$XTOOL" precomp -mzlib -osrep:m3:max-distance=8 "$NS/m7.bin" "$NS/m7.e.ytp" > "$NS/log" 2>&1 && { m7ok=0; why="$why m3:max-distance"; }
   rm -f "$NS"/m7.*
   if [ $m7ok = 1 ]; then echo "-- -osrep:m7: gana a m6 en datos casi iguales, decode exacto, 12 dañados: ok --"; pass=$((pass+1))
   else echo "-- *** -osrep:m7:$why *** --"; fail=$((fail+1)); fi

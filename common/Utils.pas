@@ -2672,15 +2672,16 @@ constructor TBufferedStream.Create(Stream: TStream; ReadMode: Boolean;
   BufferSize: Integer);
 begin
   inherited Create;
-  Instance := Stream;
   FReadMode := ReadMode;
+  FBufSize := 0;
+  FBufPos := 0;
+  // 0.9.9ak: Stream is ours only once nothing can fail. An error in here runs
+  // Destroy, which freed it, and its owner went on to use it.
   GetMem(FMemory, BufferSize);
   FBufferSize := BufferSize;
-  FBufPos := 0;
   if FReadMode then
-    FBufSize := Instance.Read(FMemory^, FBufferSize)
-  else
-    FBufSize := 0;
+    FBufSize := Stream.Read(FMemory^, FBufferSize);
+  Instance := Stream;
 end;
 
 destructor TBufferedStream.Destroy;
@@ -2798,7 +2799,7 @@ end;
 
 procedure TBufferedStream.Flush;
 begin
-  if FReadMode = False then
+  if (FReadMode = False) and (Instance <> nil) then
   begin
     Instance.WriteBuffer(FMemory^, FBufSize);
     FBufSize := 0;
@@ -3591,7 +3592,7 @@ begin
         end;
     end;
     FStorage1.Free;
-    if Assigned(FStorage2.Memory) then
+    if Assigned(FStorage2) and Assigned(FStorage2.Memory) then
       FreeMemory(FStorage2.Memory);
     FStorage2.Free;
     if FComp > ccNone then
@@ -6502,8 +6503,8 @@ begin
     Proc.CloseInput;
     LTaskOut := TTask.Create(IntPtr(Pointer(Proc.Output)));
     LTaskOut.Perform(ExecDrainDiscard);
-    LTaskOut.Start;
     LTaskErr := TTask.Create(IntPtr(Pointer(Proc.Stderr)));
+    LTaskOut.Start;
     LTaskErr.Perform(ExecDrainDiscard);
     LTaskErr.Start;
     ExecWaitTask(LTaskOut);
@@ -6527,8 +6528,8 @@ begin
     StartProcess(Proc);
     LTaskOut := TTask.Create(IntPtr(Pointer(Proc.Output)));
     LTaskOut.Perform(ExecDrainDiscard);
-    LTaskOut.Start;
     LTaskErr := TTask.Create(IntPtr(Pointer(Proc.Stderr)));
+    LTaskOut.Start;
     LTaskErr.Perform(ExecDrainDiscard);
     LTaskErr.Start;
     if InSize > 0 then
@@ -6559,8 +6560,8 @@ begin
     StartProcess(Proc);
     LTaskOut := TTask.Create(IntPtr(Pointer(Proc.Output)));
     LTaskOut.Perform(ExecDrainDiscard);
-    LTaskOut.Start;
     LTaskErr := TTask.Create(IntPtr(Pointer(Proc.Stderr)));
+    LTaskOut.Start;
     LTaskErr.Perform(ExecDrainDiscard);
     LTaskErr.Start;
     LReadBytes := InStream.Read(LBuffer[0], LBufferSize);
@@ -6624,8 +6625,8 @@ begin
     LTaskOut := TTask.Create(IntPtr(Pointer(Proc.Output)), Instance,
       IntPtr(@@Output), IntPtr(@LDone));
     LTaskOut.Perform(ExecReadCallbackTask);
-    LTaskOut.Start;
     LTaskErr := TTask.Create(IntPtr(Pointer(Proc.Stderr)));
+    LTaskOut.Start;
     LTaskErr.Perform(ExecDrainDiscard);
     LTaskErr.Start;
     if InSize > 0 then
@@ -6658,8 +6659,8 @@ begin
     LTaskOut := TTask.Create(IntPtr(Pointer(Proc.Output)), Instance,
       IntPtr(@@Output), IntPtr(@LDone));
     LTaskOut.Perform(ExecReadCallbackTask);
-    LTaskOut.Start;
     LTaskErr := TTask.Create(IntPtr(Pointer(Proc.Stderr)));
+    LTaskOut.Start;
     LTaskErr.Perform(ExecDrainDiscard);
     LTaskErr.Start;
     LReadBytes := InStream.Read(LBuffer[0], LBufferSize);

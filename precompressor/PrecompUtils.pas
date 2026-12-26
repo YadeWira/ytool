@@ -456,6 +456,7 @@ function BruteCount(Total: Integer): Integer;
 // Count one match of a command line; Ran marks that a brute search ran.
 procedure BruteAdd(const Line: String);
 procedure BruteRan;
+procedure BruteNoMemory;
 // Prints the result once, if any codec ran a brute search.
 procedure BruteReport;
 
@@ -1885,8 +1886,8 @@ begin
     LTaskOut := TTask.Create(IntPtr(Pointer(Proc.Output)), IntPtr(Instance),
       IntPtr(@@Output), IntPtr(@LDone));
     LTaskOut.Perform(PrecompExecReadCallbackTask);
-    LTaskOut.Start;
     LTaskErr := TTask.Create(IntPtr(Pointer(Proc.Stderr)));
+    LTaskOut.Start;
     LTaskErr.Perform(PrecompExecDrainDiscard);
     LTaskErr.Start;
     if InSize > 0 then
@@ -1907,6 +1908,7 @@ var
   BruteLines: TArray<String>;
   BruteCounts: TArray<Integer>;
   BruteActive: Boolean = False;
+  BruteShort: Boolean = False;
 
 function BruteCount(Total: Integer): Integer;
 begin
@@ -1934,6 +1936,12 @@ begin
   finally
     LeaveCriticalSection(BruteLock);
   end;
+end;
+
+// some of the parameters could not be tried
+procedure BruteNoMemory;
+begin
+  BruteShort := True;
 end;
 
 procedure BruteRan;
@@ -1974,6 +1982,10 @@ begin
   end
   else
     WriteLine('No possible parameters match');
+  if BruteShort then
+    WriteLine('warning: not enough memory to try them all, so this list may ' +
+      'be incomplete; fewer threads (-t) need less');
+  BruteShort := False;
   WriteLine('');
 end;
 

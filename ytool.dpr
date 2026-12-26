@@ -41,6 +41,7 @@ uses
 {$ENDIF}
   StdErrGuard in 'common\StdErrGuard.pas', // a closed stderr becomes the null device (FreeArc)
   SysUtils,
+  MemLast in 'common\MemLast.pas', // "no memory" can always be said (0.9.9ak)
   DirUtils in 'compat\DirUtils.pas',
   WinArgs in 'compat\WinArgs.pas', // ParamStr keeps accents and ñ on Windows (0.9.9n)
   StrUtils,
@@ -129,7 +130,7 @@ const
   CommandAnalyze = 'analyze';
   CommandPluginTest = 'plugin-test';
   CommandInfo = 'info';
-  YTOOL_VERSION = '0.9.9aj';
+  YTOOL_VERSION = '0.9.9ak';
 
 // 0.9.9d: a mistyped command ("analyce") printed the banner and exited 0
 // with nothing done. Known commands match by prefix, as before.
@@ -577,7 +578,15 @@ begin
 end;
 
 function GetOutStream(Output: string): TStream;
+const
+  RoomSize = 4194034; // BufferSize, below
+var
+  Room: Pointer;
 begin
+  // 0.9.9ak: the memory of its buffer first (the heap keeps it for the caller).
+  // Without it, the file was already emptied when that failed
+  GetMem(Room, RoomSize);
+  FreeMem(Room);
   if (Output = '') then
   begin
     // 0.9.9e: said nothing; "precomp in" looked like it had written something
