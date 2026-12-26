@@ -2071,6 +2071,43 @@ if [ $LINUX = 1 ]; then
   else echo "-- *** 0.9.9ah: comportamiento equivocado *** --"; fail=$((fail+1)); fi
 fi
 
+# 0.9.9ai: decode sigue con los bloques siguientes mientras termina uno
+if [ -x "$XTOOL" ]; then
+  AI="$(mktemp -d)"; ok=1
+  python3 - "$AI/a.bin" <<'PY'
+import os,random,sys,zlib
+R=random.Random(9); W=[os.urandom(5).hex().encode() for _ in range(3000)]; L=[]; o=[]
+def tx(n): return b' '.join(R.choice(W) for _ in range(n//11+1))[:n]
+for i in range(260):
+    x=tx(R.choice([300,4000,60000,60000,900000 if i%9==0 else 9000]))
+    if i%6==0: x+=zlib.compress(x[:5000],6)
+    z=R.choice(L[-40:]) if L and i%5==0 else zlib.compress(x,R.choice([1,6,9])); L.append(z)
+    o.append(z+os.urandom(R.choice([0,7,30000])))
+open(sys.argv[1],'wb').write(b''.join(o))
+PY
+  for m in "" "-d1" "-dd"; do
+    "$XTOOL" precomp -mzlib -c1mb $m -t4 "$AI/a.bin" "$AI/a.ytp" >/dev/null 2>&1 || { ok=0; echo "   precomp [$m] falla"; }
+    for w in "" 0 1 8; do for t in 1 2 8; do
+      if [ -n "$w" ]; then YTOOL_AHEAD=$w "$XTOOL" decode -t$t "$AI/a.ytp" "$AI/o" >/dev/null 2>&1; else "$XTOOL" decode -t$t "$AI/a.ytp" "$AI/o" >/dev/null 2>&1; fi
+      cmp -s "$AI/a.bin" "$AI/o" || { ok=0; echo "   decode [$m] ventana=[$w] -t$t: distinto"; }
+      rm -f "$AI/o"
+    done; done
+    # dañado: el mismo error se lea o no por adelantado, el del primer bloque
+    for k in 3 5 8; do
+      python3 -c 'import sys; d=bytearray(open(sys.argv[1],"rb").read()); k=int(sys.argv[3])
+for p in (len(d)*k//10,len(d)*9//10): d[p]^=16
+open(sys.argv[2],"wb").write(d)' "$AI/a.ytp" "$AI/b.ytp" $k
+      YTOOL_AHEAD=0 "$XTOOL" decode -t4 "$AI/b.ytp" "$AI/o" > "$AI/l0" 2>&1; r0=$?
+      "$XTOOL" decode -t4 "$AI/b.ytp" "$AI/o" > "$AI/l1" 2>&1; r1=$?
+      e0="$(tr '\r' '\n' < "$AI/l0" | grep -E '^[A-Za-z]*(Error|Exception): ')"; e1="$(tr '\r' '\n' < "$AI/l1" | grep -E '^[A-Za-z]*(Error|Exception): ')"
+      { [ $r0 = 1 ] && [ $r1 = 1 ] && [ -n "$e0" ] && [ "$e0" = "$e1" ]; } || { ok=0; echo "   dañado [$m] $k: $r0 '$e0' / $r1 '$e1'"; }
+    done
+  done
+  rm -rf "$AI"
+  if [ $ok = 1 ]; then echo "-- decode por adelantado: 36 descompresiones y 9 .ytp dañados: ok --"; pass=$((pass+1))
+  else echo "-- *** decode por adelantado: FALLA *** --"; fail=$((fail+1)); fi
+fi
+
 echo "-- resumen: $pass OK, $fail FAIL ($err por exit code != 0, $dead por codec muerto) --"
 [ "$dead" -gt 0 ] && echo "AVISO: $dead caso(s) fueron reversibles pero el codec no proceso NINGUN stream (guardo literal)."
 [ "$err" -gt 0 ] && echo "AVISO: $err caso(s) abortaron; eso NO es un fallo de reversibilidad. Artefactos en $FAILDIR/"
