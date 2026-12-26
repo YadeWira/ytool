@@ -4767,7 +4767,7 @@ var
   // a task had no memory for its stream (DecAheadTask)
   DecNoMem: Boolean = False;
   // per task: its stream may have been changed in place, so it cannot be
-  // restored again (the crypto codecs)
+  // restored again (the crypto codecs, plugins)
   DecTouched: TArray<Boolean>;
   // Streams of depth 0 with an error (DecLock). The main thread raises it when
   // it gets there: of several, the first of the file, as when one block was
@@ -5043,8 +5043,11 @@ begin
         MemOutput1[Index2].Size := SH^.OldSize;
         MemOutput1[Index2].Position := 0;
       end;
-      DecTouched[Index2] := (Length(Codecs[SH^.Codec].Names) > 0) and
-        (Codecs[SH^.Codec].Names[0] = PrecompCrypto.Codec.Names[0]);
+      // (a plugin may write to its input too)
+      DecTouched[Index2] := (@Codecs[SH^.Codec].Restore =
+        @PrecompCrypto.Codec.Restore) or (@Codecs[SH^.Codec].Restore =
+        @PrecompDLL.Codec.Restore) or (@Codecs[SH^.Codec].Restore =
+        @PrecompEXE.Codec.Restore);
     end;
     // its library missing, a codec called a nil function (preflate: an
     // access violation in 0.9.9f); this way it gets the error that names
@@ -5221,8 +5224,7 @@ begin
           // (to be told where it was: common/Threading.pas)
           if GetEnvironmentVariable('YTOOL_TRACE') <> '' then
             raise;
-          if not (E is EOutOfMemory) or DecTouched[Y] or (Length(ComVars2) > 1)
-          then
+          if DecTouched[Y] or (Length(ComVars2) > 1) then
           begin
             Fail.Slot := S;
             Fail.Stream := X;
@@ -5240,7 +5242,8 @@ begin
             Inc(X);
             continue;
           end;
-          // No memory: maybe because of what was read ahead. The stream's data
+          // Damage, or no memory because of what was read ahead: a library may
+          // not say which of the two (POA). The stream's data
           // is whole (the result is copied over it last), so it is left, with
           // those taken along, for the main thread (Again). Not with nested
           // streams: other tasks may be inside this one.
@@ -6401,45 +6404,48 @@ begin
               StreamHeader^.NewSize) <> StreamHeader^.NewSize then
               raise EReadError.CreateRes(@SReadError);
           end;
-          DecThread(Index, Index, Depth);
-        end
-        else
-          CopyStreamEx(DecInput[Index], MemInput[Index], BlockSize);
-        if Length(Tasks) > 1 then
-        begin
-          for J := 0 to StreamCount[Index]^ - 1 do
-          begin
-            StreamHeader := PStreamHeader(MemStream1[Index].Memory) + J;
-            LitCopy(Index, Depth);
-            while (StreamInfo[Index]^.Completed[J] = SI_OPEN) and
-              (IsErrored(Tasks) = False) and not DecStopping do
-              Sleep(1);
-            // (only a task gets here: the main thread is in DecFree)
-            if DecStopping then
-              raise Exception.Create('stopped');
-            if IsErrored(Tasks) then
-              for I := Low(Tasks) to High(Tasks) do
-                Tasks[I].RaiseError;
-            ReadBarrier;
-            // (duplicates are of depth 0 only)
-            if StreamHeader^.Kind and DUPLICATED_STREAM <> DUPLICATED_STREAM
-            then
-              DecOutput[Index].WriteBuffer
-                ((PByte(MemInput[Index].Memory) + StreamInfo[Index]^.Pos[J])^,
-                StreamHeader^.OldSize);
+          try
+            DecThread(Index, Index, Depth);
+            for J := 0 to StreamCount[Index]^ - 1 do
+            begin
+              StreamHeader := PStreamHeader(MemStream1[Index].Memory) + J;
+              LitCopy(Index, Depth);
+              while (StreamInfo[Index]^.Completed[J] = SI_OPEN) and
+                (IsErrored(Tasks) = False) and not DecStopping do
+                Sleep(1);
+              // (only a task gets here: the main thread is in DecFree)
+              if DecStopping then
+                raise Exception.Create('stopped');
+              if IsErrored(Tasks) then
+                for I := Low(Tasks) to High(Tasks) do
+                  Tasks[I].RaiseError;
+              ReadBarrier;
+              // (duplicates are of depth 0 only)
+              if StreamHeader^.Kind and DUPLICATED_STREAM <> DUPLICATED_STREAM
+              then
+                DecOutput[Index].WriteBuffer((PByte(MemInput[Index].Memory) +
+                  StreamInfo[Index]^.Pos[J])^, StreamHeader^.OldSize);
+            end;
+          finally
+            // 0.9.9af: a task started for this block may not have begun yet, and
+            // it took its stream from the next block, half read: with -d1 and
+            // up decode failed or never ended. (WaitForAll was not done for
+            // nested blocks, and a task it has passed can be started again by
+            // one still running.) The block is closed: a task that comes late
+            // leaves, and those already in it are waited for. Also after an
+            // error (0.9.9ai): this task goes on with other streams, and its
+            // next nested block uses the same buffers.
+            AtomicExchange(StreamIdx[Index]^, StreamCount[Index]^);
+            AtomicIncrement(BlockGen[Index]);
+            while AtomicIncrement(Helpers[Index], 0) > 0 do
+              Sleep(0);
           end;
-          // 0.9.9af: a task started for this block may not have begun yet, and
-          // it took its stream from the next block, half read: with -d1 and
-          // up decode failed or never ended. (WaitForAll was not done for
-          // nested blocks, and a task it has passed can be started again by
-          // one still running.) The block is closed: a task that comes late
-          // leaves, and those already in it are waited for.
-          AtomicIncrement(BlockGen[Index]);
-          while AtomicIncrement(Helpers[Index], 0) > 0 do
-            Sleep(0);
         end
         else
+        begin
+          CopyStreamEx(DecInput[Index], MemInput[Index], BlockSize);
           Restore(False, Index, 0, Depth);
+        end;
       end;
       LitCopy(Index, Depth);
       LitCheck(Index, Depth);

@@ -406,14 +406,14 @@ fetch_zpaqstd() {
 # release, SHA-256 checked. Its licences (POA's and those of what it carries:
 # PPA, PJA, libopus BSD, libdeflate MIT, zopfli Apache 2.0) go into one
 # file, poa-LICENSES.txt. platform: linux-x64 linux-x86 windows-x64 windows-x86.
-POA_VER="0.6.1"
+POA_VER="0.7.0"
 fetch_poa() {
   local plat="$1" dest="$2" lic="$3" sha pp ext
   case "$plat" in
-    linux-x64)   pp=linux-x86_64; ext=tar.gz; sha=dba01d42d62388f6803f90c758da057bb26c06890bc38bd55d9dc2ac759f8f7e ;;
-    linux-x86)   pp=linux-x86;    ext=tar.gz; sha=83051baccb43c05b016bbfc0b082a56dfb14e9ab8e245c7e56f66ad8ed3bb860 ;;
-    windows-x64) pp=windows-x64;  ext=zip;    sha=cf073f63d4f7bc266b3e24c7aaea368cf936a998e149640578d9aa3d467cffa1 ;;
-    windows-x86) pp=windows-x86;  ext=zip;    sha=99cd0946d97f6edd7d09ca2e2dc1eb1219571332a35f46b68a34e63a96d37aed ;;
+    linux-x64)   pp=linux-x86_64; ext=tar.gz; sha=03bd383a01c4fbd9adee255eceaebb42fd3f2a87ab6dc8dff34c311ff73346d1 ;;
+    linux-x86)   pp=linux-x86;    ext=tar.gz; sha=a74e814936465ad4cd45a59f6056107be373ba3e767bff394242c142ed89de96 ;;
+    windows-x64) pp=windows-x64;  ext=zip;    sha=e25bb580574bb0f2cd37f6c463da1d816a5332510926609659a1775803847b96 ;;
+    windows-x86) pp=windows-x86;  ext=zip;    sha=a3feaeeb33220f3e7cd677333155e1fcdfac4465a8b579be6ad89eb07d4c04b5 ;;
     *) echo "   (POA: unknown platform $plat)"; return 1 ;;
   esac
   local name="poa-${POA_VER}-lib-$pp" asset d="$CSRC/poa-lib-$plat"
@@ -432,6 +432,11 @@ fetch_poa() {
                LICENSE-libopus LICENSE-libdeflate LICENSE-zopfli; do
         [ -f "$src/$f" ] || continue
         printf '==== %s (POA %s) ====\n\n' "$f" "$POA_VER"; cat "$src/$f"; printf '\n'
+      done
+      # NOTICE names these two (POA's doc/), and the package does not have them
+      for f in LICENSE-libtheora LICENSE-libspeex; do
+        [ -f "$src/$f" ] && d="$src/$f" || d="$(dirname "${BASH_SOURCE[0]}")/poa/$f"
+        printf '==== %s ====\n\n' "$f"; cat "$d"; printf '\n'
       done; } > "$lic/poa-LICENSES.txt"
     echo "   OK -> $(basename "$dest")"
   else

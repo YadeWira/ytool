@@ -466,6 +466,11 @@ var
   SpareThread: function: Boolean = nil;
   SpareThreadBack: procedure = nil;
 
+// Res, what the restoring call of PJA, PPA, PMPA or POA returned: True if it
+// worked. No memory is EOutOfMemory (decode gives back what it read ahead and
+// tries again); data of a newer version, an error that says what to do.
+function LibRestored(const Name: String; Res: Integer): Boolean;
+
 implementation
 
 uses
@@ -2048,6 +2053,24 @@ end;
 
 var
   I: Integer;
+
+function LibRestored(const Name: String; Res: Integer): Boolean;
+const
+  // the same in the four headers
+  E_OK = 0;
+  E_MEMORY = 3; // also a size over the original's, which is damage
+  E_VERSION = 7; // also damage in the version's byte
+begin
+  case Res of
+    E_MEMORY:
+      raise EOutOfMemory.CreateFmt('%s: not enough memory, or the .ytp is ' +
+        'damaged', [Name]);
+    E_VERSION:
+      raise Exception.CreateFmt('the .ytp has data of a newer %s: decode it ' +
+        'with a newer ytool (or it is damaged)', [Name]);
+  end;
+  Result := Res = E_OK;
+end;
 
 initialization
 

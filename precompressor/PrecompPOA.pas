@@ -444,8 +444,8 @@ begin
   // max_size: the original's size; POA also checks its size and hash
   Buf := nil;
   Size := 0;
-  if POADLL.Bind and (poa_decompress(Input, StreamInfo.NewSize, @Buf, @Size,
-    StreamInfo.OldSize, 1) = POA_OK) then
+  if POADLL.Bind and LibRestored('POA', poa_decompress(Input,
+    StreamInfo.NewSize, @Buf, @Size, StreamInfo.OldSize, 1)) then
     try
       Result := Size = NativeUInt(StreamInfo.OldSize);
       if Result then

@@ -1897,8 +1897,8 @@ begin
         // library allocate more; it also checks the stored size and hash.
         PjaOut := nil;
         PjaSize := 0;
-        if pja_decompress(Input, StreamInfo.NewSize, @PjaOut, @PjaSize,
-          StreamInfo.OldSize, 1) = PJA_OK then
+        if LibRestored('PJA', pja_decompress(Input, StreamInfo.NewSize, @PjaOut,
+          @PjaSize, StreamInfo.OldSize, 1)) then
         try
           Result := PjaSize = NativeUInt(StreamInfo.OldSize);
           if Result then
@@ -1913,8 +1913,8 @@ begin
         // max_size: the original's size; PPA also checks its size and hash
         PjaOut := nil;
         PjaSize := 0;
-        if PPADLL.Bind and (ppa_decompress(Input, StreamInfo.NewSize, @PjaOut,
-          @PjaSize, StreamInfo.OldSize, 1) = PPA_OK) then
+        if PPADLL.Bind and LibRestored('PPA', ppa_decompress(Input,
+          StreamInfo.NewSize, @PjaOut, @PjaSize, StreamInfo.OldSize, 1)) then
           try
             Result := PjaSize = NativeUInt(StreamInfo.OldSize);
             if Result then
@@ -1929,8 +1929,8 @@ begin
         // max_size: the original's size; PMPA also checks its size and hash
         PjaOut := nil;
         PjaSize := 0;
-        if PMPADLL.Bind and (pmpa_decompress(Input, StreamInfo.NewSize, @PjaOut,
-          @PjaSize, StreamInfo.OldSize, 1) = PMPA_OK) then
+        if PMPADLL.Bind and LibRestored('PMPA', pmpa_decompress(Input,
+          StreamInfo.NewSize, @PjaOut, @PjaSize, StreamInfo.OldSize, 1)) then
           try
             Result := PjaSize = NativeUInt(StreamInfo.OldSize);
             if Result then
@@ -1952,8 +1952,9 @@ begin
         begin
           PjaOut := nil;
           PkSizes := nil;
-          if poa_vorbis_decompress(PByte(Input) + 4, PoaLen, @PjaOut, @PjaSize,
-            @PkSizes, @PkCount, StreamInfo.OldSize, 1) = POA_OK then
+          if LibRestored('POA', poa_vorbis_decompress(PByte(Input) + 4,
+            PoaLen, @PjaOut, @PjaSize, @PkSizes, @PkCount, StreamInfo.OldSize,
+            1)) then
           try
             Y := StreamInfo.NewSize - 4 - PoaLen;
             if (PkCount > 0) and (Int64(PjaSize) + 2 * Int64(PkCount) + Y =

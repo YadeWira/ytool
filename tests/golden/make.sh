@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Makes the reference .ytp files of one PUBLISHED ytool release.
 #
-#   tests/golden/make.sh <version> <dir with that release's ytool> <corpus dir>
+#   tests/golden/make.sh <version> <dir with that release's ytool> <corpus dir> [cases]
+# [cases]: only those, a grep -E pattern of their names ("fsb|poa").
 #
 # <dir> is the unpacked release package (ytool-linux-x64/ from the GitHub release,
 # not a rebuild: the point is what that version really wrote). <corpus dir> is what
@@ -49,11 +50,16 @@ lzo1x_l3|50_lzo1x.bin|-mlzo1x -l3
 lzo2a_l3|50_lzo1x.bin|-mlzo2a -l3
 unity_l3|78_unity_v7.bin|-munity -l3
 unity_end_l3|79_unity_end.bin|-munity -l3
+ppa_l3|62_png_photo.bin|-mppa -l3
+pmpa_l3|72_mp3_min.bin|-mpmpa -l3
+fsb_l3|80_fsb.bin|-mfsb -l3
+poa_l3|81_flac_files.bin|-mpoa -l3
 '
 made=0; skipped=0
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
 while IFS='|' read -r name file opts; do
   [ -n "$name" ] || continue
+  [ -z "${4:-}" ] || grep -qE "^($4)" <<< "$name" || continue
   src="$CORPUS/$file"
   [ -f "$src" ] || { echo "   skip $name: $file not in the corpus"; skipped=$((skipped+1)); continue; }
   [ -f "$IN/$file" ] || cp "$src" "$IN/$file"
