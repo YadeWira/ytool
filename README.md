@@ -127,9 +127,10 @@ method and parameters after `:` (`-osrep:m3:l64`, `-osrep:align=1`). Likewise `-
 `-ddo` = `-osrep`, with the parameters in `-sp<params>` / `-osp<params>`. Given next to `-srep`/`-osrep`,
 the older options are ignored with a warning. OSREP 1.3.0
 is built into ytool (nothing to put next to it). Its formats are frozen, so `.ytp` files made with them
-keep decoding. The default is `-m6`. `-osrep:m7` (0.9.9aj) also finds data that is almost the same, such as two
-versions of a program, and stores the difference; its `.ytp` files need 0.9.9ai or later to decode. Measured on 870 MB: the size of srep's `-dd5`,
-with a slower encode.
+keep decoding. The default is `-m6`; measured on 870 MB, it gives the size of srep's `-dd5`, with a slower
+encode. `-osrep:m7` (0.9.9aj) also finds data that is almost the same, such as two versions of a program, and
+stores the difference; its `.ytp` files need 0.9.9ai or later to decode. It is meant to be used with a final
+compressor (`-l`, `-zsp`): without one, data full of tiny differences can take more than with `-m6`.
 
 ## Differences from xtool 0.9.9
 
