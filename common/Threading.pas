@@ -3,7 +3,7 @@ unit Threading;
 interface
 
 uses
-  {$IFDEF LINUX}dl, {$ENDIF}SysUtils, Classes, SyncObjs;
+  {$IFDEF LINUX}dl, BaseUnix, {$ENDIF}SysUtils, Classes, SyncObjs;
 
 type
   TThreadStatus = (tsReady, tsRunning, tsErrored, tsTerminated);
@@ -396,8 +396,88 @@ begin
 end;
 
 {$IFDEF LINUX}
+// 0.9.9am: FPC's new thread maps its thread variables and fills them without
+// asking whether it got them: with hardly any memory left it crashed there,
+// before any "try", or left whoever waited for it waiting for ever. So threads
+// are started one at a time, each only if there is room for its stack and those
+// variables, and the next only once it has them.
+type
+  PStartInfo = ^TStartInfo;
+
+  TStartInfo = record
+    Func: TThreadFunc;
+    Param: Pointer;
+  end;
+
+var
+  RealBegin: TBeginThreadHandler;
+  StartLock: TRTLCriticalSection;
+  Started: LongInt;
+
+function StartMain(P: Pointer): PtrInt;
+var
+  Info: TStartInfo;
+begin
+  Info := PStartInfo(P)^;
+  Dispose(PStartInfo(P));
+  InterlockedExchange(Started, 1);
+  Result := Info.Func(Info.Param);
+end;
+
+function StartThread(SA: Pointer; StackSize: PtrUInt; Func: TThreadFunc;
+  P: Pointer; Flags: DWord; var ID: TThreadID): TThreadID;
+const
+  Room = 1024 * 1024;
+var
+  Info: PStartInfo;
+  M: Pointer;
+  T: UInt64;
+begin
+  New(Info);
+  Info^.Func := Func;
+  Info^.Param := P;
+  EnterCriticalSection(StartLock);
+  try
+    M := Fpmmap(nil, StackSize + Room, PROT_READ or PROT_WRITE,
+      MAP_PRIVATE or MAP_ANONYMOUS, -1, 0);
+    if M = MAP_FAILED then
+      ID := TThreadID(0)
+    else
+    begin
+      Fpmunmap(M, StackSize + Room);
+      InterlockedExchange(Started, 0);
+      RealBegin(SA, StackSize, @StartMain, Info, Flags, ID);
+    end;
+    Result := ID;
+    if ID = TThreadID(0) then
+      Dispose(Info)
+    else
+    begin
+      T := GetTickCount64;
+      while (InterlockedExchangeAdd(Started, 0) = 0) and
+        (GetTickCount64 - T < 10000) do
+        ThreadSwitch;
+    end;
+  finally
+    LeaveCriticalSection(StartLock);
+  end;
+end;
+
+procedure InstallStart;
+var
+  TM: TThreadManager;
+begin
+  InitCriticalSection(StartLock);
+  GetThreadManager(TM);
+  RealBegin := TM.BeginThread;
+  TM.BeginThread := @StartThread;
+  TM.InitManager := nil;   // it is running already
+  SetThreadManager(TM);
+end;
+
 initialization
 
+InstallStart;
 // The first thread that ends makes glibc load libgcc_s, and with no memory for
 // it glibc aborts the program (exit code 134). So it is loaded now (0.9.9ak),
 // and from here: another thread would reserve 64 MB of addresses for its heap.

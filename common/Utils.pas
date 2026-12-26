@@ -1994,6 +1994,23 @@ begin
 {$ENDIF}
 end;
 
+function IsThisProgram(const F: String): Boolean;
+{$IFDEF UNIX}
+var
+  A, B: Stat;
+{$ENDIF}
+begin
+  Result := SameFileName(ExtractFileName(F), ExtractFileName(ParamStr(0)));
+  if Result then
+{$IFDEF UNIX}
+    // the file, not its name: a link may lead to it
+    Result := (FpStat(F, A) = 0) and (FpStat(ParamStr(0), B) = 0) and
+      (A.st_dev = B.st_dev) and (A.st_ino = B.st_ino);
+{$ELSE}
+    Result := SameFileName(F, TPath.GetFullPath(ParamStr(0)));
+{$ENDIF}
+end;
+
 constructor TDirInputStream.Create(const APath: String);
 var
   LCount: Integer;
@@ -2249,6 +2266,11 @@ begin
       else
         Inc(I);
   end;
+  // 0.9.9am: "ytool precomp * out.ytp" in ytool's own folder took ytool too
+  for I := 0 to High(FList) do
+    if (FList[I].Path <> '') and IsThisProgram(FList[I].Path) then
+      WriteLine(Format('warning: %s, this ytool, is one of the input files; ' +
+        'run it from another folder to leave it out', [FList[I].Name]));
   SortEntries;
   FCount := Length(FList);
   FTotal := 0;

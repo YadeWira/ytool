@@ -424,7 +424,7 @@ if [ -x "$XTOOL" ]; then
     "$XTOOL" precomp -mzlib -c512mb "$CORPUS/20_zlib_streams.bin" "$BC/b.ytp" > "$BC/b.log" 2>&1; r=$?
     { [ $r = 0 ] && grep -q "1 thread instead" "$BC/b.log" && cmp -s "$BC/b.ytp" "$BC/ref.ytp"; } || { bok=0; bwhy="$bwhy sin-t($r)"; }
     "$XTOOL" precomp -mzlib -c1gb "$CORPUS/20_zlib_streams.bin" "$BC/c.ytp" > "$BC/c.log" 2>&1; r=$?
-    { [ $r = 1 ] && grep -q "too big for the 32-bit" "$BC/c.log" && ! grep -q "violation" "$BC/c.log"; } || { bok=0; bwhy="$bwhy -c1gb($r)"; }
+    { [ $r = 1 ] && grep -q "too big for this ytool, the 32-bit" "$BC/c.log" && ! grep -q "violation" "$BC/c.log"; } || { bok=0; bwhy="$bwhy -c1gb($r)"; }
   else
     # (64 bits: -c grande con varios hilos, como antes; 2 x 256 MB, no 64)
     "$XTOOL" precomp -mzlib -c256mb -t2 "$CORPUS/20_zlib_streams.bin" "$BC/a.ytp" > "$BC/a.log" 2>&1; r=$?
@@ -1571,7 +1571,8 @@ PY
       # 127: el sistema no pudo ni cargar el programa
       case $r in 0) cmp -s "$NS/lm.$m" "$NS/lm.bin" || { lmok=0; why="$why $m-otros-bytes"; } ;;
         1) grep -q "E[A-Za-z]*: " "$NS/lm.log$m" && ! grep -q "Access violation" "$NS/lm.log$m" || { lmok=0; why="$why $m-mensaje"; } ;;
-        127) ;; *) lmok=0; why="$why $m-codigo-$r" ;; esac
+        # 216, 217: justo en el limite de cargarlo, donde ni --version funciona
+        127) ;; *) ( ulimit -v $((m*1024)); "$XTOOL" --version > /dev/null 2>&1 ) && { lmok=0; why="$why $m-codigo-$r"; } ;; esac
     done
     # precomp: sin memoria para fast-lzma2 (-l) no terminaba nunca, y con -d1 o
     # varios hilos daba "Access violation"; un error no deja la salida a medias
@@ -2174,6 +2175,42 @@ open(sys.argv[2],"wb").write(d)' "$AI/a.ytp" "$AI/b.ytp" $k
   rm -rf "$AI"
   if [ $ok = 1 ]; then echo "-- decode por adelantado: 36 descompresiones y 9 .ytp dañados: ok --"; pass=$((pass+1))
   else echo "-- *** decode por adelantado: FALLA *** --"; fail=$((fail+1)); fi
+fi
+
+# 0.9.9am: 32 o 64 bits en la cabecera, ytool dentro de su propia entrada, la
+# causa de un -zsp dañado, y -mpreflate sin memoria (terminaba con 134 o 127)
+if [ -x "$XTOOL" ]; then
+  AM="$(mktemp -d)"; ok=1
+  "$XTOOL" 2>&1 | grep -E '\((32|64)-bit\)' >/dev/null || { ok=0; echo "   la cabecera no dice si es de 32 o de 64 bits"; }
+  XN="$(basename "$XTOOL")"; mkdir "$AM/f"; cp "$XTOOL" "$AM/f/$XN"; printf 'hola hola hola' > "$AM/f/a.bin"
+  ( cd "$AM/f" && "./$XN" precomp -mzlib '*' ../y.ytp 2>&1 | grep "this ytool, is one of the input files" >/dev/null ) || { ok=0; echo "   sin aviso con ytool en la entrada"; }
+  "$XTOOL" precomp -mzlib "$AM/f/a.bin" "$AM/y.ytp" 2>&1 | grep "this ytool" >/dev/null && { ok=0; echo "   aviso de ytool sin ytool en la entrada"; }
+  if "$XTOOL" precomp -mzlib -zsp1 "$CORPUS/21_zlib_many.bin" "$AM/z.ytp" >/dev/null 2>&1; then
+    python3 -c 'import sys; d=bytearray(open(sys.argv[1],"rb").read())
+for i in range(len(d)//2,len(d)//2+40): d[i]^=0x5a
+open(sys.argv[2],"wb").write(d)' "$AM/z.ytp" "$AM/b.ytp"
+    "$XTOOL" decode "$AM/b.ytp" "$AM/o" > "$AM/l" 2>&1; r=$?
+    { [ $r = 1 ] && grep "zpaq-std) failed (exit" "$AM/l" >/dev/null; } || { ok=0; echo "   -zsp dañado: $r, $(tail -n 1 "$AM/l")"; }
+  fi
+  if [ "$(uname)" = Linux ]; then
+    python3 - "$AM/p.bin" <<'PY'
+import random,sys,zlib
+R=random.Random(4); W=[bytes(R.choices(range(97,123),k=7)) for _ in range(3000)]
+open(sys.argv[1],'wb').write(b''.join(zlib.compress(b' '.join(R.choices(W,k=120000)),l) for l in (1,6,9)))
+PY
+    "$XTOOL" precomp -mpreflate -t4 "$AM/p.bin" "$AM/p.ytp" >/dev/null 2>&1 || { ok=0; echo "   -mpreflate falla"; }
+    for v in 120 130 140 150 160 175 190 220 260 320; do
+      ( ulimit -c 0; ulimit -v $((v*1024)); "$XTOOL" precomp -mpreflate -t4 "$AM/p.bin" "$AM/q.ytp" ) > "$AM/l" 2>&1; r=$?
+      case $r in 0) "$XTOOL" decode "$AM/q.ytp" "$AM/o" >/dev/null 2>&1; cmp -s "$AM/p.bin" "$AM/o" || { ok=0; echo "   -mpreflate con $v MB: distinto"; };;
+        1|127) ;; *) ok=0; echo "   precomp -mpreflate con $v MB: código $r";; esac
+      ( ulimit -c 0; ulimit -v $((v*1024)); "$XTOOL" decode -t4 "$AM/p.ytp" "$AM/o" ) > "$AM/l" 2>&1; r=$?
+      case $r in 0) cmp -s "$AM/p.bin" "$AM/o" || { ok=0; echo "   decode de -mpreflate con $v MB: distinto"; };;
+        1|127) ;; *) ok=0; echo "   decode de -mpreflate con $v MB: código $r";; esac
+    done
+  fi
+  rm -rf "$AM"
+  if [ $ok = 1 ]; then echo "-- cabecera, ytool en su entrada, -zsp dañado, -mpreflate sin memoria: ok --"; pass=$((pass+1))
+  else echo "-- *** 0.9.9am: comportamiento equivocado *** --"; fail=$((fail+1)); fi
 fi
 
 echo "-- resumen: $pass OK, $fail FAIL ($err por exit code != 0, $dead por codec muerto) --"

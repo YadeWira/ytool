@@ -12,7 +12,7 @@
 // decode: deflate (src) -> dst1 = datos crudos, dst2 = info de reconstruccion.
 // *dst1Capacity / *dst2Capacity entran como capacidad y salen como tamano real.
 EXPORT bool decode(const void* src, int srcSize, void* dst1, int* dst1Capacity,
-                   void* dst2, int* dst2Capacity) {
+                   void* dst2, int* dst2Capacity) try {
   if (srcSize < 0) return false;
   std::vector<unsigned char> deflate_raw(
       (const unsigned char*)src, (const unsigned char*)src + srcSize);
@@ -31,12 +31,14 @@ EXPORT bool decode(const void* src, int srcSize, void* dst1, int* dst1Capacity,
   *dst1Capacity = (int)unpacked.size();
   *dst2Capacity = (int)diff.size();
   return true;
+} catch (...) {   // 0.9.9am: no memory; it ended ytool (exit code 134)
+  return false;
 }
 
 // reencode: src1 = datos crudos, src2 = info de reconstruccion -> dst = deflate
 // original (reconstruccion bit-exacta). *dstCapacity entra capacidad, sale tamano.
 EXPORT bool reencode(const void* src1, int src1Size, const void* src2,
-                     int src2Size, void* dst, int* dstCapacity) {
+                     int src2Size, void* dst, int* dstCapacity) try {
   if (src1Size < 0 || src2Size < 0) return false;
   std::vector<unsigned char> unpacked(
       (const unsigned char*)src1, (const unsigned char*)src1 + src1Size);
@@ -48,6 +50,8 @@ EXPORT bool reencode(const void* src1, int src1Size, const void* src2,
   if (!deflate_raw.empty()) memcpy(dst, deflate_raw.data(), deflate_raw.size());
   *dstCapacity = (int)deflate_raw.size();
   return true;
+} catch (...) {
+  return false;
 }
 
 // shutdown_pool: stops and joins preflate's worker threads (0.9.9j). ytool

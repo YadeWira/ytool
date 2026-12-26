@@ -1032,6 +1032,25 @@ begin
   end;
 end;
 
+{$IFDEF CPU32}
+// 0.9.9am: both programs are called ytool, and which one it was did not show
+function Use64Hint: String;
+{$IFDEF UNIX}
+var
+  U: UtsName;
+{$ENDIF}
+begin
+  Result := '';
+{$IFDEF UNIX}
+  if (FpUname(U) = 0) and (StrPas(PChar(@U.Machine[0])) = 'x86_64') then
+    Result := '; the 64-bit ytool (ytool-linux-x64) can use more';
+{$ELSE}
+  if IsWow64 then
+    Result := '; the 64-bit ytool (ytool-windows-x64) can use more';
+{$ENDIF}
+end;
+{$ENDIF}
+
 procedure Parse(ParamArg: TArray<string>; out Options: TEncodeOptions);
 var
   ArgParse: TArgParser;
@@ -1095,15 +1114,17 @@ begin
     begin
       I := Max(0, X86_CHUNK_BUDGET div Options.ChunkSize - 1);
       if I < 1 then
-        raise Exception.CreateFmt('-c%dmb is too big for the 32-bit ytool: ' +
-          'use at most -c%dmb, or the 64-bit ytool',
-          [Options.ChunkSize div (1024 * 1024), X86_CHUNK_BUDGET div 2 div (1024 * 1024)]);
+        raise Exception.CreateFmt('-c%dmb is too big for this ytool, the ' +
+          '32-bit one: use at most -c%dmb%s',
+          [Options.ChunkSize div (1024 * 1024),
+          X86_CHUNK_BUDGET div 2 div (1024 * 1024), Use64Hint]);
       if ArgParse.AsString('-t', 0, #1) <> #1 then
-        raise Exception.CreateFmt('-c%dmb with -t%d needs %d MB, more than the ' +
-          '32-bit ytool can use: at -c%dmb use at most -t%d, or a smaller -c',
+        raise Exception.CreateFmt('-c%dmb with -t%d needs %d MB, more than ' +
+          'this ytool, the 32-bit one, can use: at -c%dmb use at most -t%d, ' +
+          'or a smaller -c%s',
           [Options.ChunkSize div (1024 * 1024), Options.Threads,
           (Int64(Options.Threads) + 1) * Options.ChunkSize div (1024 * 1024),
-          Options.ChunkSize div (1024 * 1024), I]);
+          Options.ChunkSize div (1024 * 1024), I, Use64Hint]);
       WriteLine(Format('note: -c%dmb on the 32-bit ytool: %d %s instead ' +
         'of %d (only slower)', [Options.ChunkSize div (1024 * 1024),
         I, IfThen(I = 1, 'thread', 'threads'), Options.Threads]));
@@ -6919,6 +6940,7 @@ procedure DecodeStats;
 var
   Live: Boolean;
   Tick: Integer;
+  Done: Int64;
 begin
   Live := UIIsTTY and not SHOWPROGRESS and not VERBOSE;
   Tick := 0;
@@ -6934,9 +6956,23 @@ begin
       if SHOWPROGRESS then
         DecodeProgress;
       if Live then
-        UIStatus(StatusLine(InputDone, UIInputTotal, OutputDone,
-          EncInfo.Processed, EncInfo.Count, 'out',
-          DecStageText));
+      begin
+        // 0.9.9am: half of it is what is read and half what is written, if
+        // the .ytp says how much that will be (0.9.9ag on). With zpaq-std and
+        // OSREP nearly all is read first and then written: by the reading
+        // alone, the bar was at 100% for half the time
+        Done := OutputDone;
+        if (DecSize > 0) and (UIInputTotal > 0) then
+          UIStatus(StatusLine(Round(DecSize * (Min(1, InputDone / UIInputTotal)
+            + Min(1, Done / DecSize)) / 2), DecSize, Done,
+            EncInfo.Processed, EncInfo.Count, 'out', DecStageText))
+        else if DecSize > 0 then
+          UIStatus(StatusLine(Min(Done, DecSize), DecSize, Done,
+            EncInfo.Processed, EncInfo.Count, 'out', DecStageText))
+        else
+          UIStatus(StatusLine(InputDone, UIInputTotal, Done,
+            EncInfo.Processed, EncInfo.Count, 'out', DecStageText));
+      end;
     end;
     Inc(Tick);
     Sleep(100);
@@ -7227,12 +7263,64 @@ begin
   Line('codecs', Method);
 end;
 
+type
+  // the end of what a program writes: a chatty one filled the memory
+  TTailStream = class(TStream)
+  private
+    FText: RawByteString;
+  public
+    function Write(const Buffer; Count: LongInt): LongInt; override;
+  end;
+
+function TTailStream.Write(const Buffer; Count: LongInt): LongInt;
+const
+  Keep = 4096;
+var
+  S: RawByteString;
+begin
+  Result := Count;
+  if Count <= 0 then
+    exit;
+  if Count >= Keep then
+    SetString(FText, PAnsiChar(@Buffer) + (Count - Keep), Keep)
+  else
+  begin
+    SetString(S, PAnsiChar(@Buffer), Count);
+    FText := FText + S;
+    if Length(FText) > Keep then
+      Delete(FText, 1, Length(FText) - Keep);
+  end;
+end;
+
+// ": " and the last line a program wrote, '' if it wrote none
+function LastSaid(const S: String): String;
+var
+  I: Integer;
+begin
+  Result := TrimRight(S);
+  for I := Length(Result) downto 1 do
+    if Result[I] in [#10, #13] then
+    begin
+      Result := Copy(Result, I + 1, MaxInt);
+      break;
+    end;
+  if Result <> '' then
+    Result := ': ' + Copy(Result, 1, 500);
+end;
+
 procedure Decode(Input, Output: TStream; Options: TDecodeOptions);
 var
   Compressed: Byte;
   LInput: TStream;
+  LErr: TTailStream;
+  LFail: String;
+  LByte: Byte;
+  LRun: Boolean;
 begin
   LInput := nil;
+  LErr := nil;
+  LFail := '';
+  LRun := False;
   DecDDStream := nil;
   Compressed := 0;
   DecFolder := False;
@@ -7268,6 +7356,7 @@ begin
     ConTask.Start;
   NStream := TArrayStream.Create;
   try
+  try
     DecInit(Input, Output, @Options);
     Input.ReadBuffer(Compressed, Compressed.Size);
     // 0 stored, 1 fast-lzma2 (-l#), 2 an external program (-e), 3 zpaq-std
@@ -7302,18 +7391,23 @@ begin
           'compressed with -e<program>: give decode the program that unpacks ' +
           'it, with -e', Format('-e: the program %s is not next to ytool ' +
           'nor in PATH', [ExtractExec(EXTCOMP)])));
+      LErr := TTailStream.Create;
       LInput := TProcessStream.Create(FindExec(EXTCOMP),
-        ExtractParams(EXTCOMP), GetCurrentDir, Input);
+        ExtractParams(EXTCOMP), GetCurrentDir, Input, nil, LErr);
       TProcessStream(LInput).Execute;
+      LRun := True;
     end
     else if Compressed = 3 then
     begin
       if not ZpaqStdLib.Available then
         raise Exception.CreateFmt('this file was compressed with -zsp (zpaq-std), ' +
           'whose library %s is not next to ytool', [ZPAQSTD_LIB]);
+      LErr := TTailStream.Create;
       LInput := TProcessStream.Create(ZPAQSTD_EXE,
-        Format('d -t%d', [Options.DThreads]) + ZspMemArg(Options.DThreads), GetCurrentDir, Input);
+        Format('d -t%d', [Options.DThreads]) + ZspMemArg(Options.DThreads),
+        GetCurrentDir, Input, nil, LErr);
       TProcessStream(LInput).Execute;
+      LRun := True;
     end
     else
       LInput := Input;
@@ -7340,15 +7434,35 @@ begin
       if Compressed in [2, 3] then
         with LInput as TProcessStream do
         begin
+          // 0.9.9am: did it end by itself? Then its exit code and what it said
+          // are the cause of an error, which was only "Stream read error"
+          LByte := 0;
+          // (not if it could not be started: that error is the cause)
+          if LRun and (Read(LByte, 1) <= 0) then
+            LFail := '?';
           CloseOutput;
           Wait;
           Done;
+          if (LFail <> '') and (ExitCode <> 0) then
+            LFail := Format('the program that unpacks it (%s) failed (exit %d)%s',
+              [FinalName(Compressed), ExitCode, LastSaid(LErr.FText)])
+          else
+            LFail := '';
         end;
       LInput.Free;
     end;
+    LErr.Free;
     NStream.Free;
     DecFree;
   end;
+  except
+    if LFail <> '' then
+      raise Exception.Create(LFail);
+    raise;
+  end;
+  // everything was read, and yet zpaq-std found something wrong (a checksum)
+  if (LFail <> '') and (Compressed = 3) then
+    raise Exception.Create(LFail);
   if VERBOSE then
     DecodeStats;
   ConTask.Free;

@@ -2286,6 +2286,7 @@ procedure TMainForm.HandleLine(const Line: string);
 var
   W: TStringList;
   Done, Whole: Int64;
+  Share: Double;
   I: Integer;
   Final: string;
 begin
@@ -2393,7 +2394,13 @@ begin
         Whole := StrToInt64Def(W[I + 1], 0);
         if Whole > 0 then
         begin
-          Bar.Position := Min(1000, Round(1000 * (Done / Whole)));
+          Share := Min(1, Done / Whole);
+          // 0.9.9am: with zpaq-std and OSREP nearly all is read first and then
+          // written: half and half, like ytool's own bar
+          if (I = 1) and (StrToInt64Def(W[4], 0) > 0) then
+            Share := (Share + Min(1, StrToInt64Def(W[3], 0) /
+              StrToInt64Def(W[4], 0))) / 2;
+          Bar.Position := Round(1000 * Share);
           Status.Caption := Format(L(sUnpackingOf), [HumanSize(Done), HumanSize(Whole)]) +
             IfThen(StageText <> '', '  (' + StageText + ')', '');
         end;

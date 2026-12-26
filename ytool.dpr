@@ -130,7 +130,7 @@ const
   CommandAnalyze = 'analyze';
   CommandPluginTest = 'plugin-test';
   CommandInfo = 'info';
-  YTOOL_VERSION = '0.9.9al';
+  YTOOL_VERSION = '0.9.9am';
 
 // 0.9.9d: a mistyped command ("analyce") printed the banner and exited 0
 // with nothing done. Known commands match by prefix, as before.
@@ -216,7 +216,9 @@ end;
 
 procedure ProgramInfo;
 begin
+  // which of the two: both programs are called ytool (0.9.9am)
   WriteLine(UIBold('ytool ' + YTOOL_VERSION) +
+    {$IFDEF CPU64}' (64-bit)'{$ELSE}' (32-bit)'{$ENDIF} +
     ' - open-source recreation of xtool, by YadeWira');
   WriteLine('');
 end;
