@@ -779,7 +779,7 @@ begin
     if S = '' then
       continue;
     Item := '';
-    if (S.Length = 2) and (S[1] = 'm') and CharInSet(S[2], ['0' .. '6']) then
+    if (S.Length = 2) and (S[1] = 'm') and CharInSet(S[2], ['0' .. '7']) then
       Item := S
     else if (S = 'dup') or (S = 'hash-') or S.StartsWith('hash=') then
       Item := S
@@ -799,7 +799,7 @@ begin
     end;
     if (Item = '') and (S.Length >= 2) and (S[1] = 'm') and
       CharInSet(S[2], ['0' .. '9']) then
-      raise Exception.CreateFmt('OSREP has the methods m0 .. m6, not %s', [S]);
+      raise Exception.CreateFmt('OSREP has the methods m0 .. m7, not %s', [S]);
     if Item = '' then
       WriteLine(Format('warning: OSREP option ''%s'' is not allowed here ' +
         '(ytool sets -t, --temp and --seed itself: -t, -seed), skipped', [S]))
@@ -972,7 +972,7 @@ begin
         Method := Ord(A[2]) - Ord('0');
       if Method > SREP_METHOD_MAX then
         raise Exception.CreateFmt('-srep:%s: srep has the methods m0 .. m%d ' +
-          '(m6 is OSREP''s: -osrep:m6)', [A, SREP_METHOD_MAX]);
+          '(m6 and m7 are OSREP''s: -osrep:m6)', [A, SREP_METHOD_MAX]);
     end
     else if A <> '' then
     begin

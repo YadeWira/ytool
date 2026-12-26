@@ -149,9 +149,9 @@ begin
   HelpOption('-dd', 'store repeated streams once (in memory)');
   HelpOption('-srep[:m#:..]', 'the same with srep (next to ytool), method m0-m5 and');
   HelpOption('', 'its options: -srep, -srep:m5:l64 (method 3 if not given)');
-  HelpOption('-osrep[:m#:..]', 'the same with OSREP, built into ytool (MIT), method m0-m6');
+  HelpOption('-osrep[:m#:..]', 'the same with OSREP, built into ytool (MIT), method m0-m7');
   HelpOption('', 'and its options: -osrep, -osrep:m3:l64, -osrep:align=1');
-  HelpOption('', '(method 6 if not given)');
+  HelpOption('', '(method 6 if not given; m7: also data almost equal)');
   HelpOption('-dm#', 'deduplication memory limit', '75p');
   HelpOption('-f', 'full scan: no early exit in the dedup hash search');
   HelpOption('', 'legacy, still read: -dd1..5 = -srep:m1..5, -ddo = -osrep,');

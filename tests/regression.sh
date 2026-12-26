@@ -1527,7 +1527,7 @@ if [ -x "$XTOOL" ]; then
   { cmp -s "$NS/o4.ytp" "$NS/o5.ytp" && grep -q "ignored" "$NS/log"; } || { nok=0; why="$why legacy-ignorado"; }
   pc -osrep:t4:m3:l64 "$D" "$NS/o6.ytp"
   { cmp -s "$NS/o4.ytp" "$NS/o6.ytp" && grep -q "'t4' is not allowed" "$NS/log"; } || { nok=0; why="$why osrep-t4"; }
-  for bad in -srep:m9 -osrep:m7 -srepx "-srep -osrep"; do
+  for bad in -srep:m9 -osrep:m8 -osrep:m7:dup -srepx "-srep -osrep"; do
     rm -f "$NS/e.ytp"; pc $bad "$D" "$NS/e.ytp"; r=$?
     { [ $r != 0 ] && [ ! -e "$NS/e.ytp" ]; } || { nok=0; why="$why error[$bad]($r)"; }
   done
@@ -1550,6 +1550,29 @@ if [ -x "$XTOOL" ]; then
   fi
   if [ $nok = 1 ]; then echo "-- 0.9.9j: -srep/-osrep = -dd#/-ddo con -sp/-osp (mismo .ytp), legacy ignorado con aviso, errores${SREPBIN:+ (con srep)}: ok --"; pass=$((pass+1))
   else echo "-- *** 0.9.9j -srep/-osrep:$why *** --"; fail=$((fail+1)); fi
+  # 0.9.9aj: -osrep:m7, coincidencias con diferencias (parches): dos versiones
+  # de un "programa" con direcciones que cambian. Tiene que ganar a m6, volver
+  # igual con -t1 y -t4, y un .ytp dañado no puede dar otros bytes con codigo 0.
+  m7ok=1; why=""
+  python3 - "$NS/m7.bin" <<'PY'
+import random,struct,sys
+R=random.Random(3); a=bytearray(R.randbytes(3000000)); b=bytearray(a)
+i=0
+while i<len(a)-4: b[i:i+4]=struct.pack('<I',(struct.unpack('<I',a[i:i+4])[0]+4096)&0xffffffff); i+=R.randrange(200,400)
+open(sys.argv[1],'wb').write(a+b)
+PY
+  for o in m6 m7 m7:l32; do "$XTOOL" precomp -mzlib -osrep:$o -t2 "$NS/m7.bin" "$NS/m7.$o.ytp" > "$NS/log" 2>&1 || { m7ok=0; why="$why $o"; }; done
+  [ $(($(stat -c %s "$NS/m7.m7.ytp") * 4)) -lt $(($(stat -c %s "$NS/m7.m6.ytp") * 3)) ] || { m7ok=0; why="$why no-gana-a-m6"; }
+  for o in m7 m7:l32; do for t in 1 4; do
+    "$XTOOL" decode -t$t "$NS/m7.$o.ytp" - 2>/dev/null | cmp -s - "$NS/m7.bin" || { m7ok=0; why="$why $o-t$t"; }
+  done; done
+  for k in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    python3 -c 'import random,sys; R=random.Random(int(sys.argv[3])); d=bytearray(open(sys.argv[1],"rb").read()); p=R.randrange(len(d)); d[p]^=1<<R.randrange(8); open(sys.argv[2],"wb").write(d if R.random()<.7 else d[:p])' "$NS/m7.m7.ytp" "$NS/m7.bad" $k
+    rm -f "$NS/m7.out"; "$XTOOL" decode -t4 "$NS/m7.bad" "$NS/m7.out" >/dev/null 2>&1 && ! cmp -s "$NS/m7.out" "$NS/m7.bin" && { m7ok=0; why="$why daño-$k"; }
+  done
+  rm -f "$NS"/m7.*
+  if [ $m7ok = 1 ]; then echo "-- -osrep:m7: gana a m6 en datos casi iguales, decode exacto, 12 dañados: ok --"; pass=$((pass+1))
+  else echo "-- *** -osrep:m7:$why *** --"; fail=$((fail+1)); fi
   # 0.9.9ad: -osrep:m1, m2 y dup con 2 GiB o mas daban un .ytp que no se podia
   # decodificar, con exit 0 (OSREP < 0.1.2). El archivo es casi todo hueco.
   # Necesita 2,2 GB libres: el temporal de ytool no tiene huecos.
@@ -1559,13 +1582,13 @@ if [ -x "$XTOOL" ]; then
   else
   head -c 3000000 /dev/urandom > "$NS/2g.r"
   { cat "$NS/2g.r"; } > "$G"; truncate -s 2147483648 "$G"; cat "$NS/2g.r" >> "$G"
-  for m in m1 m2 m3:dup; do
+  for m in m1 m2 m3:dup m7; do
     # 0.9.9ai: tambien un ytool de 32 bits (OSREP 1.2.0 lee por partes)
     "$XTOOL" precomp -osrep:$m -t2 "$G" "$NS/2g.ytp" > "$NS/2g.log" 2>&1 &&
       "$XTOOL" decode -t2 "$NS/2g.ytp" - 2>/dev/null | cmp -s - "$G" || { gok=0; why="$why $m"; }
   done
   rm -f "$NS"/2g.*
-  if [ $gok = 1 ]; then echo "-- -osrep:m1 y m2 con mas de 2 GiB: ok --"; pass=$((pass+1))
+  if [ $gok = 1 ]; then echo "-- -osrep:m1, m2, m3:dup y m7 con mas de 2 GiB: ok --"; pass=$((pass+1))
   else echo "-- *** -osrep con mas de 2 GiB:$why *** --"; fail=$((fail+1)); fi
   fi
   # 0.9.9ag: en 32 bits, un indice de 4 GiB o mas (-l32 con mas de 4 GiB)
