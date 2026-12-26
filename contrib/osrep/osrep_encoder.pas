@@ -94,6 +94,7 @@ type
       and the least distance that is out of the backend's reach }
     Rem: array of QWord;
     Removed, Window: QWord;
+    NoMemory: Boolean;
   end;
   PLrCollect = ^TLrCollect;
 
@@ -124,6 +125,7 @@ begin
     Inc(C^.Count);
     Result := 0;
   except
+    C^.NoMemory := True;
     Result := 1;
   end;
 end;
@@ -1137,14 +1139,18 @@ type
     RecordsSize: LongWord;
     LiteralSize: LongWord;
     ErrorMsg: string;
+    NoMemory: Boolean;
     procedure EncodeOne;
   end;
 
-  TEncodeThread = class(TThread)
-  public
+  { a thread that encodes one block at a time, until it is told to quit }
+  TEncodeWorker = class
+    Thread: TThreadID;
+    Go, Done: PRTLEvent;
     Job: TEncodeJob;
-    procedure Execute; override;
+    Busy, Quit: Boolean;
   end;
+  TEncodeWorkers = array of TEncodeWorker;
 
 procedure TEncodeJob.EncodeOne;
 var
@@ -1166,13 +1172,85 @@ begin
     LiteralSize := LongWord(Length(Literals));
   except
     on E: Exception do
+    begin
+      NoMemory := E is EOutOfMemory;
       ErrorMsg := E.Message;
+      Payload := nil;
+    end;
   end;
 end;
 
-procedure TEncodeThread.Execute;
+function EncodeWorkerFunc(P: Pointer): PtrInt;
+var
+  W: TEncodeWorker;
 begin
-  Job.EncodeOne;
+  Result := 0;
+  W := TEncodeWorker(P);
+  OsrepThreadBegin;
+  RTLEventSetEvent(W.Done);
+  while True do
+  begin
+    RTLEventWaitFor(W.Go);
+    if W.Quit then
+      Break;
+    W.Job.EncodeOne;
+    RTLEventSetEvent(W.Done);
+  end;
+end;
+
+{ Count threads, or as many as can be started }
+procedure StartWorkers(out Pool: TEncodeWorkers; Count: SizeInt);
+var
+  J: SizeInt;
+  W: TEncodeWorker;
+begin
+  Pool := nil;
+  for J := 0 to Count - 1 do
+  begin
+    W := TEncodeWorker.Create;
+    W.Go := RTLEventCreate;
+    W.Done := RTLEventCreate;
+    W.Thread := OsrepStartThread(@EncodeWorkerFunc, Pointer(W), W.Done);
+    if W.Thread = TThreadID(0) then
+    begin
+      RTLEventDestroy(W.Go);
+      RTLEventDestroy(W.Done);
+      W.Free;
+      Exit;
+    end;
+    SetLength(Pool, J + 1);
+    Pool[J] := W;
+  end;
+end;
+
+procedure WaitWorkers(const Pool: TEncodeWorkers);
+var
+  J: SizeInt;
+begin
+  for J := 0 to High(Pool) do
+    if Pool[J].Busy then
+    begin
+      RTLEventWaitFor(Pool[J].Done);
+      Pool[J].Busy := False;
+    end;
+end;
+
+{ none of them is busy }
+procedure StopWorkers(var Pool: TEncodeWorkers);
+var
+  J: SizeInt;
+begin
+  for J := 0 to High(Pool) do
+  begin
+    Pool[J].Quit := True;
+    RTLEventSetEvent(Pool[J].Go);
+    WaitForThreadTerminate(Pool[J].Thread, 0);
+    CloseThread(Pool[J].Thread);
+    RTLEventDestroy(Pool[J].Go);
+    RTLEventDestroy(Pool[J].Done);
+    Pool[J].Free;
+  end;
+  Pool := nil;
 end;
 
 {$ifndef OSREP_NO_NATIVE}
@@ -1233,6 +1311,7 @@ type
     Recs: array of QWord;  { pairs (position, hash), osrep_lr_scan }
     RecCount: QWord;
     ErrorMsg: string;
+    NoMemory: Boolean;
     procedure Run;
   end;
 
@@ -1269,7 +1348,10 @@ begin
     end;
   except
     on E: Exception do
+    begin
+      NoMemory := E is EOutOfMemory;
       ErrorMsg := E.Message;
+    end;
   end;
 end;
 
@@ -1289,6 +1371,8 @@ var
   W: TLrWorker;
 begin
   W := TLrWorker(P);
+  OsrepThreadBegin;
+  RTLEventSetEvent(W.Done);
   repeat
     RTLEventWaitFor(W.Go);
     if W.Quit then
@@ -1333,6 +1417,7 @@ var
   R: LongInt;
   Jobs: array[0..1] of array of TLrJob;
   Pool: array of TLrWorker;
+  Busy: array[0..63] of Boolean;
   Started: array[0..1] of SizeInt;
   Phase: Integer;
 {$endif}
@@ -1345,6 +1430,17 @@ var
   end;
 
 {$ifndef OSREP_NO_NATIVE}
+  { the callbacks cannot raise through the C code: they return 1 }
+  procedure CheckFinder(R: LongInt);
+  begin
+    if R >= 0 then
+      Exit;
+    if Coll.NoMemory then
+      raise EOutOfMemory.Create('-m6: no memory for the list of matches');
+    raise EOsrepError.Create(3, Format('-m6: cannot read the input again (%d)',
+      [R]));
+  end;
+
   { the pieces K.. into set S, then runs them (on threads if more than one) }
   procedure StartSet(S: Integer; K: QWord);
   var
@@ -1374,6 +1470,7 @@ var
         Job.Data := @Job.Own[0];
       end;
       Job.ErrorMsg := '';
+      Job.NoMemory := False;
       Inc(Started[S]);
       Inc(K);
     end;
@@ -1386,6 +1483,7 @@ var
     for J := 0 to Started[S] - 1 do
     begin
       Pool[J].Job := Jobs[S][J];
+      Busy[J] := True;
       RTLEventSetEvent(Pool[J].Go);
     end;
   end;
@@ -1395,14 +1493,24 @@ var
   var
     J: SizeInt;
     Err: string;
+    NoMemory: Boolean;
   begin
     Err := '';
+    NoMemory := False;
     if Length(Pool) > 0 then
       for J := 0 to Started[S] - 1 do
-        RTLEventWaitFor(Pool[J].Done);
+        begin
+          RTLEventWaitFor(Pool[J].Done);
+          Busy[J] := False;
+        end;
     for J := 0 to Started[S] - 1 do
       if (Err = '') and (Jobs[S][J].ErrorMsg <> '') then
+      begin
         Err := Jobs[S][J].ErrorMsg;
+        NoMemory := Jobs[S][J].NoMemory;
+      end;
+    if NoMemory then
+      raise EOutOfMemory.Create(Err);
     if Err <> '' then
       raise EOsrepError.Create(2, '-m6: ' + Err);
   end;
@@ -1422,9 +1530,7 @@ var
       else
       begin
         R := OsrepLrFeed(@State[0], @Jobs[S][J].Recs[0], Jobs[S][J].RecCount);
-        if R < 0 then
-          raise EOsrepError.Create(2, '-m6: long-range finder failed (' +
-            IntToStr(R) + ')');
+        CheckFinder(R);
       end;
       OsrepStep(LongWord(Phase), LrPasses(Opt), Jobs[S][J].Hi, InSize);
     end;
@@ -1499,6 +1605,54 @@ begin
     raise EOutOfMemory.Create(IndexError('more than a 32-bit program can ' +
       'have; use a longer -l or the 64-bit program'));
 {$endif}
+{$ifndef OSREP_NO_NATIVE}
+  { the pieces: a multiple of Step, so each indexed window is in one;
+    tests force small pieces to run the piece and buffer paths }
+  Piece := LrPieceSize;
+  if GetEnvironmentVariable('OSREP_LR_PIECE') <> '' then
+    Piece := StrToQWordDef(GetEnvironmentVariable('OSREP_LR_PIECE'), Piece);
+  Piece := (Piece div Step) * Step;
+  if Piece = 0 then
+    Piece := Step;
+  NPos := InSize - Win + 1;
+  NPieces := (NPos + Piece - 1) div Piece;
+  { the threads start before the index takes its memory: a thread that finds
+    none when it starts ends the process }
+  T := Threads;
+  if QWord(T) > NPieces then
+    T := LongInt(NPieces);
+  if T < 1 then
+    T := 1;
+  Pool := nil;
+  FillChar(Busy, SizeOf(Busy), 0);
+  try
+    if T > 1 then
+    begin
+      SetLength(Pool, T);
+      for J := 0 to T - 1 do
+        Pool[J] := nil;
+      for J := 0 to T - 1 do
+      begin
+        Pool[J] := TLrWorker.Create;
+        Pool[J].Go := RTLEventCreate;
+        Pool[J].Done := RTLEventCreate;
+        Pool[J].Thread := OsrepStartThread(@LrWorkerFunc, Pointer(Pool[J]),
+          Pool[J].Done);
+        if Pool[J].Thread = TThreadID(0) then
+        begin
+          { go on with the ones that did start (none: this thread) }
+          RTLEventDestroy(Pool[J].Go);
+          RTLEventDestroy(Pool[J].Done);
+          Pool[J].Free;
+          SetLength(Pool, J);
+          Break;
+        end;
+      end;
+      T := Length(Pool);
+      if T < 1 then
+        T := 1;
+    end;
+{$endif}
   try
     { SetLength clears them }
     SetLength(Table, MemLen(TableLen));
@@ -1525,6 +1679,7 @@ begin
   Coll.Rem := nil;
   Coll.Removed := 0;
   Coll.Window := 0;
+  Coll.NoMemory := False;
   if Opt.LrShort > 0 then
     Coll.Window := Opt.LrWindow + 1;   { 0 = no window kept }
 {$ifndef OSREP_NO_NATIVE}
@@ -1594,52 +1749,8 @@ begin
   end;
   SetLength(State, MemLen(OsrepLrStateSize));
   R := OsrepLrBegin(@State[0], @Params);
-  if R < 0 then
-    raise EOsrepError.Create(2, '-m6: long-range finder failed (' +
-      IntToStr(R) + ')');
+  CheckFinder(R);
 
-  { the pieces: a multiple of Step, so each indexed window is in one;
-    tests force small pieces to run the piece and buffer paths }
-  Piece := LrPieceSize;
-  if GetEnvironmentVariable('OSREP_LR_PIECE') <> '' then
-    Piece := StrToQWordDef(GetEnvironmentVariable('OSREP_LR_PIECE'), Piece);
-  Piece := (Piece div Step) * Step;
-  if Piece = 0 then
-    Piece := Step;
-  NPos := InSize - Win + 1;
-  NPieces := (NPos + Piece - 1) div Piece;
-  T := Threads;
-  if QWord(T) > NPieces then
-    T := LongInt(NPieces);
-  if T < 1 then
-    T := 1;
-  Pool := nil;
-  try
-    if T > 1 then
-    begin
-      SetLength(Pool, T);
-      for J := 0 to T - 1 do
-        Pool[J] := nil;
-      for J := 0 to T - 1 do
-      begin
-        Pool[J] := TLrWorker.Create;
-        Pool[J].Go := RTLEventCreate;
-        Pool[J].Done := RTLEventCreate;
-        Pool[J].Thread := BeginThread(@LrWorkerFunc, Pointer(Pool[J]));
-        if Pool[J].Thread = TThreadID(0) then
-        begin
-          { go on with the ones that did start (none: this thread) }
-          RTLEventDestroy(Pool[J].Go);
-          RTLEventDestroy(Pool[J].Done);
-          Pool[J].Free;
-          SetLength(Pool, J);
-          Break;
-        end;
-      end;
-      T := Length(Pool);
-      if T < 1 then
-        T := 1;
-    end;
     for S := 0 to 1 do
     begin
       Started[S] := 0;
@@ -1661,12 +1772,17 @@ begin
       OsrepStep(LongWord(S), LrPasses(Opt), InSize, InSize);
     end;
     R := OsrepLrEnd(@State[0]);
-    if R < 0 then
-      raise EOsrepError.Create(2, '-m6: long-range finder failed (' +
-        IntToStr(R) + ')');
+    CheckFinder(R);
   finally
     { a worker may still run a piece after an error: Quit is only seen
       once that piece is done }
+    for J := 0 to High(Pool) do
+      if Busy[J] then
+        RTLEventWaitFor(Pool[J].Done);
+    { the end of a thread takes memory too }
+    Table := nil;
+    Filter := nil;
+    Buf := nil;
     for J := 0 to High(Pool) do
       if Pool[J] <> nil then
       begin
@@ -1737,7 +1853,8 @@ var
   PatchHdr: TByteBuffer;
   PatchLen, OutPos, FirstLit, Pad: QWord;
   Passes: LongWord;
-  Ext: array[0..7] of Byte;
+  Ext: array[0..31] of Byte;
+  MaxPatch, MaxDist: QWord;
 
   { the patches of the part of match M that lies in [Q, QEnd), a part of the
     current block }
@@ -1800,6 +1917,7 @@ begin
   Near := Opt.Method = 7;
   Passes := LrPasses(Opt);
   Cache := nil;
+  MaxPatch := 0;
   InSize := QWord(InStream.Size);
 
   MinLen := Opt.MinMatch;
@@ -1808,6 +1926,8 @@ begin
       MinLen := NearDefaultMinMatch
     else
       MinLen := OsrepLrDefaultMinMatch;
+  if Near and (BSize > OsrepV8MaxBlock) then
+    raise EOsrepError.Create(2, '-m7: blocks (-b) of 256 MiB at most');
   if Near and ((Opt.LrShort > 0) or (Opt.LrRep > 0)) then
     raise EOsrepError.Create(2, '-m7 has no settings for a backend');
   if (Opt.LrShort > MinLen) or ((Opt.LrShort > 0) and (Opt.LrShort < 16)) or
@@ -1829,7 +1949,10 @@ begin
     if Near then
     begin
       Cache := TInputCache.Create(InStream, InSize, NearCacheSize);
-      NearMatches(Cache, Matches, MinLen, Opt.Align, LrThreads, 3, Passes);
+      NearMatches(Cache, Matches, MinLen, Opt.Align, LrThreads, 3, Passes,
+        BSize, MaxPatch);
+      if InSize > 0 then
+        Inc(MaxPatch, 3);   { the padding }
     end;
 
     if InSize = 0 then
@@ -1862,9 +1985,21 @@ begin
       OutStream.WriteBuffer(Opt.Seed[0], 32);
     if Near then
     begin
-      { no extensions: the size and the CRC }
-      FillChar(Ext, SizeOf(Ext), 0);
-      PutU32LE(Ext, 4, Crc32CUpdate(0, Ext[0], 4));
+      { one section, critical: the limits of what follows }
+      MaxDist := 0;
+      for I := 0 to High(Matches) do
+        if Matches[I].Dst - Matches[I].Src > MaxDist then
+          MaxDist := Matches[I].Dst - Matches[I].Src;
+      PutU32LE(Ext, 0, 8 + OsrepExtLimitsSize);
+      PutU32LE(Ext, 4, OsrepExtLimits or (1 shl 16));
+      PutU32LE(Ext, 8, OsrepExtLimitsSize);
+      if BSize < InSize then
+        PutU32LE(Ext, 12, LongWord(BSize))
+      else
+        PutU32LE(Ext, 12, LongWord(InSize));
+      PutU32LE(Ext, 16, LongWord(MaxPatch));
+      PutU64LE(Ext, 20, MaxDist);
+      PutU32LE(Ext, 28, Crc32CUpdate(0, Ext[0], 28));
       OutStream.WriteBuffer(Ext[0], SizeOf(Ext));
     end;
 
@@ -2009,9 +2144,9 @@ begin
           Dec(Pad);
         end;
       end;
-      if PatchLen > QWord(High(LongWord)) then
-        raise EOsrepError.Create(3, '-m7: too many differences for one ' +
-          'block; use smaller ones (-b)');
+      if PatchLen > MaxPatch then
+        raise EOsrepError.Create(3, '-m7: the input changed while it was ' +
+          'read, or an internal error (patches)');
       { the payload is the digest, the patches and the literals; its CRC goes in the
         block header before it }
       Crc := 0;
@@ -2079,17 +2214,32 @@ var
   BlockIndex: QWord;
   HashId, HashSize: Byte;
   StatSize: QWord;
-  ThreadCount, BudgetThreads, BatchCount, J: SizeInt;
+  ThreadCount, BudgetThreads, BatchCount, J, K: SizeInt;
   MetaOffset: QWord;
   { the bytes written so far: the meta offset, without OutStream.Position
     (0 on a pipe, and not the archive's start on a stream given at an
     offset) }
   Written: QWord;
-  ErrMsg: string;
   Jobs: array of TEncodeJob;
-  Workers: array of TEncodeThread;
+  Pool: TEncodeWorkers;
+  Short: Boolean;
   BSize: QWord;
   JobOpt: TEncoderOptions;
+
+  procedure NoBlockMemory;
+  begin
+    raise EOutOfMemory.Create(Format('no memory for a block of %d MB, which ' +
+      'takes about %d MB with -m%d; use a smaller -b', [BSize div 1000000,
+      EstimateEncoderBytes(BSize, 1) div 1000000, Opt.Method]));
+  end;
+
+  procedure Again(Job: TEncodeJob);
+  begin
+    Job.NoMemory := False;
+    Job.ErrorMsg := '';
+    Job.EncodeOne;
+  end;
+
 begin
   if Opt.BlockSize = 0 then
     raise EOsrepError.Create(2, 'block size must be positive');
@@ -2157,6 +2307,14 @@ begin
       ThreadCount := BudgetThreads;
   end;
 
+{$ifdef CPU32}
+  { the address space of the process, not the memory of the machine, is what
+    runs out: fewer threads, the same archive }
+  while (ThreadCount > 1) and (Opt.Method >= 3) and
+        (EstimateEncoderBytes(BSize, ThreadCount) > QWord(1) shl 30) do
+    Dec(ThreadCount);
+{$endif}
+
   InSize := QWord(InStream.Size);
   if InSize = 0 then
     BlockCountQ := 0
@@ -2197,79 +2355,119 @@ begin
   JobOpt := Opt;
   JobOpt.BlockSize := BSize;
   OsrepStep(1, 1, 0, InSize);
-  while BlockIndex < BlockCountQ do
-  begin
-    BatchCount := ThreadCount;
-    if QWord(BatchCount) > BlockCountQ - BlockIndex then
-      BatchCount := SizeInt(BlockCountQ - BlockIndex);
-    SetLength(Jobs, BatchCount);
-    SetLength(Workers, BatchCount);
-    for J := 0 to BatchCount - 1 do
+  { before the blocks take their memory: a thread that finds none when it
+    starts ends the process }
+  Jobs := nil;
+  Pool := nil;
+  try
+    if ThreadCount > 1 then
     begin
-      BlockLenQ := BSize;
-      if BlockStartQ + BlockLenQ > InSize then
-        BlockLenQ := InSize - BlockStartQ;
-      SetLength(Data, MemLen(BlockLenQ));
-      if BlockLenQ > 0 then
-        InStream.ReadBuffer(Data[0], SizeInt(BlockLenQ));
-      Jobs[J] := TEncodeJob.Create;
-      Jobs[J].Data := Data;
-      Data := nil;
-      Jobs[J].Opt := JobOpt;
-      Workers[J] := nil;
-      if ThreadCount > 1 then
-      begin
-        Workers[J] := TEncodeThread.Create(True);
-        Workers[J].Job := Jobs[J];
-        Workers[J].Start;
-      end
-      else
-        Jobs[J].EncodeOne;
-      Inc(BlockStartQ, BlockLenQ);
-      Inc(BlockIndex);
+      StartWorkers(Pool, ThreadCount);
+      ThreadCount := Length(Pool);
+      if ThreadCount < 1 then
+        ThreadCount := 1;
     end;
-
-    ErrMsg := '';
-    for J := 0 to BatchCount - 1 do
+    while BlockIndex < BlockCountQ do
     begin
-      if Workers[J] <> nil then
-      begin
-        Workers[J].WaitFor;
-        Workers[J].Free;
-      end;
-      if (ErrMsg = '') and (Jobs[J].ErrorMsg <> '') then
-        ErrMsg := Jobs[J].ErrorMsg;
-    end;
-    if ErrMsg <> '' then
-    begin
+      BatchCount := ThreadCount;
+      if QWord(BatchCount) > BlockCountQ - BlockIndex then
+        BatchCount := SizeInt(BlockCountQ - BlockIndex);
+      { Short: there is no memory for so many blocks at once.  Those that
+        did not fit are done alone, and the next ones by fewer threads }
+      Short := False;
+      SetLength(Jobs, BatchCount);
       for J := 0 to BatchCount - 1 do
-        Jobs[J].Free;
-      raise EOsrepError.Create(2, ErrMsg);
+      begin
+        BlockLenQ := BSize;
+        if BlockStartQ + BlockLenQ > InSize then
+          BlockLenQ := InSize - BlockStartQ;
+        Data := nil;
+        try
+          SetLength(Data, MemLen(BlockLenQ));
+        except
+          on EOutOfMemory do
+          begin
+            if J = 0 then
+              NoBlockMemory;
+            Short := True;
+          end;
+        end;
+        if Short then
+        begin
+          BatchCount := J;
+          SetLength(Jobs, J);
+          Break;
+        end;
+        if BlockLenQ > 0 then
+          InStream.ReadBuffer(Data[0], SizeInt(BlockLenQ));
+        Jobs[J] := TEncodeJob.Create;
+        Jobs[J].Data := Data;
+        Data := nil;
+        Jobs[J].Opt := JobOpt;
+        if ThreadCount > 1 then
+        begin
+          Pool[J].Job := Jobs[J];
+          Pool[J].Busy := True;
+          RTLEventSetEvent(Pool[J].Go);
+        end
+        else
+          Jobs[J].EncodeOne;
+        Inc(BlockStartQ, BlockLenQ);
+        Inc(BlockIndex);
+      end;
+      WaitWorkers(Pool);
+      for J := 0 to BatchCount - 1 do
+      begin
+        if Jobs[J].NoMemory and (ThreadCount > 1) then
+        begin
+          { alone: the ones before it are written and freed }
+          Short := True;
+          Again(Jobs[J]);
+          if Jobs[J].NoMemory then
+          begin
+            { and without the results of the next ones, done again later }
+            for K := J + 1 to BatchCount - 1 do
+            begin
+              Jobs[K].Payload := nil;
+              Jobs[K].NoMemory := True;
+            end;
+            StopWorkers(Pool);
+            Again(Jobs[J]);
+          end;
+        end;
+        if Jobs[J].NoMemory then
+          NoBlockMemory;
+        if Jobs[J].ErrorMsg <> '' then
+          raise EOsrepError.Create(2, Jobs[J].ErrorMsg);
+        SetLength(BlockHdr, OsrepBlockHeaderSize);
+        PutU32LE(BlockHdr, 0, Jobs[J].LiteralSize);
+        PutU32LE(BlockHdr, 4, Jobs[J].OrigSize);
+        PutU32LE(BlockHdr, 8, Jobs[J].RecordsSize);
+        PutU32LE(BlockHdr, 12, Jobs[J].BlockCrc);
+        OutStream.WriteBuffer(BlockHdr[0], Length(BlockHdr));
+        if Length(Jobs[J].Payload) > 0 then
+          StreamWriteAll(OutStream, @Jobs[J].Payload[0],
+            QWord(Length(Jobs[J].Payload)));
+        Inc(Written, QWord(Length(BlockHdr)) + QWord(Length(Jobs[J].Payload)));
+
+        PutU32LE(CrcBytes, 0, Jobs[J].BlockCrc);
+        BlocksCrc := Crc32CUpdate(BlocksCrc, CrcBytes[0], 4);
+        Inc(StatSize, QWord(Jobs[J].RecordsSize));
+        if Opt.Progress <> nil then
+          Inc(Opt.Progress^, QWord(Jobs[J].OrigSize));
+        FreeAndNil(Jobs[J]);
+      end;
+      if Length(Pool) = 0 then
+        ThreadCount := 1
+      else if Short then
+        ThreadCount := (ThreadCount + 1) div 2;
+      OsrepStep(1, 1, BlockStartQ, InSize);
     end;
-
-    for J := 0 to BatchCount - 1 do
-    begin
-      SetLength(BlockHdr, OsrepBlockHeaderSize);
-      PutU32LE(BlockHdr, 0, Jobs[J].LiteralSize);
-      PutU32LE(BlockHdr, 4, Jobs[J].OrigSize);
-      PutU32LE(BlockHdr, 8, Jobs[J].RecordsSize);
-      PutU32LE(BlockHdr, 12, Jobs[J].BlockCrc);
-      OutStream.WriteBuffer(BlockHdr[0], Length(BlockHdr));
-      if Length(Jobs[J].Payload) > 0 then
-        StreamWriteAll(OutStream, @Jobs[J].Payload[0],
-          QWord(Length(Jobs[J].Payload)));
-      Inc(Written, QWord(Length(BlockHdr)) + QWord(Length(Jobs[J].Payload)));
-
-      PutU32LE(CrcBytes, 0, Jobs[J].BlockCrc);
-      BlocksCrc := Crc32CUpdate(BlocksCrc, CrcBytes[0], 4);
-      Inc(StatSize, QWord(Jobs[J].RecordsSize));
-      if Opt.Progress <> nil then
-        Inc(Opt.Progress^, QWord(Jobs[J].OrigSize));
+  finally
+    WaitWorkers(Pool);
+    for J := 0 to High(Jobs) do
       Jobs[J].Free;
-    end;
-    SetLength(Jobs, 0);
-    SetLength(Workers, 0);
-    OsrepStep(1, 1, BlockStartQ, InSize);
+    StopWorkers(Pool);
   end;
 
   if Length(Meta) > 0 then

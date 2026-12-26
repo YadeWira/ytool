@@ -15,13 +15,17 @@
 
   Every call returns OSREP_M6_OK or an error code (OsrepM6ErrorText); none
   raises.  The calls keep no global state and may run on several threads at
-  once.  Sizes are 64-bit; inputs over 4 GiB work on 64-bit targets. }
+  once.  OsrepM6DecodeStream decodes from file to file with little memory.
+  Sizes are 64-bit; inputs over 4 GiB work on 64-bit targets. }
 
 unit osrep_m6;
 
 {$mode objfpc}{$H+}
 
 interface
+
+uses
+  Classes;
 
 const
   OSREP_M6_OK = 0;
@@ -36,6 +40,7 @@ const
   OSREP_M6_E_INTERNAL = 6;
   OSREP_M6_E_CANCELLED = 7; { by the cancel hook: OsrepSetHooks, in
                               osrep_format }
+  OSREP_M6_E_IO = 8;        { reading or writing a stream failed }
 
   { defaults and limits of TOsrepM6Params }
   OSREP_M6_MINLEN_DEFAULT = 512;
@@ -108,7 +113,8 @@ function OsrepM6EncMem(SrcLen: QWord; const P: TOsrepM6Params): QWord;
 function OsrepM6DecMem(Digest: Boolean = False;
   BlockSize: LongWord = OSREP_M6_BLOCK_DEFAULT): QWord;
 
-{ the same for a given stream, v7 or v8, from its block headers }
+{ the same for a given stream: v8 declares it, and for v7 (and the drafts of
+  1.1.x) it goes through the block headers }
 function OsrepM6DecMemOf(Src: PByte; SrcLen: QWord; out Mem: QWord): LongInt;
 
 function OsrepM6Encode(Src: PByte; SrcLen: QWord; Dst: PByte; DstCap: QWord;
@@ -138,6 +144,24 @@ function OsrepM6OrigSize(Src: PByte; SrcLen: QWord;
 function OsrepM6Decode(Src: PByte; SrcLen: QWord; Dst: PByte;
   DstLen: QWord): LongInt;
 
+{ The same from a stream to a stream, for data that should not be in memory.
+  Src is the archive from its position to its end.  The output is written
+  from the position of Dst, which has to allow reading and seeking (a file
+  opened with fmCreate does): the decoder reads back what it wrote instead of
+  keeping it.  The memory is about one block and 10 MiB; MaxMem > 0 refuses,
+  with OSREP_M6_E_MEM and before writing, a stream that needs more.  DstLen
+  must be the original size.  OSREP_M6_E_IO is an error of the streams.  On
+  an error Dst may hold part of the output.
+  Src must have a size and allow seeking; it is left at its end, or where it
+  was if the call fails.  Dst is never made shorter: with an older, longer
+  file, set Dst.Size := Dst.Position after the call.  Src and Dst cannot be
+  the same stream or file. }
+function OsrepM6DecodeStream(Src, Dst: TStream; DstLen: QWord;
+  MaxMem: QWord = 0): LongInt;
+{ OsrepM6OrigSize of a stream; its position does not change, also if it
+  fails: OSREP_M6_E_VERSION, then OsrepV6OrigSizeStream }
+function OsrepM6OrigSizeStream(Src: TStream; out OrigLen: QWord): LongInt;
+
 function OsrepM6ErrorText(Code: LongInt): string;
 { the message of the last error on this thread ('' after a success) }
 function OsrepM6LastError: string;
@@ -145,96 +169,10 @@ function OsrepM6LastError: string;
 implementation
 
 uses
-  SysUtils, Classes, osrep_format, osrep_encoder, osrep_near, osrep_decoder;
+  SysUtils, osrep_format, osrep_encoder, osrep_near, osrep_decoder;
 
 threadvar
   LastErr: string;
-
-type
-  { a read-only stream over the caller's memory, without a copy }
-  TPtrStream = class(TCustomMemoryStream)
-  public
-    constructor Create(P: Pointer; Len: QWord);
-    function Write(const Buffer; Count: LongInt): LongInt; override;
-  end;
-
-  EDstFull = class(Exception);
-
-  { writes into the caller's fixed buffer }
-  TFixedOut = class(TStream)
-  private
-    FMem: PByte;
-    FCap, FPos, FSize: QWord;
-  protected
-    function GetSize: Int64; override;
-  public
-    constructor Create(P: PByte; Cap: QWord);
-    function Read(var Buffer; Count: LongInt): LongInt; override;
-    function Write(const Buffer; Count: LongInt): LongInt; override;
-    function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
-  end;
-
-constructor TPtrStream.Create(P: Pointer; Len: QWord);
-begin
-  inherited Create;
-  SetPointer(P, PtrInt(Len));
-end;
-
-function TPtrStream.Write(const Buffer; Count: LongInt): LongInt;
-begin
-  raise EStreamError.Create('read-only stream');
-  Result := 0;
-end;
-
-constructor TFixedOut.Create(P: PByte; Cap: QWord);
-begin
-  inherited Create;
-  FMem := P;
-  FCap := Cap;
-  FPos := 0;
-  FSize := 0;
-end;
-
-function TFixedOut.GetSize: Int64;
-begin
-  Result := Int64(FSize);
-end;
-
-function TFixedOut.Read(var Buffer; Count: LongInt): LongInt;
-begin
-  raise EStreamError.Create('write-only stream');
-  Result := 0;
-end;
-
-function TFixedOut.Write(const Buffer; Count: LongInt): LongInt;
-begin
-  Result := 0;
-  if Count <= 0 then
-    Exit;
-  if QWord(Count) > FCap - FPos then
-    raise EDstFull.Create('the output buffer is too small');
-  Move(Buffer, FMem[FPos], Count);
-  Inc(FPos, QWord(Count));
-  if FPos > FSize then
-    FSize := FPos;
-  Result := Count;
-end;
-
-function TFixedOut.Seek(const Offset: Int64; Origin: TSeekOrigin): Int64;
-var
-  NewPos: Int64;
-begin
-  case Origin of
-    soBeginning: NewPos := Offset;
-    soCurrent: NewPos := Int64(FPos) + Offset;
-  else
-    NewPos := Int64(FSize) + Offset;
-  end;
-  if (NewPos < 0) or (QWord(NewPos) > FCap) then
-    raise EDstFull.Create('seek outside the output buffer');
-  FPos := QWord(NewPos);
-  Result := NewPos;
-end;
 
 procedure OsrepM6ParamsDefault(out P: TOsrepM6Params);
 begin
@@ -413,7 +351,7 @@ end;
 function FromException(E: Exception): LongInt;
 begin
   LastErr := E.Message;
-  if E is EDstFull then
+  if E is EOsrepFixedFull then
     Result := OSREP_M6_E_DST
   else if E is EOutOfMemory then
     Result := OSREP_M6_E_MEM
@@ -427,6 +365,11 @@ begin
     else
       Result := OSREP_M6_E_DATA;
     end;
+    if E is EOsrepMemLimit then
+      Result := OSREP_M6_E_MEM;
+    if E is EOsrepVersionError then
+      LastErr := StringReplace(LastErr, 'this version reads v6, v7 and v8',
+        'this unit reads v7 and v8', []);
     if (E is EOsrepVersionError) or
        (Pos('unsupported version', E.Message) > 0) then
       Result := OSREP_M6_E_VERSION;
@@ -451,9 +394,9 @@ end;
 
 function OsrepM7Bound(SrcLen: QWord; const P: TOsrepM6Params): QWord;
 begin
-  { and the empty extension area, and up to 3 bytes a block to align the
+  { and the extension area with the limits, and up to 3 bytes a block to align the
     literals }
-  Result := OsrepM6Bound(SrcLen, P) + 8 + 3 * BlockCount(SrcLen, P);
+  Result := OsrepM6Bound(SrcLen, P) + 32 + 3 * BlockCount(SrcLen, P);
 end;
 
 function OsrepM7EncMem(SrcLen: QWord; const P: TOsrepM6Params): QWord;
@@ -488,8 +431,8 @@ function EncodeWith(Method: LongInt; Src: PByte; SrcLen: QWord; Dst: PByte;
   DstCap: QWord; out DstLen: QWord; const P: TOsrepM6Params): LongInt;
 var
   Opt: TEncoderOptions;
-  InS: TPtrStream;
-  OutS: TFixedOut;
+  InS: TOsrepPtrStream;
+  OutS: TOsrepFixedOut;
 begin
   DstLen := 0;
   LastErr := '';
@@ -526,10 +469,10 @@ begin
       Opt.UseHash := P.Digest;
       if not P.Digest then
         Opt.Seed := nil;
-      InS := TPtrStream.Create(Src, SrcLen);
-      OutS := TFixedOut.Create(Dst, DstCap);
+      InS := TOsrepPtrStream.Create(Src, SrcLen);
+      OutS := TOsrepFixedOut.Create(Dst, DstCap);
       EncodeToStream(InS, OutS, Opt);
-      DstLen := OutS.FSize;
+      DstLen := QWord(OutS.Size);
       Result := OSREP_M6_OK;
     except
       on E: Exception do
@@ -557,7 +500,7 @@ begin
     Result := EncodeWith(6, Src, SrcLen, Dst, DstCap, DstLen, P);
 end;
 
-function OpenReader(Src: PByte; SrcLen: QWord; out S: TPtrStream;
+function OpenReader(Src: PByte; SrcLen: QWord; out S: TOsrepPtrStream;
   out R: TArchiveReader): LongInt;
 begin
   S := nil;
@@ -567,7 +510,7 @@ begin
     LastErr := 'nil buffer or stream too large';
     Exit(OSREP_M6_E_ARG);
   end;
-  S := TPtrStream.Create(Src, SrcLen);
+  S := TOsrepPtrStream.Create(Src, SrcLen);
   R := TArchiveReader.CreateFromStream(S, False);
   Result := OSREP_M6_OK;
 end;
@@ -582,7 +525,7 @@ end;
 function OsrepM6OrigSize(Src: PByte; SrcLen: QWord;
   out OrigLen: QWord): LongInt;
 var
-  S: TPtrStream;
+  S: TOsrepPtrStream;
   R: TArchiveReader;
   Info: TArchiveInfo;
 begin
@@ -620,7 +563,7 @@ end;
 
 function OsrepM6DecMemOf(Src: PByte; SrcLen: QWord; out Mem: QWord): LongInt;
 var
-  S: TPtrStream;
+  S: TOsrepPtrStream;
   R: TArchiveReader;
   Orig, Patches: QWord;
 begin
@@ -656,7 +599,7 @@ end;
 function OsrepM6Decode(Src: PByte; SrcLen: QWord; Dst: PByte;
   DstLen: QWord): LongInt;
 var
-  S: TPtrStream;
+  S: TOsrepPtrStream;
   R: TArchiveReader;
 begin
   LastErr := '';
@@ -692,6 +635,94 @@ begin
   end;
 end;
 
+function ReadStream(Src, Dst: TStream; DstLen, MaxMem: QWord;
+  out OrigLen: QWord): LongInt;
+var
+  S: TOsrepSource;
+  O: TOsrepReadBack;
+  R: TArchiveReader;
+  Info: TArchiveInfo;
+begin
+  OrigLen := 0;
+  LastErr := '';
+  S := nil;
+  O := nil;
+  R := nil;
+  Result := OSREP_M6_E_INTERNAL;
+  try
+    try
+      if Src = nil then
+      begin
+        LastErr := 'nil stream';
+        Exit(OSREP_M6_E_ARG);
+      end;
+      if Src = Dst then
+      begin
+        LastErr := 'the input and the output are the same stream';
+        Exit(OSREP_M6_E_ARG);
+      end;
+      S := TOsrepSource.Create(Src);
+      R := TArchiveReader.CreateFromStream(S, False);
+      R.MemLimit := MaxMem;
+      R.ReadInfo(Info);
+      if not (R.Header.Version in [OsrepVersionV7, OsrepVersionV8]) then
+      begin
+        LastErr := 'a v6 stream: this unit reads v7 and v8 (-m6, -m7) only';
+        Exit(OSREP_M6_E_VERSION);
+      end;
+      OrigLen := R.Header.OriginalSize;
+      if Dst <> nil then
+      begin
+        if DstLen <> OrigLen then
+        begin
+          LastErr := 'DstLen is not the original size';
+          Exit(OSREP_M6_E_DST);
+        end;
+        O := TOsrepReadBack.Create(Dst);
+        R.DecodeToStream(O);
+        O.Finish;
+      end;
+      Result := OSREP_M6_OK;
+    except
+      on E: Exception do
+      begin
+        Result := FromException(E);
+        if (E is EStreamError) or ((S <> nil) and S.Failed) or
+           ((O <> nil) and O.Failed) then
+          Result := OSREP_M6_E_IO;
+      end;
+    end;
+  finally
+    R.Free;
+    O.Free;
+    if (S <> nil) and not S.Leave((Result = OSREP_M6_OK) and (Dst <> nil)) and
+       (Result = OSREP_M6_OK) then
+    begin
+      LastErr := 'cannot move in the input';
+      Result := OSREP_M6_E_IO;
+    end;
+    S.Free;
+  end;
+end;
+
+function OsrepM6DecodeStream(Src, Dst: TStream; DstLen: QWord;
+  MaxMem: QWord): LongInt;
+var
+  Orig: QWord;
+begin
+  if Dst = nil then
+  begin
+    LastErr := 'nil stream';
+    Exit(OSREP_M6_E_ARG);
+  end;
+  Result := ReadStream(Src, Dst, DstLen, MaxMem, Orig);
+end;
+
+function OsrepM6OrigSizeStream(Src: TStream; out OrigLen: QWord): LongInt;
+begin
+  Result := ReadStream(Src, nil, 0, 0, OrigLen);
+end;
+
 function OsrepM6ErrorText(Code: LongInt): string;
 begin
   case Code of
@@ -703,6 +734,7 @@ begin
     OSREP_M6_E_VERSION: Result := 'not an .osr v7 or v8 stream';
     OSREP_M6_E_INTERNAL: Result := 'internal error';
     OSREP_M6_E_CANCELLED: Result := 'cancelled';
+    OSREP_M6_E_IO: Result := 'cannot read or write a stream';
   else
     Result := 'unknown error';
   end;

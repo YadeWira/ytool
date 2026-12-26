@@ -296,52 +296,6 @@ begin
   Result := InputName + '.osr';
 end;
 
-type
-  { what a file looked like: a change between two snapshots means the file
-    was written to while it was being read }
-  TFileSnap = record
-    Ok: Boolean;
-    Size: Int64;
-    MTime, MTimeNs: Int64;
-  end;
-
-function SnapFile(const Name: string): TFileSnap;
-{$ifdef windows}
-var
-  D: WIN32_FILE_ATTRIBUTE_DATA;
-  W: UnicodeString;
-begin
-  FillChar(Result, SizeOf(Result), 0);
-  W := UTF8Decode(Name);
-  if not GetFileAttributesExW(PWideChar(W), GetFileExInfoStandard, @D) then
-    Exit;
-  Result.Ok := True;
-  Result.Size := Int64(D.nFileSizeHigh) shl 32 or D.nFileSizeLow;
-  Result.MTime := Int64(D.ftLastWriteTime.dwHighDateTime) shl 32 or
-    D.ftLastWriteTime.dwLowDateTime;
-end;
-{$else}
-var
-  St: Stat;
-begin
-  FillChar(Result, SizeOf(Result), 0);
-  if fpStat(Name, St) <> 0 then
-    Exit;
-  Result.Ok := True;
-  Result.Size := St.st_size;
-  Result.MTime := St.st_mtime;
-  {$ifdef linux}
-  Result.MTimeNs := St.st_mtime_nsec;
-  {$endif}
-end;
-{$endif}
-
-function SnapChanged(const A, B: TFileSnap): Boolean;
-begin
-  Result := (A.Ok <> B.Ok) or (A.Size <> B.Size) or (A.MTime <> B.MTime) or
-    (A.MTimeNs <> B.MTimeNs);
-end;
-
 { the first bytes of an OSREP archive (v6, v7 or v8) }
 function LooksLikeArchive(P: PByte; N: SizeInt): Boolean;
 var
@@ -446,7 +400,7 @@ procedure TOsrepCli.StartProgress(Counter: PQWord; Total: QWord);
 begin
   ProgCounter := Counter;
   ProgTotal := Total;
-  if (Verbose < 2) or not OsrepHasThreads then
+  if (Verbose < 2) or not OsrepHasThreads or not OsrepRoomForThread then
     Exit;
   ProgStop := RTLEventCreate;
   ProgLive := True;
@@ -695,7 +649,8 @@ end;
 function TOsrepCli.CreateOutputStream(const Name: string;
   Archive: TArchiveReader): TStream;
 var
-  F: TFileStream;
+  F: THandleStream;
+  Temp: TFileStream;
   Real: string;
 begin
   OutFile := '';
@@ -703,17 +658,16 @@ begin
   if Name = '-' then
     Exit(THandleStream.Create(OutH));
   Real := OsrepResolveLink(Name);
-  if OsrepBeginReplace(Real, F, OutFile) then
-    OutFinal := Real
+  if OsrepBeginReplace(Real, Temp, OutFile) then
+  begin
+    F := Temp;
+    OutFinal := Real;
+  end
   else
   begin
     if (Archive <> nil) and OsrepIsRegularFile(Name) then
       Archive.Verify;
-    { no lock on a device: two runs may write to /dev/null }
-    if (Name <> '') and FileExists(Name) and not OsrepIsRegularFile(Name) then
-      F := TFileStream.Create(Name, fmCreate or fmShareDenyNone)
-    else
-      F := TFileStream.Create(Name, fmCreate);
+    F := OsrepCreateFile(Name);
     { never delete a device or a pipe after an error }
     if OsrepIsRegularFile(Name) then
       OutFile := Name;
@@ -862,6 +816,12 @@ begin
   Say('meta_size=' + IntToStr(Info.MetaSize));
   Say('hash_id=' + IntToStr(Info.HashId));
   Say('hash_size=' + IntToStr(Info.HashSize));
+  if Info.HasLimits then
+  begin
+    Say('max_origsize=' + IntToStr(Info.MaxOrigSize));
+    Say('max_patch_bytes=' + IntToStr(Info.MaxPatchBytes));
+    Say('max_distance=' + IntToStr(Info.MaxDistance));
+  end;
 end;
 
 function DedupChunkerFor(Method: LongInt): TDedupChunker;
@@ -875,10 +835,9 @@ end;
 procedure TOsrepCli.RunEncode;
 var
   InStream, OutStream: TStream;
-  BodyStream: TMemoryStream;
+  Body, Src: TStream;
   OutName: string;
-  Data: TBytes;
-  Dedup: TDedupResult;
+  Meta: TBytes;
   Snap0: TFileSnap;
   Head: array[0..3] of Byte;
   HeadN: LongInt;
@@ -916,27 +875,6 @@ var
     end;
   end;
 
-  procedure ReadAllInput;
-  var
-    S: TStream;
-  begin
-    if PosArgs[0] = '-' then
-      S := NewStdinStream
-    else
-      S := TFileStream.Create(PosArgs[0], fmOpenRead or fmShareDenyWrite);
-    try
-      if S.Size > Int64(High(SizeInt)) then
-        raise EOsrepError.Create(3, Format('-m1, -m2 and -dup hold the whole ' +
-          'input in memory: %d bytes are too many for a %d-bit program (use ' +
-          '-m6 or the 64-bit one)', [S.Size, SizeOf(Pointer) * 8]));
-      SetLength(Data, MemLen(S.Size));
-      if Length(Data) > 0 then
-        StreamReadAll(S, @Data[0], QWord(Length(Data)));
-    finally
-      S.Free;
-    end;
-  end;
-
 begin
   if Length(PosArgs) < 1 then
     CmdError('missing input file');
@@ -951,43 +889,25 @@ begin
   if (PosArgs[0] <> '-') and (OutName <> '-') and
      SameExistingFile(PosArgs[0], OutName) then
     CmdError('the output is the input file itself: ' + OutName);
+  if DeleteInput and FileExists(OutName) and
+     not OsrepIsRegularFile(OutName) then
+    CmdError('-delete reads the archive again to check it: the output ' +
+      'cannot be a pipe or a device');
   if PosArgs[0] <> '-' then
   begin
     RefuseDirectory(PosArgs[0]);
     Snap0 := SnapFile(PosArgs[0]);
   end;
 
-  if DupMode then
-  begin
-    ReadAllInput;
-    if not Recompress and LooksLikeArchive(PByte(Data), Length(Data)) then
-      RefuseArchive;
-    InBytes := QWord(Length(Data));
-    BuildDedup(Data, DedupChunkerFor(EncOptions.Method), Dedup);
-    Data := nil;
-    BodyStream := TBytesStream.Create(Dedup.Body);  { no copy }
-    try
-      Dedup.Body := nil;
-      OutStream := CreateOutputStream(OutName);
-      try
-        Encode(BodyStream, OutStream, Dedup.Meta);
-        KeepOutput(OutStream);
-      except
-        DropOutput(OutStream);
-        raise;
-      end;
-    finally
-      BodyStream.Free;
-    end;
-    DeleteAfterSuccess(PosArgs[0], OutName, True);
-    Exit;
-  end;
-
+  Body := nil;
+  Meta := nil;
   if PosArgs[0] = '-' then
     InStream := NewStdinStream
   else
     InStream := TFileStream.Create(PosArgs[0], fmOpenRead or fmShareDenyWrite);
   try
+    if PosArgs[0] <> '-' then
+      OsrepCheckSized(InStream, PosArgs[0] + '; use - and give it on stdin');
     if not Recompress then
     begin
       HeadN := InStream.Read(Head[0], SizeOf(Head));
@@ -996,15 +916,22 @@ begin
         RefuseArchive;
     end;
     InBytes := QWord(InStream.Size);
+    Src := InStream;
+    if DupMode then
+    begin
+      Body := BuildDedup(InStream, DedupChunkerFor(EncOptions.Method), Meta);
+      Src := Body;
+    end;
     OutStream := CreateOutputStream(OutName);
     try
-      Encode(InStream, OutStream, nil);
+      Encode(Src, OutStream, Meta);
       KeepOutput(OutStream);
     except
       DropOutput(OutStream);
       raise;
     end;
   finally
+    Body.Free;
     InStream.Free;
   end;
   DeleteAfterSuccess(PosArgs[0], OutName, True);
@@ -1383,6 +1310,7 @@ var
   Cli: TOsrepCli;
 begin
   Result := 3;
+  OsrepReserveBegin;
   try
     Cli := TOsrepCli.Create;
     try
@@ -1396,6 +1324,7 @@ begin
   except
     Result := 3;
   end;
+  OsrepReserveEnd;
   if CloseHandles then
   begin
     CloseGiven(InH);

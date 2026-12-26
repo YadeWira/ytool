@@ -50,7 +50,11 @@ type
     FSize: Int64;
     FMaxOutput: QWord;
     FMemLimit: QWord;
+    FMemBase: QWord;      { what a caller of the block decoders holds }
+    FRecords: SizeInt;    { of the last block parsed }
+    FLocalPeak: QWord;    { ScanBlockLocality: the most DecodeBlocks holds }
     FTempDir: string;
+    FNoTempFiles: Boolean;
     FHeader: TArchiveHeader;
     FFooter: TArchiveFooter;
     FSeed: TBytes;
@@ -62,6 +66,10 @@ type
     { v7: the match table (destination order) and where the blocks start }
     FIsV7: Boolean;    { v7 or v8 }
     FIsV8: Boolean;
+    { v8: the limits it declares (not in the drafts of 1.1.x) }
+    FHasLimits: Boolean;
+    FMaxOrig, FMaxPatch: LongWord;
+    FMaxDist: QWord;
     FBlocksStart: Int64;
     FMatchCount: QWord;
     FMatchBytes: QWord;               { sum of the match lengths }
@@ -97,7 +105,8 @@ type
     constructor CreateFromStream(AStream: TStream; AOwnsStream: Boolean = False);
     destructor Destroy; override;
     procedure ReadInfo(out Info: TArchiveInfo);
-    { v7 and v8: the largest origsize and patch_bytes of the block headers }
+    { v7 and v8: the largest origsize and patch_bytes, from the limits of the
+      archive or, without them, from the block headers }
     procedure LargestBlock(out Orig, Patches: QWord);
     procedure Verify;
     procedure DecodeToStream(OutStream: TStream);
@@ -118,6 +127,8 @@ type
     { where DecodeToStream puts the body of a large -dup archive while it
       restores it ('' = the system's temporary directory) }
     property TempDir: string read FTempDir write FTempDir;
+    { DecodeToStream keeps that body in memory, whatever its size }
+    property NoTempFiles: Boolean read FNoTempFiles write FNoTempFiles;
   end;
 
 implementation
@@ -594,6 +605,7 @@ begin
   if FDataEnd < DataStart then
     DataError('block area ends before it starts');
   FBlocksStart := DataStart;
+  FHasLimits := False;
   if FIsV8 then
     LoadExtensions(DataStart, FDataEnd);
   if FIsV7 then
@@ -610,8 +622,9 @@ begin
 end;
 
 { v8: the extension area, from Pos; Pos ends after it.  Its CRC first, in
-  pieces, then the section headers alone.  No type is defined yet: a critical
-  section, or a flag without a meaning today, is from a newer OSREP. }
+  pieces, then the sections.  The first one has the limits; an empty area is
+  a draft of 1.1.x.  Another critical section, or a flag without a meaning
+  today, is from a newer OSREP. }
 procedure TArchiveReader.LoadExtensions(var Pos: Int64; Limit: Int64);
 var
   Buf: TBytes;
@@ -653,9 +666,28 @@ begin
     N := GetU32LE(Buf, 4);
     if Int64(N) > Stop - P - 8 then
       DataError('an extension section does not fit in its area');
-    if (Buf[2] <> 0) or (Buf[3] <> 0) then
+    { a newer OSREP may put anything here, also before the limits }
+    if (GetU32LE(Buf, 0) shr 17 <> 0) or ((Buf[2] <> 0) and
+       (GetU32LE(Buf, 0) and $FFFF <> OsrepExtLimits)) then
       raise EOsrepVersionError.Create(4, Format('the archive needs a newer ' +
         'OSREP (extension %d)', [LongWord(Buf[0]) + LongWord(Buf[1]) shl 8]));
+    if FHasLimits <> (GetU32LE(Buf, 0) and $FFFF <> OsrepExtLimits) then
+      DataError('the limits of the archive are not its first section');
+    if not FHasLimits then
+    begin
+      if (GetU32LE(Buf, 0) <> OsrepExtLimits or (1 shl 16)) or
+         (N <> OsrepExtLimitsSize) then
+        DataError('bad section with the limits of the archive');
+      ReadExact(FStream, Buf[0], OsrepExtLimitsSize, 'extension area');
+      FHasLimits := True;
+      FMaxOrig := GetU32LE(Buf, 0);
+      FMaxPatch := GetU32LE(Buf, 4);
+      FMaxDist := GetU64LE(Buf, 8);
+      if FMaxOrig > OsrepV8MaxBlock then
+        DataError('the archive declares blocks over 256 MiB');
+      Inc(P, 8 + Int64(N));
+      Continue;
+    end;
     Inc(P, 8 + Int64(N));
   end;
   Inc(Pos, Int64(Size) + 8);
@@ -675,6 +707,9 @@ begin
   else if QWord(BH.StatSize) >
      2 * QWord(BH.OrigSize - BH.LiteralBytes) + 10 then
     DataError(Format('block %d: too many patch bytes', [I]));
+  if FHasLimits and ((BH.OrigSize > FMaxOrig) or (BH.StatSize > FMaxPatch))
+  then
+    DataError(Format('block %d: over the limits of the archive', [I]));
 end;
 
 { v7 match table: match_count u64, then match_count gaps, lengths and
@@ -753,6 +788,8 @@ begin
   try
     while It.Valid do
     begin
+      if FHasLimits and (It.Dst - It.Src > FMaxDist) then
+        DataError('a match is farther than the limit of the archive');
       Inc(FMatchBytes, It.Len);
       It.Next;
     end;
@@ -801,6 +838,7 @@ var
   SkipPos, ValPos, PatW: SizeInt;
   NextStep: Int64;
   BlockEnds: array of QWord;
+  Back: TOsrepReadBack;
 
   { the decode below, without the data: the most bytes it holds at once
     (pages kept for later matches, the block, the page and bucket arrays) }
@@ -934,6 +972,9 @@ var
 
 begin
   Data := nil;
+  Back := nil;
+  if (Target = nil) and (OutStream is TOsrepReadBack) then
+    Back := TOsrepReadBack(OutStream);
   { Before any allocation sized by the header's original_size: the block
     headers must add up to it and fit in the block area, and the literals
     and matches must cover it exactly, so a forged size cannot make the
@@ -966,7 +1007,7 @@ begin
     Inc(P, QWord(GetU32LE(Buf, 4)));
     if QWord(GetU32LE(Buf, 4)) > MaxOrig then
       MaxOrig := QWord(GetU32LE(Buf, 4));
-    if FMemLimit > 0 then
+    if (FMemLimit > 0) and (Back = nil) and (Target = nil) then
     begin
       if I = 1 then
         SetLength(BlockEnds, FHeader.BlockCount);
@@ -998,8 +1039,9 @@ begin
   if NPagesQ > QWord(High(SizeInt) div 16) then
     DataError('original size does not fit in memory');
   NPages := SizeInt(NPagesQ);
-  { in place (Target): every source is already in Target, no pages }
-  if Target <> nil then
+  { in place (Target): every source is already in Target, no pages; Back
+    reads them from the output }
+  if (Target <> nil) or (Back <> nil) then
     NPages := 0;
   SetLength(PageRel, NPages);
   SetLength(PagePtr, NPages);
@@ -1009,7 +1051,7 @@ begin
     PagePtr[Pg] := nil;
   end;
   It := nil;
-  if Target = nil then
+  if (Target = nil) and (Back = nil) then
     It := TV7Matches.Create(FStream, FColStart, FMatchCount,
       FHeader.OriginalSize);
   try
@@ -1040,7 +1082,7 @@ begin
   if Gran < PageSize then
     Gran := PageSize;
   NBuckets := SizeInt(FHeader.OriginalSize div Gran) + 1;
-  if Target <> nil then
+  if (Target <> nil) or (Back <> nil) then
     NBuckets := 0;
   SetLength(BucketHead, NBuckets);
   SetLength(PageNext, NPages);
@@ -1054,7 +1096,9 @@ begin
       BucketHead[J] := Pg;
     end;
   FreeBucket := 0;
-  if (FMemLimit > 0) and (Target = nil) then
+  if Back <> nil then
+    CheckMem(MaxOrig + MaxPat + TOsrepReadBack.MemoryUse + (1 shl 20))
+  else if (FMemLimit > 0) and (Target = nil) then
     CheckMem(V7PeakMemory);
 
   Lit := TV7Column.Create(FStream, 0, 0);
@@ -1089,6 +1133,7 @@ begin
       BH.StatSize := GetU32LE(Buf, 8);
       BH.BlockCrc := GetU32LE(Buf, 12);
       CheckPatchBytes(Int64(I), BH);
+      MemLen(BH.OrigSize);   { it raises: 2 GiB or more in a 32-bit program }
       if QWord(BH.OrigSize) > FHeader.OriginalSize - BlockStart then
         DataError(Format('block %d: block extends past the original data', [I]));
       if (FMaxOutput > 0) and
@@ -1161,6 +1206,17 @@ begin
             if QWord(Chunk) > BlockStart - SrcAbs then
               Chunk := SizeInt(BlockStart - SrcAbs);
             Move(Target[SrcAbs], BlkP[DstOff], Chunk);
+            Inc(SrcAbs, QWord(Chunk));
+            Inc(DstOff, Chunk);
+            Dec(L, Chunk);
+          end;
+          { or in the output }
+          if (Back <> nil) and (L > 0) and (SrcAbs < BlockStart) then
+          begin
+            Chunk := L;
+            if QWord(Chunk) > BlockStart - SrcAbs then
+              Chunk := SizeInt(BlockStart - SrcAbs);
+            Back.ReadBack(SrcAbs, @BlkP[DstOff], Chunk);
             Inc(SrcAbs, QWord(Chunk));
             Inc(DstOff, Chunk);
             Dec(L, Chunk);
@@ -1241,7 +1297,7 @@ begin
       end;
 
       { store the pages of this block that a later block still needs }
-      if (BH.OrigSize > 0) and (Target = nil) then
+      if (BH.OrigSize > 0) and (NPages > 0) then
       begin
         PgA := SizeInt(BlockStart shr PageShift);
         PgB := SizeInt((BlockEnd - 1) shr PageShift);
@@ -1354,6 +1410,7 @@ var
   UniqueLens: array of LongWord;
   Total, Body: QWord;
 begin
+  CheckMem(QWord(FFooter.MetaSize) * 3);
   ReadMeta(Meta);
   if Length(Meta) < 24 + 4 then
     DataError('dup meta is too short');
@@ -1533,6 +1590,115 @@ begin
     DataError('dup output is shorter than its meta');
 end;
 
+type
+  { Takes the body of a -dup archive in order and writes the original: a
+    unique chunk as it comes, a repeated one from what is already written.
+    AMeta has passed DupOutputSize. }
+  TDupOutput = class(TStream)
+  private
+    FOut: TOsrepReadBack;
+    FMeta, FBuf: TBytes;
+    FPos: SizeInt;
+    FChunks, FOutPos: QWord;
+    FLeft: LongWord;               { of the unique chunk being written }
+    FOff: array of QWord;
+    FLen: array of LongWord;
+    FCount: SizeInt;
+    procedure Next;
+  public
+    constructor Create(AOut: TOsrepReadBack; const AMeta: TBytes);
+    function Read(var Buffer; Count: LongInt): LongInt; override;
+    function Write(const Buffer; Count: LongInt): LongInt; override;
+    procedure Finish;
+  end;
+
+constructor TDupOutput.Create(AOut: TOsrepReadBack; const AMeta: TBytes);
+var
+  N: SizeInt;
+begin
+  inherited Create;
+  FOut := AOut;
+  FMeta := AMeta;
+  FChunks := GetU64LE(FMeta, 8);
+  N := MemLen(GetU64LE(FMeta, 16));
+  FPos := 24;
+  SetLength(FOff, N);
+  SetLength(FLen, N);
+  SetLength(FBuf, 1 shl 16);
+end;
+
+function TDupOutput.Read(var Buffer; Count: LongInt): LongInt;
+begin
+  Result := 0;
+end;
+
+{ up to the next unique chunk that is not empty, or the end of the list }
+procedure TDupOutput.Next;
+var
+  Idx, Off: QWord;
+  Len: LongWord;
+  N: LongInt;
+begin
+  while (FLeft = 0) and (FChunks > 0) do
+  begin
+    Dec(FChunks);
+    Inc(FPos);
+    if FMeta[FPos - 1] = 0 then
+    begin
+      FLeft := GetU32LE(FMeta, FPos);
+      Inc(FPos, 4);
+      FOff[FCount] := FOutPos;
+      FLen[FCount] := FLeft;
+      Inc(FCount);
+      Continue;
+    end;
+    if not ReadVarint(FMeta, FPos, Length(FMeta) - 4, Idx) or
+       (Idx >= QWord(FCount)) then
+      DataError('dup meta has a bad chunk reference');
+    Off := FOff[SizeInt(Idx)];
+    Len := FLen[SizeInt(Idx)];
+    while Len > 0 do
+    begin
+      OsrepCheckCancel;
+      N := Length(FBuf);
+      if Len < LongWord(N) then
+        N := LongInt(Len);
+      FOut.ReadBack(Off, @FBuf[0], N);
+      FOut.WriteBuffer(FBuf[0], N);
+      Inc(Off, QWord(N));
+      Inc(FOutPos, QWord(N));
+      Dec(Len, LongWord(N));
+    end;
+  end;
+end;
+
+function TDupOutput.Write(const Buffer; Count: LongInt): LongInt;
+var
+  N: LongInt;
+begin
+  Result := 0;
+  while Result < Count do
+  begin
+    Next;
+    if FLeft = 0 then
+      DataError('dup body has trailing bytes');
+    N := Count - Result;
+    if LongWord(N) > FLeft then
+      N := LongInt(FLeft);
+    FOut.WriteBuffer((PByte(@Buffer) + Result)^, N);
+    Inc(Result, N);
+    Inc(FOutPos, QWord(N));
+    Dec(FLeft, LongWord(N));
+  end;
+end;
+
+procedure TDupOutput.Finish;
+begin
+  Next;
+  if FLeft > 0 then
+    DataError('dup body is shorter than its unique chunks');
+end;
+
 procedure TArchiveReader.RestoreDup(const Body: TBytes; out Output: TBytes);
 begin
   RestoreDupCore(Body, nil, QWord(Length(Body)), nil, Output);
@@ -1616,6 +1782,19 @@ begin
   MergeSort(0, High(A));
 end;
 
+{ The varints of a block's records end in a byte below 128, three a record:
+  an array for the records without growing it, which takes up to 3 times
+  its size }
+function CountRecords(const Payload: TBytes; From, Stop: SizeInt): SizeInt;
+var
+  I: SizeInt;
+begin
+  Result := 0;
+  for I := From to Stop - 1 do
+    Inc(Result, Ord(Payload[I] < $80));
+  Result := Result div 3;
+end;
+
 { Parses one block's record stream.  Returns False when any match leaves its
   own block (the cross-block Future-LZ case); the caller then uses the global
   decoder.  With Collect=True the relative matches are stored for the
@@ -1651,6 +1830,13 @@ begin
   Result := True;
   Count := 0;
   RecIndex := 0;
+  if Collect then
+  begin
+    Count := CountRecords(Payload, RecStart, RecEnd);
+    MemLen(QWord(Count) * SizeOf(TBlockMatch));
+    SetLength(Matches, Count);
+    Count := 0;
+  end;
   RunningSkip := 0;
   P := RecStart;
   while P < RecEnd do
@@ -1696,13 +1882,6 @@ begin
     end;
     if Result and Collect then
     begin
-      if Count = Length(Matches) then
-      begin
-        if Count = 0 then
-          SetLength(Matches, 1024)
-        else
-          SetLength(Matches, Count * 2);
-      end;
       Matches[Count].Src := LongWord(Src - BlockStart);
       Matches[Count].Dst := LongWord(Dst - BlockStart);
       Matches[Count].Len := LongWord(Len);
@@ -1715,6 +1894,7 @@ begin
     DataError('records do not end at statsize');
   if Collect then
     SetLength(Matches, Count);
+  FRecords := RecIndex;
 end;
 
 { First pass over the block headers and records, before anything is allocated
@@ -1735,8 +1915,10 @@ var
   BH: TBlockHeader;
   PayloadLen, BlockStart, SumLit, Before: QWord;
   Matches: TBlockMatchArray;
+  Need: QWord;
 begin
   Result := True;
+  FLocalPeak := 0;
   Pos := FBlocksStart;
   BlockStart := 0;
   SumLit := 0;
@@ -1772,10 +1954,16 @@ begin
     if (BH.StatSize = 0) <> (BH.LiteralBytes = BH.OrigSize) then
       Result := False;
 
+    { DecodeOneBlock: the output, its bitmap, the payload, and the matches
+      twice, to sort them }
+    Need := QWord(BH.OrigSize) + (QWord(BH.OrigSize) + 7) div 8 + PayloadLen;
     if BH.StatSize > 0 then
     begin
       { the digest and the records; the literals are not read here }
       BH.LiteralBytes := 0;
+      if FMemLimit > 0 then
+        Records := nil;
+      CheckMem(FMemBase + PayloadLen - GetU32LE(Buf, 0));
       SetLength(Records, MemLen(PayloadLen - GetU32LE(Buf, 0)));
       ReadExact(FStream, Records[0], Length(Records),
         Format('block %d payload', [I]));
@@ -1789,7 +1977,10 @@ begin
       if FMatchBytes - Before <>
          QWord(BH.OrigSize) - QWord(GetU32LE(Buf, 0)) then
         Result := False;
+      Inc(Need, QWord(FRecords) * (2 * SizeOf(TBlockMatch)));
     end;
+    if Need > FLocalPeak then
+      FLocalPeak := Need;
     Inc(Pos, Int64(PayloadLen));
     Inc(SumLit, QWord(GetU32LE(Buf, 0)));
     Inc(BlockStart, QWord(BH.OrigSize));
@@ -1821,8 +2012,7 @@ var
     Covered: TBytes;
     M: TBlockMatch;
   begin
-    N := SizeInt(BH.OrigSize);
-    CheckMem(QWord(N) + QWord(N + 7) div 8 + QWord(Length(Payload)));
+    N := MemLen(BH.OrigSize);
     SetLength(OutBytes, N);
     SetLength(Covered, (N + 7) div 8);
     if N > 0 then
@@ -1885,6 +2075,7 @@ var
 
 begin
   Data := nil;
+  CheckMem(FMemBase + FLocalPeak);
   if OutStream = nil then
   begin
     if FHeader.OriginalSize > QWord(High(SizeInt)) then
@@ -1921,8 +2112,13 @@ begin
       QWord(BH.LiteralBytes);
     if PayloadLen > QWord(FDataEnd - Pos) then
       DataError(Format('block %d: payload past end of block area', [I]));
-    if PayloadLen > QWord(High(SizeInt)) then
-      DataError(Format('block %d: payload is too large', [I]));
+    if FMemLimit > 0 then
+    begin
+      { resizing an array holds the old one and the new one }
+      Payload := nil;
+      Matches := nil;
+      OutBytes := nil;
+    end;
     SetLength(Payload, MemLen(PayloadLen));
     if PayloadLen > 0 then
       ReadExact(FStream, Payload[0], SizeInt(PayloadLen),
@@ -1984,8 +2180,30 @@ var
   Active: array of TMatch;
   Win: TBytes;
   WinBase, WinLen, P, RunEnd, SrcAbs, SinceCompact: QWord;
-  K, A, L, Run, LitPos, LitStart, SrcOff, DstOff: SizeInt;
+  K, A, L, Run, LitPos, LitStart, SrcOff, DstOff, Need: SizeInt;
   M: PMatch;
+
+  { More is about to be allocated.  An array that is resized counts twice:
+    the old one is still there. }
+  procedure Grow(More: QWord);
+  begin
+    if FMemLimit > 0 then
+      CheckMem(FMemBase + QWord(Length(Win)) + QWord(Length(Payload)) +
+        QWord(Length(Pending.Items) + Length(Active)) * SizeOf(TMatch) + More);
+  end;
+
+  { Shrinks into a new array: SetLength would do it in place, and the free
+    part next to it stays taken when the window grows again }
+  procedure ShrinkWin(NewLen: SizeInt);
+  var
+    T: TBytes;
+  begin
+    T := nil;
+    SetLength(T, NewLen);
+    if WinLen > 0 then
+      Move(Win[0], T[0], SizeInt(WinLen));
+    Win := T;
+  end;
 
   procedure CompactWindow;
   var
@@ -2067,8 +2285,9 @@ begin
         QWord(BH.LiteralBytes);
       if PayloadLen > QWord(FDataEnd - Pos) then
         DataError(Format('block %d: payload past end of block area', [I]));
-      if PayloadLen > QWord(High(SizeInt)) then
-        DataError(Format('block %d: payload is too large', [I]));
+      if FMemLimit > 0 then
+        Payload := nil;
+      Grow(PayloadLen);
       SetLength(Payload, MemLen(PayloadLen));
       if PayloadLen > 0 then
         ReadExact(FStream, Payload[0], SizeInt(PayloadLen),
@@ -2086,10 +2305,22 @@ begin
         raise EOsrepError.Create(6, 'original size exceeds max_output');
 
       OsrepStep(1, 1, BlockStart, FHeader.OriginalSize);
+      Need := Pending.Count;
+      if QWord(FHeader.HashSize) + QWord(BH.StatSize) <= PayloadLen then
+        Inc(Need, CountRecords(Payload, FHeader.HashSize,
+          SizeInt(FHeader.HashSize) + SizeInt(BH.StatSize)));
+      if Need > Length(Pending.Items) then
+      begin
+        if Need < Length(Pending.Items) + Length(Pending.Items) div 2 then
+          Need := Length(Pending.Items) + Length(Pending.Items) div 2;
+        Grow(QWord(Need) * SizeOf(TMatch));
+        MemLen(QWord(Need) * SizeOf(TMatch));
+        SetLength(Pending.Items, Need);
+      end;
       ParseStreamRecords(BH, Payload, BlockStart, Pending);
 
       { Grow the window by exactly this block and produce its bytes. }
-      CheckMem(WinLen + QWord(BH.OrigSize) + QWord(Length(Payload)));
+      Grow(WinLen + QWord(BH.OrigSize));
       SetLength(Win, MemLen(WinLen + QWord(BH.OrigSize)));
 
       { Active: the matches that start at or before the position and did not
@@ -2102,6 +2333,7 @@ begin
         P := BlockStart + QWord(K);
         while (Pending.Count > 0) and (Pending.Items[0].Dst <= P) do
         begin
+          Grow((Length(Active) + 1) * SizeOf(TMatch));
           SetLength(Active, Length(Active) + 1);
           HeapPop(Pending, Active[High(Active)]);
         end;
@@ -2190,7 +2422,10 @@ begin
         CompactWindow;
         SinceCompact := 0;
         if QWord(Length(Win)) > WinLen then
-          SetLength(Win, MemLen(WinLen));
+        begin
+          Grow(WinLen);
+          ShrinkWin(MemLen(WinLen));
+        end;
       end;
 
       Inc(FSumOrig, QWord(BH.OrigSize));
@@ -2350,13 +2585,25 @@ var
   Buf: TBytes;
   BH: TBlockHeader;
   Pos: Int64;
+  Sum: QWord;
   I: LongWord;
 begin
   Orig := 0;
+  Sum := 0;
   Patches := 0;
   LoadHeaderFooter;
   if not FIsV7 then
     raise EOsrepError.Create(2, 'not a v7 or v8 stream');
+  if FHasLimits then
+  begin
+    Orig := FMaxOrig;
+    if Orig > FHeader.OriginalSize then
+      Orig := FHeader.OriginalSize;
+    Patches := 2 * Orig + 10;
+    if Patches > FMaxPatch then
+      Patches := FMaxPatch;
+    Exit;
+  end;
   SetLength(Buf, OsrepBlockHeaderSize);
   Pos := FBlocksStart;
   for I := 1 to FHeader.BlockCount do
@@ -2369,12 +2616,19 @@ begin
     BH.OrigSize := GetU32LE(Buf, 4);
     BH.StatSize := GetU32LE(Buf, 8);
     CheckPatchBytes(Int64(I), BH);
+    if QWord(BH.OrigSize) > FHeader.OriginalSize - Sum then
+      DataError(Format('block %d: more data than the original size',
+        [Int64(I)]));
+    Inc(Sum, QWord(BH.OrigSize));
     if QWord(BH.OrigSize) > Orig then
       Orig := QWord(BH.OrigSize);
     if QWord(BH.StatSize) > Patches then
       Patches := QWord(BH.StatSize);
     Inc(Pos, OsrepBlockHeaderSize + Int64(FHeader.HashSize) +
       Int64(BH.LiteralBytes) + Int64(BH.StatSize));
+    if Pos > FDataEnd then
+      DataError(Format('block %d: payload past end of block area',
+        [Int64(I)]));
   end;
 end;
 
@@ -2393,6 +2647,10 @@ begin
   Info.HashId := FHeader.HashId;
   Info.HashSize := FHeader.HashSize;
   Info.Flags := FHeader.Flags;
+  Info.HasLimits := FHasLimits;
+  Info.MaxOrigSize := FMaxOrig;
+  Info.MaxPatchBytes := FMaxPatch;
+  Info.MaxDistance := FMaxDist;
 end;
 
 procedure TArchiveReader.Verify;
@@ -2405,15 +2663,19 @@ end;
 procedure TArchiveReader.CheckMem(Need: QWord);
 begin
   if (FMemLimit > 0) and (Need > FMemLimit) then
-    raise EOsrepError.Create(3, Format('decoding needs %d bytes of memory, ' +
+    raise EOsrepMemLimit.Create(3, Format('decoding needs %d bytes of memory, ' +
       'more than the limit (-M) of %d', [Need, FMemLimit]));
 end;
 
 procedure TArchiveReader.DecodeToStream(OutStream: TStream);
+const
+  MemSmall = 1 shl 18;   { buffers and objects }
 var
-  Body, Dummy: TBytes;
+  Body, Dummy, Meta: TBytes;
   BodyFile: TStream;
   AllLocal: Boolean;
+  Total: QWord;
+  Dup: TDupOutput;
 begin
   LoadHeaderFooter;
   CheckDigestType;
@@ -2422,6 +2684,7 @@ begin
     DecodeV7(OutStream, Dummy);
     Exit;
   end;
+  FMemBase := MemSmall;
   AllLocal := ScanBlockLocality;
   if (FHeader.Flags and 1) = 0 then
   begin
@@ -2432,10 +2695,32 @@ begin
     Exit;
   end;
 
+  if OutStream is TOsrepReadBack then
+  begin
+    { the list three times while it is checked, its lengths and positions }
+    Inc(FMemBase, QWord(FFooter.MetaSize) * 5 + TOsrepReadBack.MemoryUse);
+    CheckMem(FMemBase);
+    ReadMeta(Meta);
+    Total := DupOutputSize;   { it checks the whole list }
+    if (FMaxOutput > 0) and (Total > FMaxOutput) then
+      raise EOsrepError.Create(6, 'dup output exceeds max_output');
+    Dup := TDupOutput.Create(TOsrepReadBack(OutStream), Meta);
+    try
+      if AllLocal then
+        DecodeBlocks(Dup, Dummy)
+      else
+        DecodeStreaming(Dup, Dummy);
+      Dup.Finish;
+    finally
+      Dup.Free;
+    end;
+    Exit;
+  end;
+
   { Large dup bodies are restored from a temporary file, so the body does not
     stay in RAM; a body that cannot be created falls back to memory. }
   BodyFile := nil;
-  if FHeader.OriginalSize > OsrepDupBodyMemoryLimit then
+  if (FHeader.OriginalSize > OsrepDupBodyMemoryLimit) and not FNoTempFiles then
   begin
     try
       { private to this run: a shared name let two runs mix their bodies }

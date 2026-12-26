@@ -1560,10 +1560,9 @@ if [ -x "$XTOOL" ]; then
   head -c 3000000 /dev/urandom > "$NS/2g.r"
   { cat "$NS/2g.r"; } > "$G"; truncate -s 2147483648 "$G"; cat "$NS/2g.r" >> "$G"
   for m in m1 m2 m3:dup; do
-    # un ytool de 32 bits se niega, con error (guardan todo en memoria)
+    # 0.9.9ai: tambien un ytool de 32 bits (OSREP 1.2.0 lee por partes)
     "$XTOOL" precomp -osrep:$m -t2 "$G" "$NS/2g.ytp" > "$NS/2g.log" 2>&1 &&
-      "$XTOOL" decode -t2 "$NS/2g.ytp" - 2>/dev/null | cmp -s - "$G" ||
-      grep -q "32-bit ytool cannot" "$NS/2g.log" || { gok=0; why="$why $m"; }
+      "$XTOOL" decode -t2 "$NS/2g.ytp" - 2>/dev/null | cmp -s - "$G" || { gok=0; why="$why $m"; }
   done
   rm -f "$NS"/2g.*
   if [ $gok = 1 ]; then echo "-- -osrep:m1 y m2 con mas de 2 GiB: ok --"; pass=$((pass+1))

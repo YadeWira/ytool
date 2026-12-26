@@ -18,7 +18,7 @@ unit OsrepLib;
 interface
 
 uses
-  SysUtils, Utils, osrep_cli;
+  SysUtils, Utils, osrep_cli, osrep_format;
 
 const
   // osrep_cli.OsrepVersionText, e.g. "OSREP 0.0.19 (...)"
@@ -53,6 +53,8 @@ end;
 
 initialization
 
+// lack of memory is an error with a message, not the end of the process
+OsrepReserveInstall;
 RegisterInProcess(['osrep', 'osrep.exe', 'osrep64', 'osrep64.exe'], @Run);
 
 end.
