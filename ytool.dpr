@@ -95,6 +95,7 @@ uses
   PrecompPOA in 'precompressor\PrecompPOA.pas',
   PrecompLZMA in 'precompressor\PrecompLZMA.pas',
   PrecompLZIP in 'precompressor\PrecompLZIP.pas',
+  PrecompSurvey in 'precompressor\PrecompSurvey.pas',
   PrecompAnalyze in 'precompressor\PrecompAnalyze.pas',
   PrecompPluginTest in 'precompressor\PrecompPluginTest.pas',
   PrecompOodle in 'precompressor\PrecompOodle.pas',
@@ -130,7 +131,7 @@ const
   CommandAnalyze = 'analyze';
   CommandPluginTest = 'plugin-test';
   CommandInfo = 'info';
-  YTOOL_VERSION = '0.9.9am';
+  YTOOL_VERSION = '0.9.9an';
 
 // 0.9.9d: a mistyped command ("analyce") printed the banner and exited 0
 // with nothing done. Known commands match by prefix, as before.

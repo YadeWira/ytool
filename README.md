@@ -27,12 +27,14 @@ ytool analyze input                              # which options to use for it
 Other commands: `generate` (a database of known streams), `find`, `extract`, `erase` and `replace`
 (files inside a bigger one), `execute` (a program on chunks of a file, in parallel); `ytool` lists them.
 
-**`analyze`** tries each codec on the input (a file or a folder; over 64 MB, 8 pieces from all over it)
+**`analyze`** tries each codec on the input (a file or a folder; over 64 MB it
+reads all of it to see where each kind of data is, and tries the codecs on samples of each kind)
 and compares what is left after the final stage. Then it measures three combinations and checks that each
 decodes back byte for byte: **fast** (the quick codecs and `-l6`), **balanced** (the best codec of each
 kind, `-dd` if it helps, and `-l9` or `-zsp`: the one it recommends) and **max** (all of them, slow ones
-too, `-osrep`, and `-l10` or `-zsp36`). It prints the command, size, time and decode time of each, and
-writes nothing. `-full` measures the whole input instead of pieces.
+too, `-osrep`, and `-l10` or `-zsp36`). It adds `-c` when there are streams or files (WAV, zstd...) longer than the 16 MB `precomp`
+reads at a time, and `-osrep` when there are repeats more than 64 MB apart. It prints the command, size, time and decode time of each, and
+writes nothing. `-full` measures the whole input instead of samples.
 
 Common options: `-m<codecs>` (joined with `+`), `-t#` threads, `-l#` final LZMA2 compression or
 `-zsp#` final zpaq-std compression (or one of its 28 algorithms: `-zsp:ma:zstd:19`), `-chunk<size>`

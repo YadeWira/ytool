@@ -546,7 +546,7 @@ random.seed(5); d = sys.argv[1]; u = open(sys.argv[2], 'rb').read()
 open(d + '/an_big.bin', 'wb').write(random.randbytes(17 * 2**19 + 3) + u + random.randbytes(70 * 2**20))
 PYEOF
     "$XTOOL" analyze -munity -l1 "$WORK/an_big.bin" > "$WORK/an4.log" 2>&1; a4=$?
-    { [ $a4 = 0 ] && grep -q 'where a Unity bundle starts' "$WORK/an4.log" \
+    { [ $a4 = 0 ] && grep -q 'Unity bundles [0-9.]* MB' "$WORK/an4.log" \
       && grep -qE '^  unity +[1-9][0-9]* / ' "$WORK/an4.log"; } || a4=1
     rm -f "$WORK/an_big.bin"
   fi
@@ -557,6 +557,85 @@ PYEOF
   else
     echo "-- *** analyze: carpeta o paquete Unity en la muestra *** --"; sed 's/^/   /' "$WORK/an3.log" "$WORK/an4.log" 2>/dev/null | tail -30; fail=$((fail+1))
   fi
+fi
+# 0.9.9an: analyze busca donde esta cada tipo de dato en toda la entrada. Los
+# 8 trozos fijos de antes se saltaban los streams juntos en un punto, y un
+# stream largo salia cortado (Timberborn: "No codec makes this folder smaller",
+# y preflate le quitaba el 6 %). Seis casos: streams juntos, un
+# stream de 20 MB (que ademas necesita -c mayor que 16mb) y 30 MB repetidos a
+# mas de 64 MB. Los tres son aleatorio salvo eso.
+if [ -x "$XTOOL" ] && [ "${ALLOW_MISSING_CODECS:-0}" != "1" ]; then
+  python3 - "$WORK" <<'PYEOF'
+import random, sys, zlib
+random.seed(7); d = sys.argv[1]; M = 1 << 20; R = random.randbytes
+words = [''.join(random.choice('abcdefghijklmnop') for _ in range(random.randint(3, 9))) for _ in range(3000)]
+text = lambda n: ' '.join(random.choice(words) for _ in range(n)).encode()
+open(d + '/an_clus.bin', 'wb').write(R(9 * M) + b''.join(b'BLOB' + zlib.compress(text(4000), 6) for _ in range(90)) + R(100 * M))
+c = zlib.compress(' '.join(random.choices(words, k=6400000)).encode(), 1)
+assert 17 * M < len(c) < 31 * M, len(c)
+open(d + '/an_long.bin', 'wb').write(R(30 * M) + c + R(60 * M))
+r = R(30 * M)
+open(d + '/an_far.bin', 'wb').write(r + R(66 * M) + r)
+# streams de ~1 MB que cruzan una frontera de 1 MB: cortados, no se cuentan
+o = b''.join(R(6 * M - 300000 + 7919 * i) + zlib.compress(b' '.join(R(1).hex().encode() * 9 for _ in range(270000)), 1) for i in range(12))
+open(d + '/an_cross.bin', 'wb').write(o + R(2 * M))
+open(d + '/an_full.bin', 'wb').write(R(5 * M) + c)
+# WAV de 20 MB, mas que los 16 de precomp, entre 60 MB de ruido
+import array, math, struct
+a = array.array('h', (int(9000 * math.sin(i / 17) + 4000 * math.sin(i / 91.3)) + random.randrange(-40, 40) for i in range(1 << 20))).tobytes() * 10
+open(d + '/an_wav.bin', 'wb').write(R(30 * M) + b'RIFF' + struct.pack('<I', 36 + len(a)) + b'WAVEfmt ' + struct.pack('<IHHIIHH', 16, 1, 2, 44100, 176400, 4, 16) + b'data' + struct.pack('<I', len(a)) + a + R(30 * M))
+PYEOF
+  aok=1; awhy=""
+  for f in clus long far cross full; do
+    { "$XTOOL" analyze -mzlib+lz4 -l1 -t2 "$WORK/an_$f.bin" > "$WORK/an_$f.log" 2>&1; echo $? > "$WORK/an_$f.rc"; } &
+  done
+  { "$XTOOL" analyze -mflac -l1 -t2 "$WORK/an_wav.bin" > "$WORK/an_wav.log" 2>&1; echo $? > "$WORK/an_wav.rc"; } &
+  wait
+  for f in clus long far cross full wav; do
+    [ "$(cat "$WORK/an_$f.rc")" = 0 ] || { aok=0; awhy="$awhy $f-rc"; }
+  done
+  grep -qE 'deflate [0-9.]+ MB, the rest' "$WORK/an_clus.log" && grep -qE '^  zlib +(8[0-9]|90) / ' "$WORK/an_clus.log" \
+    && grep -q 'Recommended: ytool precomp -mzlib' "$WORK/an_clus.log" || { aok=0; awhy="$awhy clus"; }
+  grep -q 'long deflate streams' "$WORK/an_long.log" && grep -q 'Recommended: ytool precomp -mzlib -c32mb' "$WORK/an_long.log" \
+    && grep -q 'decodes back byte for byte' "$WORK/an_long.log" || { aok=0; awhy="$awhy long"; }
+  grep -q 'Recommended: ytool precomp -osrep' "$WORK/an_far.log" && grep -qE '  2[0-9]% of the file repeats' "$WORK/an_far.log" \
+    || { aok=0; awhy="$awhy far"; }
+  # la muestra los tiene enteros: lo estimado es lo real (2% de margen)
+  cr=$("$XTOOL" precomp -mzlib -l1 "$WORK/an_cross.bin" - 2>/dev/null | wc -c)
+  awk -v r="$cr" '/^  zlib /{ for (i = 2; i < NF; i++) if ($(i + 1) == "MB") { e = $i * 1048576; ok = (e > r * 0.98 && e < r * 1.02) } } END { exit !ok }' "$WORK/an_cross.log" \
+    && grep -q 'Recommended: ytool precomp -mzlib' "$WORK/an_cross.log" || { aok=0; awhy="$awhy cross($cr)"; }
+  grep -q 'Recommended: ytool precomp -mflac -c32mb' "$WORK/an_wav.log" || { aok=0; awhy="$awhy wav"; }
+  # sin muestras (64 MB o menos, o -full) tambien hace falta la -c
+  grep -q 'Recommended: ytool precomp -mzlib -c32mb' "$WORK/an_full.log" || { aok=0; awhy="$awhy full"; }
+  if [ $aok = 1 ]; then
+    echo "-- analyze: streams juntos en un punto, uno de 20 MB (-c32mb) y repetidos lejos (-osrep): los ve --"; pass=$((pass+1))
+  else
+    echo "-- *** analyze: no vio lo que hay ($awhy) *** --"; tail -n 12 "$WORK"/an_clus.log "$WORK"/an_long.log "$WORK"/an_far.log "$WORK"/an_cross.log "$WORK"/an_full.log "$WORK"/an_wav.log | sed 's/^/   /'; fail=$((fail+1))
+  fi
+  rm -f "$WORK/an_clus.bin" "$WORK/an_long.bin" "$WORK/an_far.bin" "$WORK/an_cross.bin" "$WORK/an_full.bin" "$WORK/an_wav.bin"
+fi
+# 0.9.9an: -l# no acababa nunca (fast-lzma2 1.2.1, contrib/patch_flzma2.py) si
+# un patron de 2 bytes repetido empezaba justo donde empieza un bloque suyo:
+# con -l1, en 1 MB y luego cada 896 KB, con reinicio cada 4. El patron va en 40
+# fronteras con desfase 0 a 39, para que en alguna caiga justo aunque cambie la
+# cabecera del .ytp (con la 0.9.9am era 20).
+if [ -x "$XTOOL" ]; then
+  python3 - "$WORK/l2rep.bin" <<'PYEOF'
+import random, sys
+random.seed(2); C = 3801088
+pos = [k // 3 * C + (1048576, 1966080, 2883584)[k % 3] - k for k in range(40)]
+x = bytearray(random.randbytes(pos[-1] + (1 << 20)))
+for p in pos: x[p - 1:p + 600] = b' ' + b'1 ' * 300
+open(sys.argv[1], 'wb').write(x)
+PYEOF
+  timeout 120 "$XTOOL" precomp -c64mb -l1 -t2 "$WORK/l2rep.bin" "$WORK/l2rep.ytp" > "$WORK/l2rep.log" 2>&1; lr=$?
+  if [ $lr = 0 ] && "$XTOOL" decode "$WORK/l2rep.ytp" "$WORK/l2rep.out" >> "$WORK/l2rep.log" 2>&1 \
+     && cmp -s "$WORK/l2rep.bin" "$WORK/l2rep.out"; then
+    echo "-- -l1: patron de 2 bytes en la frontera de un bloque: acaba y vuelve igual --"; pass=$((pass+1))
+  else
+    echo "-- *** -l1: patron de 2 bytes en la frontera de un bloque (precomp $lr) *** --"; tail -n 5 "$WORK/l2rep.log" | sed 's/^/   /'; fail=$((fail+1))
+  fi
+  rm -f "$WORK/l2rep.bin" "$WORK/l2rep.ytp" "$WORK/l2rep.out"
 fi
 # 0.9.9p: lz4 que ni el lz4 actual ni el viejo rehacen exacto, con parche:
 # el parche se hacia contra la salida del lz4 viejo y el decode rehacia con el

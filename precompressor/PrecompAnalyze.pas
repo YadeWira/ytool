@@ -17,7 +17,7 @@ interface
 
 uses
   WinArgs, // ParamStr keeps accents and ñ on Windows (0.9.9n)
-  Utils, Cleanup, CliUI, PrecompHelp,
+  Utils, Cleanup, CliUI, PrecompHelp, PrecompSurvey,
   SysUtils, DirUtils, Classes, Process, Math, StrUtils;
 
 procedure PrintHelp;
@@ -60,13 +60,42 @@ end;
 {$ENDIF}
 
 const
-  // Above this, the trials run on samples spread over the file instead of
-  // the whole of it (-full: the whole file or folder).
+  // Above this, the trials run on samples instead of the whole input (-full:
+  // the whole file or folder): one of each kind of data PrecompSurvey finds,
+  // and one of the rest.
   SampleLimit: Int64 = 64 * 1024 * 1024;
-  SampleSlices = 8;
+  SampleOf: array [TDataKind] of Int64 = (32 * CellSize, 32 * CellSize,
+    24 * CellSize, 12 * CellSize, 16 * CellSize, 48 * CellSize,
+    12 * CellSize);
+  // a codec's run on a sample is stopped after this, if it also takes this
+  // many times what no codec takes
+  // a deflate stream longer than this is not tried on samples
+  LongestTried: Int64 = 1024 * CellSize;
+  SlowSeconds = 30;
+  SlowTimes = 4;
   DefaultLevel = 3;
 
 type
+  // a trial's run on one of the samples
+  TPart = record
+    OutPath: String;
+    Proc: TProcess;
+    Log: AnsiString;
+    Started, Done, Ok, TooSlow, NotTried: Boolean;
+    StartTime: TDateTime;
+    Seconds: Double;
+    OutSize: Int64;
+    Processed, Found: Integer;
+  end;
+
+  TSample = record
+    Path: String;
+    Mixed: Boolean;            // of a whole input: any kind may be in it
+    Seen: TDataKinds;          // what starts in it
+    Unknown: Boolean;          // or it may have data with no signature
+    Size, Stands: Int64;       // its bytes, and those of the input it is for
+  end;
+
   TTrial = record
     Name: String;              // what the report calls it
     Method: String;            // -m value, '' for none
@@ -75,20 +104,26 @@ type
     OwnFinal: Boolean;         // Extra has its final stage (-zsp..), not -l#
     Restored: Boolean;         // its .ytp decoded back to the input
     DecodeSeconds: Double;
-    OutPath: String;
-    Proc: TProcess;
+    Parts: TArray<TPart>;      // one for each of Samples
     Log: AnsiString;
-    Started, Done, Ok: Boolean;
-    StartTime: TDateTime;
+    Done, Ok, TooSlow: Boolean;
     Seconds: Double;
-    OutSize: Int64;
-    Processed, Found: Integer;
+    OutSize: Int64;            // on the whole input: each part's, by what
+    Processed, Found: Integer; // its sample stands for
   end;
 
   TTrials = TArray<TTrial>;
 
 var
-  SelfExe, WorkDir, InputFile, LevelArg, ThreadsArg: String;
+  SelfExe, WorkDir, LevelArg, ThreadsArg: String;
+  // -c# for streams longer than precomp's 16 MB at a time, which it would not
+  // find; '' if none is
+  ChunkArg: String;
+  Samples: TArray<TSample>;
+  // of a sampled input, the bytes no sample stands for: counted as they are
+  Untried: Int64;
+  // -m given: what it names is tried on every sample
+  Asked: Boolean;
 
 function HasFlag(const Flags: TArray<String>; const Name: String): Boolean;
 var
@@ -132,129 +167,83 @@ begin
   end;
 end;
 
-// Where a container starts whose streams are found from a table in it
-// (0.9.9n): a piece of the sample starts there, or its codec gets no table
-// and finds nothing. TUNIC.tar (1.65 GB): none of the 8 pieces held the
-// start of its Unity bundle, and analyze said "no streams for: unity",
-// where -munity takes 85 MB off the whole game.
-const
-  AnchorSigs: array [0 .. 0] of AnsiString = ('UnityFS'#0);
-  AnchorNames: array [0 .. 0] of String = ('Unity bundle');
-  AnchorPieces = 4;
-  AnchorPiece = 8 * 1024 * 1024;
-  SigMax = 8;
-
+// The pieces of each kind of data into a file of their own, in one pass from
+// start to end (a folder's stream cannot seek; a file's can).
+procedure WriteSamples(Src: TStream; Size: Int64; Seeks: Boolean;
+  const Pieces: array of TPieces; const Names: array of String);
 var
-  AnchorsFound: Integer;
-  AnchorKinds: String;
-
-// The input as one file: SampleSlices pieces spread over it, start and end
-// included, written one after another (streams anywhere in it get a chance,
-// where the first 64 MB alone, in 0.9.9b, only showed the start of an
-// archive), and up to AnchorPieces more where a container of AnchorSigs
-// starts; or, with Total = Size, all of it. A folder (0.9.9n) is read as
-// precomp reads it, each file's name and size before its data, and the
-// pieces are taken over all of that: the trials see what precomp would.
-// One pass, from start to end: a folder's stream cannot seek.
-function MakeSample(Src: TStream; Size, Total: Int64): String;
-const
-  N = 1 shl 20;
-var
-  OutF: TFileStream;
+  Next: array of Integer;
+  Outs: array of TFileStream;
   Buf: TBytes;
-  Slice, Abs, CopyTo, Stop: Int64;
-  Starts: array [0 .. SampleSlices - 1] of Int64;
-  NextStart, I, J, K, R, O: Integer;
-  Hit: Boolean;
+  At, Stop, From: Int64;
+  Q: TPiece;
+  I, R: Integer;
 begin
-  Result := WorkDir + 'sample.bin';
-  AnchorsFound := 0;
-  AnchorKinds := '';
-  OutF := TFileStream.Create(Result, fmCreate);
+  SetLength(Next, Length(Pieces));
+  SetLength(Outs, Length(Pieces));
+  SetLength(Buf, 1 shl 20);
   try
-    if Total >= Size then
+    for I := 0 to High(Pieces) do
+      Outs[I] := TFileStream.Create(Names[I], fmCreate);
+    At := 0;
+    while True do
     begin
-      CopyBytes(Src, OutF, Size);
-      exit;
-    end;
-    Slice := Total div SampleSlices;
-    for I := 0 to SampleSlices - 1 do
-      Starts[I] := (Size - Slice) * I div (SampleSlices - 1);
-    NextStart := 0;
-    // bytes before Abs are read; a piece is copied up to CopyTo. The last
-    // SigMax - 1 bytes of a buffer are kept at the start of the next one,
-    // so a signature across two reads is found.
-    SetLength(Buf, N + SigMax);
-    Abs := 0;
-    CopyTo := 0;
-    K := 0;
-    while Abs < Size do
-    begin
-      R := Src.Read(Buf[K], Min(Int64(N), Size - Abs));
-      if R <= 0 then
-        raise EReadError.Create('analyze: the input ended before its size');
-      // Buf[0 .. K + R - 1] holds bytes Abs - K .. Abs + R - 1
-      O := 0;
-      while O < R do
+      // up to where the pieces that hold At change
+      Stop := Size;
+      From := Size;
+      for I := 0 to High(Pieces) do
       begin
-        // where this buffer's next decision is: a planned piece, or a
-        // signature (searched from here on)
-        Stop := Abs + R;
-        if (NextStart < SampleSlices) and (Starts[NextStart] < Stop) then
-          Stop := Max(Starts[NextStart], Abs + O);
-        if CopyTo > Abs + O then
+        while (Next[I] < Length(Pieces[I])) and
+          (Pieces[I][Next[I]].Stop <= At) do
+          Inc(Next[I]);
+        if Next[I] < Length(Pieces[I]) then
         begin
-          J := Min(Int64(R - O), CopyTo - (Abs + O));
-          OutF.WriteBuffer(Buf[K + O], J);
-          Inc(O, J);
-          continue;
+          Q := Pieces[I][Next[I]];
+          From := Min(From, Max(Q.Start, At));
+          Stop := Min(Stop, IfThen(Q.Start > At, Q.Start, Q.Stop));
         end;
-        if (NextStart < SampleSlices) and (Starts[NextStart] <= Abs + O) then
-        begin
-          CopyTo := Max(CopyTo, Starts[NextStart] + Slice);
-          Inc(NextStart);
-          continue;
-        end;
-        // a signature in Buf from the kept bytes on, before Stop
-        Hit := False;
-        if AnchorsFound < AnchorPieces then
-          for I := K + O - IfThen(O = 0, K, 0) to K + (Stop - Abs) - 1 do
-          begin
-            for J := Low(AnchorSigs) to High(AnchorSigs) do
-              if (I + Length(AnchorSigs[J]) <= K + R) and
-                CompareMem(@Buf[I], @AnchorSigs[J][1], Length(AnchorSigs[J]))
-              then
-              begin
-                Hit := True;
-                Inc(AnchorsFound);
-                if Pos(AnchorNames[J], AnchorKinds) = 0 then
-                  AnchorKinds := AnchorKinds + IfThen(AnchorKinds <> '',
-                    ', ', '') + AnchorNames[J];
-                // the piece starts at the signature: one in the bytes kept
-                // from the last read is written now, one further on is
-                // reached by skipping to it
-                if I < K + O then
-                  OutF.WriteBuffer(Buf[I], K + O - I)
-                else
-                  O := I - K;
-                CopyTo := Max(CopyTo, (Abs - K + I) + AnchorPiece);
-                break;
-              end;
-            if Hit then
-              break;
-          end;
-        if not Hit then
-          O := Stop - Abs;
       end;
-      Inc(Abs, R);
-      // keep the end of what was read for the next search
-      J := Min(SigMax - 1, K + R);
-      Move(Buf[K + R - J], Buf[0], J);
-      K := J;
+      if From >= Size then
+        break;
+      if (From > At) and Seeks then
+      begin
+        Src.Seek(From - At, soCurrent);
+        At := From;
+        continue;
+      end;
+      while At < Stop do
+      begin
+        R := Src.Read(Buf[0], Min(Int64(Length(Buf)), Stop - At));
+        if R <= 0 then
+          raise EReadError.Create('analyze: the input ended before its size');
+        for I := 0 to High(Pieces) do
+          if (Next[I] < Length(Pieces[I])) and
+            (Pieces[I][Next[I]].Start <= At) then
+            Outs[I].WriteBuffer(Buf[0], R);
+        Inc(At, R);
+      end;
     end;
   finally
-    OutF.Free;
+    for I := 0 to High(Outs) do
+      Outs[I].Free;
   end;
+end;
+
+procedure AddSample(const Path: String; Stands: Int64; Mixed: Boolean = True;
+  Seen: TDataKinds = []; Unknown: Boolean = True);
+var
+  S: TSample;
+begin
+  S.Path := Path;
+  S.Size := FileSize(Path);
+  S.Stands := Stands;
+  S.Mixed := Mixed;
+  S.Seen := Seen;
+  S.Unknown := Unknown;
+  if S.Size > 0 then
+    Insert(S, Samples, Length(Samples))
+  else
+    Inc(Untried, Stands);
 end;
 
 function SameContent(const A, B: String): Boolean;
@@ -313,7 +302,34 @@ begin
   Result.Extra := Extra;
 end;
 
-procedure Drain(var T: TTrial);
+// Whether a codec of this group can find something in the sample. Trying each
+// codec on each sample took minutes, mostly to find nothing. A group with a
+// signature needs it there, the others need data nothing else explains; one
+// not named here (a plugin) is tried on all.
+function Suits(const Group: String; const S: TSample): Boolean;
+begin
+  if S.Mixed or Asked or (Group = '') then
+    exit(True);
+  if Group = 'unity' then
+    Result := dkUnity in S.Seen
+  else if (Group = 'fsb') or (Group = 'flacfile') then
+    Result := dkAudio in S.Seen
+  else if (Group = 'zstd') or (Group = 'lz4f') or (Group = 'lzip') then
+    Result := dkOther in S.Seen
+  else if Group = 'jpeg' then
+    Result := dkImage in S.Seen
+  else if Group = 'deflate' then
+    Result := S.Unknown or (S.Seen * [dkDeflate, dkImage] <> [])
+  else if (Group = 'wav') or (Group = 'mpa') then
+    Result := S.Unknown or (dkAudio in S.Seen)
+  else if (Group = 'lz4') or (Group = 'lzo') or (Group = 'lzma') or
+    (Group = 'oodle') then
+    Result := S.Unknown
+  else
+    Result := True;
+end;
+
+procedure Drain(var T: TPart);
 var
   Buf: array [0 .. 65535] of AnsiChar;
   Chunk: AnsiString;
@@ -330,38 +346,41 @@ begin
   end;
 end;
 
-procedure StartTrial(var T: TTrial; Index: Integer);
+procedure StartPart(const T: TTrial; var Q: TPart; Index, Sample: Integer);
 var
   I: Integer;
 begin
-  T.OutPath := WorkDir + 'trial' + Index.ToString + '.ytp';
-  T.Proc := TProcess.Create(nil);
-  T.Proc.Executable := SelfExe;
-  T.Proc.Parameters.Add('precomp');
+  Q.OutPath := WorkDir + 'trial' + Index.ToString + '_' + Sample.ToString +
+    '.ytp';
+  Q.Proc := TProcess.Create(nil);
+  Q.Proc.Executable := SelfExe;
+  Q.Proc.Parameters.Add('precomp');
   if T.Method <> '' then
-    T.Proc.Parameters.Add('-m' + T.Method);
+    Q.Proc.Parameters.Add('-m' + T.Method);
   for I := Low(T.Extra) to High(T.Extra) do
-    T.Proc.Parameters.Add(T.Extra[I]);
+    Q.Proc.Parameters.Add(T.Extra[I]);
   if not T.OwnFinal then
-    T.Proc.Parameters.Add(LevelArg);
-  T.Proc.Parameters.Add(ThreadsArg);
-  T.Proc.Parameters.Add(InputFile);
-  T.Proc.Parameters.Add(T.OutPath);
+    Q.Proc.Parameters.Add(LevelArg);
+  if ChunkArg <> '' then
+    Q.Proc.Parameters.Add(ChunkArg);
+  Q.Proc.Parameters.Add(ThreadsArg);
+  Q.Proc.Parameters.Add(Samples[Sample].Path);
+  Q.Proc.Parameters.Add(Q.OutPath);
   // One pipe for both: precomp's summary goes to whichever it likes.
-  T.Proc.Options := [poUsePipes, poStderrToOutPut];
-  T.StartTime := Now;
-  {$IFDEF UNIX}StartProcess(T.Proc){$ELSE}T.Proc.Execute{$ENDIF};
-  T.Started := True;
+  Q.Proc.Options := [poUsePipes, poStderrToOutPut];
+  Q.StartTime := Now;
+  {$IFDEF UNIX}StartProcess(Q.Proc){$ELSE}Q.Proc.Execute{$ENDIF};
+  Q.Started := True;
 end;
 
-procedure FinishTrial(var T: TTrial);
+procedure FinishPart(var T: TPart);
 var
   P: Integer;
   S: String;
 begin
   Drain(T);
   T.Seconds := (Now - T.StartTime) * 86400;
-  T.Ok := (T.Proc.ExitStatus = 0) and FileExists(T.OutPath);
+  T.Ok := (T.Proc.ExitStatus = 0) and not T.TooSlow and FileExists(T.OutPath);
   // "Streams: 200 / 200 (32.95%)": processed / found
   P := Pos('Streams: ', T.Log);
   if P > 0 then
@@ -378,48 +397,117 @@ begin
   T.Done := True;
 end;
 
-// Runs every trial, Jobs at a time.
-procedure RunTrials(var T: TTrials; Jobs: Integer; const What: String);
+// All its parts are done: the trial is their sum, each size by the part of
+// the input its sample stands for. A part not tried is as with no codec
+// (Base).
+procedure FinishTrial(var T: TTrial; const Base: TTrial);
 var
-  I, Running, DoneCount: Integer;
+  I: Integer;
+  Size: Double;
+begin
+  Size := 0;
+  T.Ok := True;
+  for I := 0 to High(T.Parts) do
+    with T.Parts[I] do
+    begin
+      if NotTried then
+      begin
+        OutSize := Base.Parts[I].OutSize;
+        Seconds := Base.Parts[I].Seconds;
+      end
+      else if not Ok then
+      begin
+        T.Ok := False;
+        T.TooSlow := T.TooSlow or TooSlow;
+        T.Log := Log;
+      end;
+      Size := Size + OutSize * (Samples[I].Stands / Samples[I].Size);
+      T.Seconds := T.Seconds + Seconds;
+      Inc(T.Processed, Processed);
+      Inc(T.Found, Found);
+    end;
+  T.OutSize := Round(Size) + Untried;
+end;
+
+// Runs every trial on every sample, Jobs processes at a time.
+// Codecs: they are the codecs one by one, T[0] with none.
+procedure RunTrials(var T: TTrials; Jobs: Integer; Codecs: Boolean;
+  const What: String);
+var
+  I, J, Running, DoneCount, Left: Integer;
   Busy: Boolean;
 begin
-  DoneCount := 0;
   for I := Low(T) to High(T) do
-    if T[I].Done then
-      Inc(DoneCount);
+  begin
+    SetLength(T[I].Parts, Length(Samples));
+    for J := 0 to High(Samples) do
+      if Codecs and not Suits(T[I].Group, Samples[J]) then
+      begin
+        T[I].Parts[J].Started := True;
+        T[I].Parts[J].Done := True;
+        T[I].Parts[J].NotTried := True;
+      end;
+  end;
+  DoneCount := 0;
+  Running := 0;
   while DoneCount < Length(T) do
   begin
     Busy := False;
-    Running := 0;
     for I := Low(T) to High(T) do
-      if T[I].Started and not T[I].Done then
-        Inc(Running);
-    for I := Low(T) to High(T) do
-      if (Running < Jobs) and not T[I].Started then
-      begin
-        StartTrial(T[I], I);
-        Inc(Running);
-        Busy := True;
-      end;
-    for I := Low(T) to High(T) do
-      if T[I].Started and not T[I].Done then
-      begin
-        Drain(T[I]);
-        if not T[I].Proc.Running then
+      for J := 0 to High(Samples) do
+        if (Running < Jobs) and not T[I].Parts[J].Started then
         begin
-          FinishTrial(T[I]);
-          Inc(DoneCount);
+          StartPart(T[I], T[I].Parts[J], I, J);
+          Inc(Running);
           Busy := True;
         end;
+    for I := Low(T) to High(T) do
+    begin
+      if T[I].Done then
+        continue;
+      Left := Length(Samples);
+      for J := 0 to High(Samples) do
+        with T[I].Parts[J] do
+        begin
+          if Started and not Done then
+          begin
+            Drain(T[I].Parts[J]);
+            if not Proc.Running then
+            begin
+              // ended by a cancel: it did not fail (ends here if there is one)
+              if Proc.ExitStatus <> 0 then
+                CleanupWaitIfCancelled;
+              FinishPart(T[I].Parts[J]);
+              Dec(Running);
+              Busy := True;
+            end
+            else if Codecs and not Asked and (I > 0) and not TooSlow and
+              T[0].Parts[J].Done and ((Now - StartTime) * 86400 > Max(
+              SlowSeconds, SlowTimes * T[0].Parts[J].Seconds)) then
+            begin
+              TooSlow := True;
+              Proc.Terminate(1);
+            end;
+          end;
+          if Done then
+            Dec(Left);
+        end;
+      if Left = 0 then
+      begin
+        T[I].Done := True;
+        Inc(DoneCount);
       end;
+    end;
     if UIIsTTY then
       UIStatus(Format('%s: %d of %d', [What, DoneCount, Length(T)]));
     if not Busy then
       Sleep(10);
   end;
+  CleanupWaitIfCancelled;
   if UIIsTTY then
     UIStatusClear;
+  for I := Low(T) to High(T) do
+    FinishTrial(T[I], T[0]);
 end;
 
 function Pct(Size, Base: Int64): String;
@@ -473,12 +561,12 @@ procedure Combine(const Trials: TTrials; const Idx, Alt: array of Integer;
   out X: TArray<String>);
 var
   I, J, K: Integer;
-  Parts: TStringList;
+  Joined: TStringList;
   P: TArray<String>;
 begin
   M := '';
   X := nil;
-  Parts := TStringList.Create;
+  Joined := TStringList.Create;
   try
     for I := Low(Idx) to High(Idx) do
     begin
@@ -490,21 +578,24 @@ begin
         K := Alt[I];
       with Trials[K] do
       begin
-        if IsSlow(Trials[K], Base) and (Mode < 2) then
+        // (one that gains 5% or more was left out of balanced too, until
+        // 0.9.9an: zlib at -29% beside zeros, which pack in no time)
+        if IsSlow(Trials[K], Base) and ((Mode = 0) or (Mode = 1) and
+          (Base.OutSize - OutSize < Base.OutSize div 20)) then
           continue;
         P := Method.Split(['+']);
         for J := Low(P) to High(P) do
-          if Parts.IndexOf(P[J]) < 0 then
-            Parts.Add(P[J]);
+          if Joined.IndexOf(P[J]) < 0 then
+            Joined.Add(P[J]);
         for J := Low(Extra) to High(Extra) do
           if IndexStr(Extra[J], X) < 0 then
             Insert(Extra[J], X, Length(X));
       end;
     end;
-    for I := 0 to Parts.Count - 1 do
-      M := M + IfThen(M <> '', '+', '') + Parts[I];
+    for I := 0 to Joined.Count - 1 do
+      M := M + IfThen(M <> '', '+', '') + Joined[I];
   finally
-    Parts.Free;
+    Joined.Free;
   end;
 end;
 
@@ -516,6 +607,8 @@ begin
   Result := 'ytool precomp';
   if T.Method <> '' then
     Result := Result + ' -m' + T.Method;
+  if ChunkArg <> '' then
+    Result := Result + ' ' + ChunkArg;
   for I := Low(T.Extra) to High(T.Extra) do
     Result := Result + ' ' + T.Extra[I];
   if not T.OwnFinal then
@@ -523,48 +616,51 @@ begin
   Result := Result + ' input output';
 end;
 
-// The size and time on the whole input, from the samples', rounded.
+// The time on the whole input, from the samples', rounded.
 function Estimate(const T: TTrial; RealSize, InSize: Int64): String;
 var
-  F: Double;
   Secs: Int64;
 begin
-  F := RealSize / Max(InSize, 1);
-  Secs := Round(T.Seconds * F);
+  Secs := Round(T.Seconds * (RealSize / Max(InSize, 1)));
   if Secs < 120 then
     Result := Format('%d s', [Max(Secs, 1)])
   else if Secs < 7200 then
     Result := Format('%d min', [Round(Secs / 60)])
   else
     Result := Format('%.1f h', [Secs / 3600]);
-  Result := Format('on all of it, about %s and %s with %s', [UISize(Round(
-    T.OutSize * F)), Result, ThreadsArg]);
+  Result := Format('on all of it, about %s with %s', [Result, ThreadsArg]);
 end;
 
-// T's .ytp decodes to the trial input, byte for byte.
-function Decodes(const Ytp: String; Index: Integer; out Seconds: Double)
+// T's .ytp decode to their samples, byte for byte.
+function Decodes(const T: TTrial; Index: Integer; out Seconds: Double)
   : Boolean;
 var
   Restored: String;
   T0: TDateTime;
+  I: Integer;
 begin
-  T0 := Now;
-  Restored := WorkDir + 'restored' + Index.ToString + '.bin';
-  with TProcess.Create(nil) do
-    try
-      Executable := SelfExe;
-      Parameters.Add('decode');
-      Parameters.Add(ThreadsArg);
-      Parameters.Add(Ytp);
-      Parameters.Add(Restored);
-      Options := [poWaitOnExit, poNoConsole];
-      Execute;
-    finally
-      Free;
-    end;
-  Seconds := (Now - T0) * 86400;
-  Result := SameContent(InputFile, Restored);
-  DeleteFile(Restored);
+  Result := True;
+  Seconds := 0;
+  for I := 0 to High(Samples) do
+  begin
+    T0 := Now;
+    Restored := WorkDir + 'restored' + Index.ToString + '.bin';
+    with TProcess.Create(nil) do
+      try
+        Executable := SelfExe;
+        Parameters.Add('decode');
+        Parameters.Add(ThreadsArg);
+        Parameters.Add(T.Parts[I].OutPath);
+        Parameters.Add(Restored);
+        Options := [poWaitOnExit, poNoConsole];
+        Execute;
+      finally
+        Free;
+      end;
+    Seconds := Seconds + (Now - T0) * 86400;
+    Result := SameContent(Samples[I].Path, Restored) and Result;
+    DeleteFile(Restored);
+  end;
 end;
 
 // Of the trials whose name starts with Prefix, the smallest; a later one
@@ -605,16 +701,18 @@ end;
 
 procedure RunAnalyze(const InputPath: String; const Flags: TArray<String>);
 var
+  Whole: TPieces;
+  Far: Double;
+  FarNote, About: String; // sizes on the whole input, worked out from the samples
   Codecs: TArray<TCodecInfo>;
   Only: TStringList;
   Trials, Final: TTrials;
   Base: TTrial;
-  Groups, Hints, Skipped, Silent, Unrebuilt: TStringList;
+  Groups, Hints, Skipped, Silent, Unrebuilt, Unknown: TStringList;
   RealSize, InSize, FreeRoom, Need: Int64;
   I, J, Jobs, Threads, Level: Integer;
   Sampled, Verbose, IsFolder: Boolean;
   Folder: TDirInputStream;
-  Src: TFileStream;
   FolderFiles: Integer;
   S, M, FastFinal: String;
   BalFinals, MaxFinals: TArray<String>;
@@ -623,7 +721,162 @@ var
   Gain: Int64;
   Bal, Main, Fst, Mx: Integer;
   AllRestored: Boolean;
+
+  // precomp finds a stream only if it fits in what it reads at a time
+  procedure SetChunk(Longest: Int64);
+  var
+    Chunk: Integer;
+  begin
+    Chunk := 16;
+    while (Int64(Chunk) * CellSize < Longest) and (Chunk < 512) do
+      Chunk := Chunk * 2;
+    // precomp holds that for each thread, and one more: half the memory at
+    // most with its -t50p; a 32-bit one has 1 GB for them, here with -t#
+    while (Chunk > 32) and (Int64(CPUCores div 2 + 1) * Chunk * CellSize >
+      GetTotalSystemMemory div 2) do
+      Chunk := Chunk div 2;
+{$IFDEF CPU32}
+    while (Chunk > 16) and ((StrToIntDef(Copy(ThreadsArg, 3, 9), CPUCores) +
+      1) * Chunk > 1024) do
+      Chunk := Chunk div 2;
+{$ENDIF}
+    if Chunk > 16 then
+    begin
+      ChunkArg := '-c' + Chunk.ToString + 'mb';
+      WriteLine(UIDim(Format('  a stream or file is %s long: %s, or precomp ' +
+        '(16 MB at a time) does not find it', [UISize(Longest), ChunkArg])));
+    end;
+  end;
+
+  // An input tried whole: only its longest stream is looked for.
+  procedure LookForLong;
+  var
+    Survey: TSurvey;
+    Input: TStream;
+  begin
+    if (Length(Samples) <> 1) or (Samples[0].Size <= LongStream) then
+      exit;
+    Survey := nil;
+    Input := TInputFile.Create(Samples[0].Path, fmOpenRead or fmShareDenyNone);
+    try
+      Survey := TSurvey.Create(Input, Samples[0].Size);
+      SetChunk(Survey.Longest);
+    finally
+      Survey.Free;
+      Input.Free;
+    end;
+  end;
+
+  // 0.9.9an: what is where, then a sample of each kind and one of the rest.
+  // The input is read twice; the second time only the pieces, if it seeks.
+  procedure TakeSamples;
+  var
+    Survey: TSurvey;
+    Input: TStream;
+    K: TDataKind;
+    Taken: array of TKindSample;
+    Pieces: array of TPieces;
+    Names: array of String;
+    Kinds, Rest: String;
+    N: Integer;
+    Size, MostLong: Int64;
+
+    procedure Open;
+    begin
+      if IsFolder then
+      begin
+        if not Assigned(Folder) then
+          Folder := TDirInputStream.Create(InputPath);
+        if Folder.TotalSize <> RealSize then
+          raise EReadError.Create('analyze: the folder changed meanwhile');
+        Input := Folder;
+      end
+      else
+        Input := TInputFile.Create(InputPath, fmOpenRead or fmShareDenyNone);
+    end;
+
+    procedure Close;
+    begin
+      FreeAndNil(Input);
+      Folder := nil;
+    end;
+
+  begin
+    Survey := nil;
+    Input := nil;
+    if UIIsTTY then
+      UIStatus('Looking for the kinds of data in it');
+    try
+      Open;
+      Survey := TSurvey.Create(Input, RealSize);
+      Close;
+      Far := Survey.FarRepeats;
+      // a stream has to be whole: over 192 MB, only with plenty of room for
+      // its trials, each of which may be a few times as large
+      MostLong := 4 * SampleOf[dkLong];
+      Size := FreeBytes(WorkDir) div 16;
+      MostLong := EnsureRange(Size, MostLong, LongestTried);
+      Kinds := '';
+      Rest := '';
+      N := 0;
+      for K := Low(TDataKind) to High(TDataKind) do
+      begin
+        SetLength(Taken, N + 1);
+        Taken[N] := Survey.Sample(K, SampleOf[K], MostLong);
+        if Taken[N].Stands = 0 then
+          continue;
+        SetLength(Pieces, N + 1);
+        SetLength(Names, N + 1);
+        Pieces[N] := Taken[N].Pieces;
+        Names[N] := WorkDir + 'sample' + N.ToString + '.bin';
+        if K = dkRest then
+          Rest := KindNames[K] + ' ' + UISize(Taken[N].Stands)
+        else
+          Kinds := Kinds + KindNames[K] + ' ' + UISize(Taken[N].Stands) +
+            ', ';
+        Inc(N);
+      end;
+      if Rest = '' then
+        SetLength(Kinds, Length(Kinds) - 2);
+      Open;
+      WriteSamples(Input, RealSize, not IsFolder, Pieces, Names);
+      Close;
+      for N := 0 to High(Names) do
+        AddSample(Names[N], Taken[N].Stands, False, Taken[N].Seen,
+          Taken[N].Unknown);
+      if UIIsTTY then
+        UIStatusClear;
+      WriteLine(UIDim('  where each kind of data is: ' + Kinds + Rest));
+      SetChunk(Survey.Longest);
+    finally
+      if UIIsTTY then
+        UIStatusClear;
+      if Assigned(Input) then
+        Close;
+      Survey.Free;
+    end;
+    Size := 0;
+    for N := 0 to High(Samples) do
+      Inc(Size, Samples[N].Size);
+    if Samples = nil then
+      raise Exception.CreateFmt('its streams are over %s, too long to try ' +
+        'on samples: analyze -full (precomp needs %s for them)',
+        [UISize(MostLong), ChunkArg]);
+    WriteLine(UIDim(Format('  tried on samples of each (%s in all), counted ' +
+      'by what they stand for; -full: the whole %s, slower', [UISize(Size),
+      IfThen(IsFolder, 'folder', 'file')])));
+    if Untried > 0 then
+      WriteLine(UIYellow('  not tried: ') + Format('%s in streams ' +
+        'over %s, counted as they are; -full tries them', [UISize(Untried),
+        UISize(MostLong)]));
+  end;
+
 begin
+  Samples := nil;
+  ChunkArg := '';
+  Untried := 0;
+  Asked := FlagValue(Flags, '-m') <> '';
+  Far := 0;
   // 0.9.9n: a folder too ("analyze takes one file" in 0.9.9k to 0.9.9m)
   IsFolder := DirectoryExists(InputPath);
   if not(IsFolder or FileExists(InputPath)) then
@@ -674,6 +927,7 @@ begin
   Skipped := TStringList.Create;
   Silent := TStringList.Create;
   Unrebuilt := TStringList.Create;
+  Unknown := TStringList.Create;
   // 0.9.9k: in Cleanup's list (a cancel deletes it), in the system's
   // temporary folder as before
   WorkDir := IncludeTrailingPathDelimiter(GetTempDir) + 'ytool_' +
@@ -706,11 +960,6 @@ begin
     else
       WriteLine(UIBold('analyze') + ' ' + ExtractFileName(InputPath) + ' (' +
         UISize(RealSize) + ')');
-    if Sampled then
-      WriteLine(UIDim(Format('  %d pieces of %s from all over the ' +
-        IfThen(IsFolder, 'folder', 'file') + ' (-full: the whole ' +
-        IfThen(IsFolder, 'folder', 'file') + ', slower)', [SampleSlices,
-        UISize(SampleLimit div SampleSlices)])));
     // 0.9.9p: -full on a large input fills the temporary folder (the
     // folder's copy, and each trial's output, which a codec can make a few
     // times larger): where that is RAM (/tmp on Linux), the machine's
@@ -735,30 +984,26 @@ begin
       if (not Sampled) and (RealSize > SampleLimit) then
         WriteLine(UIDim(Format('  copying the folder into one file to try ' +
           'the codecs on (%s in %s)', [UISize(RealSize), GetTempDir])));
-      InputFile := MakeSample(Folder, RealSize, IfThen(Sampled, SampleLimit,
-        RealSize));
-      InSize := FileSize(InputFile);
-      FreeAndNil(Folder);
-    end
-    else if Sampled then
-    begin
-      Src := TInputFile.Create(InputPath, fmOpenRead or fmShareDenyNone);
-      try
-        InputFile := MakeSample(Src, RealSize, SampleLimit);
-      finally
-        Src.Free;
+      if not Sampled then
+      begin
+        Whole := nil;
+        SetLength(Whole, 1);
+        Whole[0].Stop := RealSize;
+        WriteSamples(Folder, RealSize, False, [Whole], [WorkDir +
+          'sample.bin']);
+        AddSample(WorkDir + 'sample.bin', RealSize);
       end;
-      InSize := FileSize(InputFile);
     end
+    else if not Sampled then
+      AddSample(ExpandFileName(InputPath), RealSize);
+    if Sampled then
+      TakeSamples
     else
-    begin
-      InputFile := ExpandFileName(InputPath);
-      InSize := RealSize;
-    end;
-
-    if AnchorsFound > 0 then
-      WriteLine(UIDim(Format('  and %d more where a %s starts (its table ' +
-        'is in it)', [AnchorsFound, AnchorKinds])));
+      LookForLong;
+    About := IfThen(Sampled, 'about ', '');
+    InSize := 0;
+    for I := 0 to High(Samples) do
+      Inc(InSize, Samples[I].Size);
     WriteLine(UIDim(Format('  each codec alone, then compressed with %s; ' +
       'compared with no codec at all', [LevelArg])));
     WriteLine('');
@@ -786,14 +1031,14 @@ begin
           Length(Trials));
       Trials[High(Trials)].Group := Codecs[I].Group;
     end;
-    RunTrials(Trials, Jobs, 'Trying codecs');
+    RunTrials(Trials, Jobs, True, 'Trying codecs');
 
     Base := Trials[0];
     if not Base.Ok then
       raise Exception.Create('precomp failed on this ' + IfThen(IsFolder, 'folder',
         'file') + ':' + sLineBreak +
         Trim(String(Base.Log)));
-    Row(UIBold('codec'), UIBold('streams'), UIBold('size'), UIBold('vs none'),
+    Row(UIBold('codec'), UIBold('streams'), UIBold(About + 'size'), UIBold('vs none'),
       UIBold('time'));
     Row('(no codec)', '', UISize(Base.OutSize), '', Format('%.1f s',
       [Base.Seconds]));
@@ -805,7 +1050,9 @@ begin
       begin
         if not Ok then
         begin
-          Row(Name, UIRed('failed'), '', '', '');
+          Unknown.Add(Name);
+          Row(Name, IfThen(TooSlow, UIYellow('too slow'), UIRed('failed')), '',
+            '', '');
           continue;
         end;
         if Found = 0 then
@@ -855,20 +1102,44 @@ begin
       WriteLine(UIDim('  found, none rebuilt: ' + StringReplace(
         Trim(Unrebuilt.Text), sLineBreak, ', ', [rfReplaceAll])));
     if (Silent.Count > 0) and not Verbose then
-      WriteLine(UIDim('  no streams for: ' + StringReplace(Trim(Silent.Text),
+      WriteLine(UIDim('  no streams' + IfThen(Sampled, ' in the samples', '') +
+        ' for: ' + StringReplace(Trim(Silent.Text),
         sLineBreak, ' ', [rfReplaceAll])));
     if Skipped.Count > 0 then
       WriteLine(UIDim('  not tried, library not found next to ytool: ' +
         StringReplace(Trim(Skipped.Text), sLineBreak, ' ', [rfReplaceAll])));
     WriteLine('');
 
+    // 0.9.9an: the samples cannot show it, the pass over all of it does
+    FarNote := '';
+    if Far >= 0.02 then
+      FarNote := Format('%.0f%% of the %s repeats data more than %s back: ' +
+        '-osrep takes it out before the final compressor (not counted here)',
+        [Far * 100, IfThen(IsFolder, 'folder', 'file'), UISize(FarFrom)]);
+
     if Groups.Count = 0 then
     begin
-      WriteLine('No codec makes this ' + IfThen(IsFolder, 'folder', 'file') +
-        ' smaller after ' + LevelArg +
-        ': precomp would only add work.');
+      // one that failed or was too slow is not known to be of no use
+      WriteLine(IfThen(Unknown.Count = 0, 'No codec', 'None of the codecs ' +
+        'that ended') + ' makes this ' + IfThen(IsFolder, 'folder', 'file') +
+        ' smaller after ' + LevelArg + IfThen((FarNote = '') and
+        (Unknown.Count = 0), ': precomp would only add work.', '.'));
+      if Sampled and (Unknown.Count = 0) then
+        WriteLine(UIDim('  (in the samples; -full tries them on all of it)'));
+      if Unknown.Count > 0 then
+        WriteLine(UIYellow('  not known: ') + StringReplace(Trim(Unknown.Text),
+          sLineBreak, ' ', [rfReplaceAll]) + IfThen(Asked, ' (failed)',
+          ' (failed or too slow; analyze -m' + Unknown[0] + ' waits for it)'));
       for I := 0 to Hints.Count - 1 do
         WriteLine(UIYellow('  hint: ') + Hints[I]);
+      if FarNote <> '' then
+      begin
+        // not measured: said so
+        WriteLine('');
+        WriteLine(UIBold('Recommended: ') + UICyan('ytool precomp -osrep ' +
+          LevelArg + ' input output'));
+        WriteLine('  ' + FarNote);
+      end;
       exit;
     end;
 
@@ -916,9 +1187,20 @@ begin
     end;
     // balanced: each final stage, without and with -dd
     Combine(Trials, BestIdx, FastIdx, Base, 1, M, X);
+    // slow ones that gain under 5% are all there is: better than none
+    if M = '' then
+      Combine(Trials, BestIdx, FastIdx, Base, 2, M, X);
     if M <> '' then
       for S in BalFinals do
       begin
+        // with much repeated far back, -osrep, tried to decode as the rest
+        if FarNote <> '' then
+        begin
+          Insert(NewTrial('balanced', M, X + ['-osrep', S]), Final,
+            Length(Final));
+          Final[High(Final)].OwnFinal := True;
+          continue;
+        end;
         Insert(NewTrial('balanced', M, X + [S]), Final, Length(Final));
         Final[High(Final)].OwnFinal := True;
         Insert(NewTrial('balanced -dd', M, X + ['-dd', S]), Final,
@@ -933,7 +1215,7 @@ begin
       Final[High(Final)].OwnFinal := True;
     end;
     // the most of them at once: each its share of the CPUs
-    RunTrials(Final, Min(Length(Final), Max(Jobs, 2)),
+    RunTrials(Final, Min(Length(Final), Max(Jobs, 2)), False,
       'Trying the combinations');
     // balanced: -dd only if it saves 0.1% or more; fast: the codecs only
     // if they save 0.1% or more
@@ -946,7 +1228,7 @@ begin
       with Final[I] do
         if Ok and Kept(Final[I], I, Bal, Fst, Mx) then
         begin
-          Restored := Decodes(OutPath, I, DecodeSeconds);
+          Restored := Decodes(Final[I], I, DecodeSeconds);
           AllRestored := AllRestored and Restored;
         end;
     WriteLine('');
@@ -961,8 +1243,8 @@ begin
       raise Exception.Create('precomp failed on every combination: ' +
         Trim(String(Final[0].Log)));
     WriteLine(UIBold('Recommended: ') + UICyan(Command(Final[Main])));
-    WriteLine(Format('  %s instead of %s with no codec and %s (%s), %.1f s, ' +
-      'decodes in %.1f s%s', [UISize(Final[Main].OutSize), UISize(Base.OutSize),
+    WriteLine(Format('  ' + About + '%s instead of %s with no codec and %s ' +
+      '(%s), %.1f s, decodes in %.1f s%s', [UISize(Final[Main].OutSize), UISize(Base.OutSize),
       LevelArg, Pct(Final[Main].OutSize, Base.OutSize), Final[Main].Seconds,
       Final[Main].DecodeSeconds, IfThen(Sampled, ' on the samples', '')]));
     if Sampled then
@@ -982,7 +1264,7 @@ begin
         if Command(Final[I]) = Command(Final[Main]) then
           continue;
         WriteLine('  ' + UIPad(Trim(Name), 10) + UICyan(Command(Final[I])));
-        WriteLine(Format('  %s%s (%s), %.1f s, decodes in %.1f s%s',
+        WriteLine(Format('  %s' + About + '%s (%s), %.1f s, decodes in %.1f s%s',
           [UIPad('', 10), UISize(OutSize), Pct(OutSize, Base.OutSize), Seconds,
           DecodeSeconds, IfThen(Sampled, ' on the samples', '')]));
         if Sampled then
@@ -1003,6 +1285,8 @@ begin
     if Sampled then
       WriteLine(UIDim('  repeated data far apart (what -dd and -osrep find) ' +
         'shows little in samples: on the whole input they can do better'));
+    if FarNote <> '' then
+      WriteLine(UIYellow('  hint: ') + FarNote);
     if AllRestored then
       WriteLine(UIGreen('  checked: each one decodes back byte for byte'))
     else
@@ -1016,11 +1300,11 @@ begin
       WriteLine(UIYellow('  hint: ') + Hints[I]);
   finally
     for I := Low(Trials) to High(Trials) do
-      if Assigned(Trials[I].Proc) then
-        Trials[I].Proc.Free;
+      for J := 0 to High(Trials[I].Parts) do
+        Trials[I].Parts[J].Proc.Free;
     for I := Low(Final) to High(Final) do
-      if Assigned(Final[I].Proc) then
-        Final[I].Proc.Free;
+      for J := 0 to High(Final[I].Parts) do
+        Final[I].Parts[J].Proc.Free;
     Folder.Free;
     RemoveWorkDir;
     Only.Free;
@@ -1029,6 +1313,7 @@ begin
     Skipped.Free;
     Silent.Free;
     Unrebuilt.Free;
+    Unknown.Free;
   end;
 end;
 
@@ -1049,7 +1334,8 @@ begin
   WriteLine('    max       all of them, slow ones too (fsb), -osrep, and -l10 or');
   WriteLine('              -zsp36, the smaller');
   WriteLine('  -mpng is tried as precomp needs it: -mpng+preflate -d1.');
-  WriteLine('  Writes nothing. Over 64 MB: 8 pieces from all over the input.');
+  WriteLine('  Writes nothing. Over 64 MB: it reads all of the input to see where each');
+  WriteLine('  kind of data is, and tries the codecs on samples of each kind.');
   WriteLine('  A folder is tried as precomp reads it: all its files, one after');
   WriteLine('  another.');
   HelpSection('Examples');

@@ -240,7 +240,10 @@ FLZMA2_REF="99ae5d53cf7191366b79e32458986b8ad766fec8"   # fast-lzma2-v1.2.1
 build_flzma2() {
   local outdir="$1" tag="$2" cc="$3" nm="$4" objcopy="$5" ld="$6" asm="$7"; shift 7
   pin_repo https://github.com/YadeWira/ultra-fast-lzma2 "$CSRC/ultra-fast-lzma2" "$FLZMA2_REF" || return 1
-  local src="$CSRC/ultra-fast-lzma2/fast-lzma2" tmp; tmp="$(mktemp -d)"
+  local src tmp; tmp="$(mktemp -d)"
+  # a copy, with the fix of an endless loop (0.9.9an)
+  src="$tmp/src"; cp -r "$CSRC/ultra-fast-lzma2/fast-lzma2" "$src" || return 1
+  python3 "$(dirname "${BASH_SOURCE[0]}")/patch_flzma2.py" "$src" || { rm -rf "$tmp"; return 1; }
   local opt="" f objs=()
   case "$asm" in
     sysv) "$cc" -c -DMS_x64_CALL=0 "$src/lzma_dec_x86_64.S" -o "$tmp/lzma_dec_x86_64.o" || return 1

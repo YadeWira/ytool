@@ -2510,6 +2510,8 @@ begin
       Codecs[J].Box.Checked := False;
     DedupSeg.ItemIndex := 0;
     FinalSeg.ItemIndex := 0;
+    ScanBlock.Text := '';
+    Depth.Value := 0;
     for I := 0 to W.Count - 1 do
     begin
       if Copy(W[I], 1, 2) = '-m' then
@@ -2550,7 +2552,23 @@ begin
       begin
         FinalSeg.ItemIndex := 1;
         FlLevel.Value := StrToIntDef(Copy(W[I], 3, 2), 5);
-      end;
+      end
+      else if Copy(W[I], 1, 4) = '-zsp' then
+      begin
+        // -zsp, or -zsp<level><block> as -zsp36
+        FinalSeg.ItemIndex := 2;
+        ZsMode.ItemIndex := 0;
+        ZsLevel.Value := 2;
+        ZsBlock.Value := -1;
+        if (Length(W[I]) > 4) and (W[I][5] in ['1' .. '5']) then
+          ZsLevel.Value := Ord(W[I][5]) - Ord('0');
+        if Length(W[I]) > 5 then
+          ZsBlock.Value := StrToIntDef(Copy(W[I], 6, 2), ZsBlock.Value);
+      end
+      else if (Copy(W[I], 1, 2) = '-c') and (Length(W[I]) > 2) and (W[I][3] in ['0' .. '9']) then
+        ScanBlock.Text := Copy(W[I], 3, MaxInt)
+      else if (Length(W[I]) = 3) and (Copy(W[I], 1, 2) = '-d') and (W[I][3] in ['0' .. '9']) then
+        Depth.Value := Ord(W[I][3]) - Ord('0');
     end;
   finally
     FUpdating := False;
