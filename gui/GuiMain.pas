@@ -75,7 +75,7 @@ type
     ThreadsAuto: TYCheck;
     Threads, Depth, Priority: TYNum;
     ScanBlock, Prefetch, DecBlock, PatchDiff, Rule, XDir, XFail, CfgEd, Extra: TEdit;
-    SkipVerify, Optimise, PatchAll, Verbose: TYCheck;
+    Optimise, PatchAll, Verbose: TYCheck;
     // Unpack
     UnIn, UnOut: TEdit;
     UnThreadsAuto, UnVerbose: TYCheck;
@@ -1000,7 +1000,6 @@ begin
   Flow.ChildSizing.ControlsPerLine := 2;
   Flow.ChildSizing.HorizontalSpacing := 16;
   Flow.ChildSizing.VerticalSpacing := RowGap;
-  SkipVerify := NewCheck(Flow, L(sSkipVerify), 's');
   Optimise := NewCheck(Flow, L(sOptimise), 'o');
   PatchAll := NewCheck(Flow, L(sPatchAll), 'pa');
   Verbose := NewCheck(Flow, L(sVerbose), 'v');
@@ -1818,7 +1817,6 @@ begin
             W.Free;
           end;
         end;
-        if SkipVerify.Checked then Result.Add('-s');
         if Optimise.Checked then Result.Add('-o');
         if PatchAll.Checked then Result.Add('-pa');
         if Verbose.Checked then Result.Add('-v');

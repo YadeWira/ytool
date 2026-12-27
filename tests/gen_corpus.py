@@ -219,6 +219,74 @@ def _lz4f_compress_with(path, data, level, block_size_id, content_checksum):
     return out.raw[:n]
 
 
+def make_fsb_ima():
+    """An FMOD FSB5 bank of IMA ADPCM (mode 7) for -mfsb (0.9.9ao): mono,
+    stereo, and one of 6 channels, which ytool leaves as it is. 2 streams."""
+    steps = [7]
+    while len(steps) < 89:
+        steps.append(min(32767, steps[-1] + max(1, steps[-1] // 10)))
+    adj = [-1, -1, -1, -1, 2, 4, 6, 8]
+
+    def blocks(ch, n, f0):
+        st = [[0, 0] for _ in range(ch)]
+        t, body = 0, b''
+        for _ in range(n):
+            head, nib = b'', []
+            for c in range(ch):
+                head += struct.pack('<hBB', st[c][0], st[c][1], 0)
+                out = []
+                for k in range(64):
+                    x = (t + k) * f0 * (c + 1) % 200
+                    want = (x if x < 100 else 200 - x) * 160 - 8000
+                    step = steps[st[c][1]]
+                    d = want - st[c][0]
+                    q = min(7, abs(d) * 4 // step)
+                    diff = step // 8 + sum(step >> s for s, m in ((0, 4), (1, 2), (2, 1)) if q & m)
+                    st[c][0] = max(-32768, min(32767, st[c][0] + (-diff if d < 0 else diff)))
+                    st[c][1] = max(0, min(88, st[c][1] + adj[q]))
+                    out.append(q | (8 if d < 0 else 0))
+                nib.append(bytes(out[i] | out[i + 1] << 4 for i in range(0, 64, 2)))
+            body += head + b''.join(nib[c][i:i + 4] for i in range(0, 32, 4) for c in range(ch))
+            t += 64
+        return body + b'\0' * (-len(body) % 32)
+
+    shdr, data = b'', b''
+    for ch, n, f0 in ((1, 600, 3), (2, 500, 5), (6, 20, 7)):
+        shdr += struct.pack('<Q', (8 << 1) | ({1: 0, 2: 1, 6: 2}[ch] << 5) |
+                            ((len(data) // 32) << 7) | ((n * 64) << 34))
+        data += blocks(ch, n, f0)
+    return (rng_bytes(300, SEED ^ 0xADC) + b'FSB5' +
+            struct.pack('<6I', 1, 3, len(shdr), 0, len(data), 7) + b'\0' * 32 +
+            shdr + data + rng_bytes(99, SEED ^ 0xADD))
+
+
+def make_ogg_files():
+    """Whole Ogg files for -mpoa (0.9.9ao), from ffmpeg: Vorbis, Opus, two
+    glued together, one cut in the middle of a page, one with a page whose CRC
+    is wrong (up to it, a stream), and signatures with no page. 6 streams. None
+    without ffmpeg, libvorbis and libopus."""
+    def ogg(codec, seed, secs):
+        cmd = ['ffmpeg', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
+               '-i', 'anoisesrc=color=pink:amplitude=0.3:seed=%d:sample_rate=48000' % seed,
+               '-t', str(secs), '-ac', '2', '-c:a', codec, '-fflags', '+bitexact',
+               '-flags:a', '+bitexact', '-f', 'ogg', '-']
+        try:
+            return subprocess.run(cmd, capture_output=True, check=True).stdout
+        except (OSError, subprocess.CalledProcessError):
+            return None
+
+    f = [ogg('libvorbis', 1, 3), ogg('libopus', 2, 3), ogg('libvorbis', 3, 2),
+         ogg('libopus', 4, 2), ogg('libvorbis', 5, 4), ogg('libvorbis', 6, 4)]
+    if None in f:
+        return None
+    f[4] = f[4][:len(f[4]) * 3 // 4]
+    bad = bytearray(f[5])
+    bad[len(bad) * 3 // 4] ^= 1
+    n = lambda k: rng_bytes(800 + k, SEED ^ (0x0660 + k))
+    return (n(0) + f[0] + n(1) + f[1] + n(2) + f[2] + f[3] + n(3) + f[4] +
+            n(4) + bytes(bad) + n(5) + b'OggS' + n(6) + b'OggS\x00\x02' + n(7) + b'OggS')
+
+
 def make_flac_files():
     """Whole .flac files for -mpoa (0.9.9y), from ffmpeg's encoder, between
     other bytes: 16-bit stereo, 24-bit mono, 8-bit-deep blocks of 5 channels,
@@ -742,6 +810,15 @@ def main():
     else:
         print('aviso: no hay ffmpeg, se omite 81_flac_files.bin'
               ' (sin cobertura de -mpoa)', file=sys.stderr)
+
+    write(d, '83_fsb_ima.bin', make_fsb_ima())
+
+    og = make_ogg_files()
+    if og is not None:
+        write(d, '82_ogg_files.bin', og)
+    else:
+        print('aviso: no hay ffmpeg con libvorbis y libopus, se omite 82_ogg_files.bin'
+              ' (sin cobertura de -mpoa con Ogg)', file=sys.stderr)
 
     zf = make_zstd_frames(SEED)
     if zf is not None:

@@ -6,7 +6,7 @@ unit POADLL;
 // the sounds of FMOD's FSB5 banks. Each call runs in one thread (its check
 // in a second one if asked, since POA 0.6.1) and keeps its own model (up to
 // about 90 MB), so ytool's threads may call it at once.
-// The full build carries POA 0.7.1's library inside (EmbeddedLib, resource
+// The full build carries POA 0.8.0's library inside (EmbeddedLib, resource
 // YPOA, contrib/build-embedded.sh), loaded the first time a sound needs it;
 // ytool-plugins loads it from next to ytool (libpoa.so, poa.dll).
 
@@ -40,6 +40,14 @@ var
   poa_decompress: function(in_: Pointer; in_size: NativeUInt; out_: PPointer;
     out_size: PNativeUInt; max_size: NativeUInt; threads: Integer)
     : Integer cdecl;
+  // one IMA ADPCM sound of an FSB5 bank (mode 7), for -mfsb (0.9.9ao; POA
+  // 0.8.0: nil in an older library, which only ytool-plugins can load)
+  poa_ima_compress: function(channels: Integer; data: Pointer;
+    size: NativeUInt; out_: PPointer; out_size: PNativeUInt; threads: Integer)
+    : Integer cdecl;
+  poa_ima_decompress: function(in_: Pointer; in_size: NativeUInt;
+    data: PPointer; size: PNativeUInt; max_size: NativeUInt; threads: Integer)
+    : Integer cdecl;
   poa_free: procedure(p: Pointer)cdecl;
 
   // the library is there (in the full build: inside, not loaded yet)
@@ -65,6 +73,8 @@ begin
   @poa_vorbis_decompress := L.GetProcAddr('poa_vorbis_decompress');
   @poa_compress := L.GetProcAddr('poa_compress');
   @poa_decompress := L.GetProcAddr('poa_decompress');
+  @poa_ima_compress := L.GetProcAddr('poa_ima_compress');
+  @poa_ima_decompress := L.GetProcAddr('poa_ima_decompress');
   @poa_free := L.GetProcAddr('poa_free');
   Bound := Assigned(poa_vorbis_compress) and
     Assigned(poa_vorbis_decompress) and Assigned(poa_compress) and

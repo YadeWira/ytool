@@ -13,6 +13,10 @@ uses
 var
   Codec: TPrecompressor;
 
+const
+  // 0.9.9r: the sounds of FMOD's FSB5 banks, through POA
+  FSB_CODEC = 7;
+
 implementation
 
 const
@@ -33,8 +37,6 @@ const
   BRUNSLI_CODEC = 2;
   WAVPACK_CODEC = 5;
   PJA_CODEC = 6;
-  // 0.9.9r: the Vorbis sounds of FMOD's FSB5 banks, through POA
-  FSB_CODEC = 7;
   // 0.9.9s: the PNG family (PNG, APNG, MNG, JNG), whole files, through PPA
   PPA_CODEC = 3;
   // 0.9.9v: MPEG audio (MP1, MP2, MP3, with their tags), through PMPA
@@ -856,7 +858,7 @@ begin
 end;
 
 // -mfsb (0.9.9r): FMOD's FSB5 banks (inside .bank files and alone), Vorbis
-// only (mode 15). Each sound is its Vorbis packets, each after its size
+// (mode 15) and, since 0.9.9ao, IMA ADPCM (mode 7: at the end). For Vorbis, each sound is its Vorbis packets, each after its size
 // (u16), then zeros up to the next sound; its setup header is not there,
 // only its CRC32, which POA knows from libvorbis. Each sound is a stream of
 // its own (ytool runs streams in parallel; a 361 MB bank of music in one
@@ -875,6 +877,14 @@ const
   FSB_RATES: array [0 .. 10] of Cardinal = (4000, 8000, 11000, 11025, 16000,
     22050, 24000, 32000, 44100, 48000, 96000);
   FSB_MODE_VORBIS = 15;
+  // 0.9.9ao: IMA ADPCM, of one or two channels. The sound goes to POA as it
+  // is in the bank, zeros after it too, and the stream is what POA gives. Its
+  // rate in the option is 0, which no Vorbis sound has, and its resource 0; an
+  // older ytool stops with an error at it.
+  FSB_MODE_IMA = 7;
+  // POA sets up 16 MB for each call: a shorter sound takes 17 ms to save a few
+  // hundred bytes, and banks may have thousands
+  FSB_IMA_MIN = 2048;
 
 // 0.9.9s: the length of a PNG, APNG or JNG (to IEND) or MNG (to MEND: an MNG
 // has an IEND in each of its images) at B, by walking its chunks: 4 bytes of
@@ -1098,7 +1108,8 @@ begin
   NTS := PCardinal(Input + Pos + 16)^;
   DS := PCardinal(Input + Pos + 20)^;
   Mode := PCardinal(Input + Pos + 24)^;
-  if (Ver > 1) or (Mode <> FSB_MODE_VORBIS) or (NS = 0) or (NS > 1000000) or
+  if (Ver > 1) or ((Mode <> FSB_MODE_VORBIS) and (Mode <>
+    FSB_MODE_IMA)) or (NS = 0) or (NS > 1000000) or
     (Int64(SHS) < Int64(NS) * 8) or (SHS > 64 shl 20) or (NTS > 64 shl 20)
   then
     exit;
@@ -1110,6 +1121,11 @@ begin
   if QEnd > SizeEx then
     exit;
   Data0 := QEnd + NTS;
+  // the first sound is at 0 and has a rate: a false header stops here, before
+  // room for up to a million sounds
+  V := PUInt64(Input + Hdr)^;
+  if ((V shr 7) and $7FFFFFF <> 0) or ((V shr 1) and 15 > High(FSB_RATES)) then
+    exit;
   SetLength(Snd, NS);
   Q := Hdr;
   for I := 0 to NS - 1 do
@@ -1171,8 +1187,17 @@ begin
     else
       Next := DS;
     Len := Next - Snd[I].Off;
-    if not Snd[I].HasCrc or (Len < 16) or (Len > Integer.MaxValue div 2) or
-      not InRange(Snd[I].Ch, 1, 255) or not InRange(Snd[I].Rate, 1, $FFFFF) then
+    if (Len < 16) or (Len > Integer.MaxValue div 2) then
+      continue;
+    if Mode = FSB_MODE_IMA then
+    begin
+      if (Len < FSB_IMA_MIN) or not InRange(Snd[I].Ch, 1, 2) then
+        continue;
+      Snd[I].Rate := 0;
+      Snd[I].Crc := 0;
+    end
+    else if not Snd[I].HasCrc or not InRange(Snd[I].Ch, 1, 255) or
+      not InRange(Snd[I].Rate, 1, $FFFFF) then
       continue;
     FillChar(SI, SizeOf(SI), 0);
     SI.Position := Data0 + Snd[I].Off;
@@ -1751,7 +1776,26 @@ begin
           end;
       end;
     FSB_CODEC:
-      if POADLL.Bind and
+      if GetBits(StreamInfo^.Option, 11, 20) = 0 then
+      begin
+        // IMA ADPCM: POA decodes its result and compares it before POA_OK
+        PjaOut := nil;
+        PjaSize := 0;
+        if POADLL.Bind and Assigned(poa_ima_compress) and
+          (poa_ima_compress(GetBits(StreamInfo^.Option, 3, 8), OldInput,
+          StreamInfo^.OldSize, @PjaOut, @PjaSize, 1) = POA_OK) then
+          try
+            if PjaSize < NativeUInt(StreamInfo^.NewSize) then
+            begin
+              Move(PjaOut^, NewInput^, PjaSize);
+              StreamInfo^.NewSize := PjaSize;
+              Result := True;
+            end;
+          finally
+            poa_free(PjaOut);
+          end;
+      end
+      else if POADLL.Bind and
         FsbPackets(OldInput, StreamInfo^.OldSize, FSizes, FPackets, TailAt) then
       begin
         // POA checks its .poa before it gives it: decoded back, the same
@@ -1942,8 +1986,33 @@ begin
       end;
     FSB_CODEC:
       begin
-        // [u32 size of the .poa][the .poa][the bytes after the packets]
         Res := 0;
+        if GetBits(StreamInfo.Option, 11, 20) = 0 then
+        begin
+          // IMA ADPCM. max_size: the sound's size; POA also checks its hash
+          if not POADLL.Bind or (StreamInfo.NewSize <= 0) or
+            (StreamInfo.OldSize <= 0) then
+            exit;
+          if not Assigned(poa_ima_decompress) then
+            raise Exception.Create('the .ytp has IMA ADPCM sounds: decode it ' +
+              'with POA 0.8.0 or later (' + POA_LIB + ')');
+          PjaOut := nil;
+          PjaSize := 0;
+          if LibRestored('POA', poa_ima_decompress(Input, StreamInfo.NewSize,
+            @PjaOut, @PjaSize, StreamInfo.OldSize, 1)) then
+            try
+              Result := PjaSize = NativeUInt(StreamInfo.OldSize);
+              if Result then
+                Output(Instance, PjaOut, PjaSize);
+            finally
+              poa_free(PjaOut);
+            end;
+          Res := PjaSize;
+          Funcs^.LogRestore(MediaCodecs[X], PChar(Params), StreamInfo.NewSize,
+            Res, -1, Result);
+          exit;
+        end;
+        // [u32 size of the .poa][the .poa][the bytes after the packets]
         if StreamInfo.NewSize < 4 then
           exit;
         PoaLen := PCardinal(Input)^;

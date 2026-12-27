@@ -26,6 +26,11 @@ const
   LZO1X_999 = 999;
   LZO2A_999 = 999;
   LZO1C_999 = 999;
+  // 0.9.9ao: LZO1X's fast compressors, past the 999's levels 1..9 in the
+  // option's level bits: 10.. = this list, whose numbers are the variant
+  LZO1X_FAST: array [0 .. 3] of Integer = (1, 15, 11, 12);
+  LZO1X_FASTLEVEL = 10;
+  LZO1X_AHEAD = 1024; // how far a better start is looked for
 
 var
   SOList: array of array [0 .. CODEC_COUNT - 1] of TSOList;
@@ -53,6 +58,66 @@ type
 
 var
   LZOSB: array of Byte = [$11, $00, $00];
+
+// LZO1X as LZO's lzo1x_1, _1_15, _1_11, _1_12 (Level 10..13) or lzo1x_999
+// with that level (1..9); 0 if it failed or there is no such compressor (a
+// user's own library, -lzo, may lack some).
+function LZO1XCompress(Input: Pointer; Size: NativeUInt; Buffer, Work: Pointer;
+  Level: Integer): NativeUInt;
+var
+  Res: Integer;
+begin
+  Result := Size;
+  Res := -1;
+  case Level of
+    1 .. 9:
+      if Assigned(lzo1x_999_compress_level) then
+        Res := lzo1x_999_compress_level(Input, Size, Buffer, @Result, Work, nil,
+          0, nil, Level);
+    10:
+      if Assigned(lzo1x_1_compress) then
+        Res := lzo1x_1_compress(Input, Size, Buffer, @Result, Work);
+    11:
+      if Assigned(lzo1x_1_15_compress) then
+        Res := lzo1x_1_15_compress(Input, Size, Buffer, @Result, Work);
+    12:
+      if Assigned(lzo1x_1_11_compress) then
+        Res := lzo1x_1_11_compress(Input, Size, Buffer, @Result, Work);
+    13:
+      if Assigned(lzo1x_1_12_compress) then
+        Res := lzo1x_1_12_compress(Input, Size, Buffer, @Result, Work);
+  end;
+  if Res <> 0 then
+    Result := 0;
+end;
+
+// the variant (999, or 1, 11, 12, 15) of a level of the search
+function LZO1XVariantOf(Level: Integer): Integer;
+begin
+  if Level >= LZO1X_FASTLEVEL then
+    Result := LZO1X_FAST[Level - LZO1X_FASTLEVEL]
+  else
+    Result := LZO1X_999;
+end;
+
+// v1, v11, v12, v15: its level in the search; 0 for any other
+function LZO1XFastLevel(const V: String): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := Low(LZO1X_FAST) to High(LZO1X_FAST) do
+    if V = LZO1X_FAST[I].ToString then
+      Result := LZO1X_FASTLEVEL + I;
+end;
+
+function LZO1XParams(Level: Integer): String;
+begin
+  if Level >= LZO1X_FASTLEVEL then
+    Result := 'v' + LZO1XVariantOf(Level).ToString
+  else
+    Result := 'l' + Level.ToString + ':v' + LZO1X_999.ToString;
+end;
 
 function GetLZO1XSI(InBuff: Pointer; InSize: Integer; OutBuff: Pointer;
   OutSize: Integer; StreamInfo: PLZOSI; var Mark: TLZOMark): Boolean;
@@ -87,7 +152,9 @@ var
 
 begin
   Result := False;
-  if PWord(InBuff)^ = 0 then
+  // zeros: data, not a stream (two: one that starts with 273 literals or more)
+  if (InSize <= MinSize) or ((PWord(InBuff)^ = 0) and
+    (PByte(InBuff)[2] = 0)) then
     exit;
   // a stream ends at a mark past MinSize: with none left there is nothing to
   // decode
@@ -126,6 +193,75 @@ begin
   end;;
 end;
 
+// Does a stream of the compressors of levels First..Last start at P? They go
+// forward and never look back at what they wrote, so the first bytes unpacked,
+// packed again, give the first bytes of the stream; all but the end, where the
+// cut changes the last matches. Three quarters of them have to be the same: a
+// long run of literals inside a stream can pass for a start, and its own bytes
+// alone are more than a few. Work: LPROBE_WORK bytes.
+const
+  LPROBE_OUT = 4096;
+  LPROBE_BACK = LPROBE_OUT * 2; // where the packed bytes go
+  LPROBE_WORK = LPROBE_BACK * 2 + 524288; // lzo1x_999 takes the most
+  LPROBE_SAME = 24;
+
+function LZO1XStart(P: PByte; Size: NativeInt; Work: PByte;
+  First, Last: Integer): Boolean;
+var
+  I, Res: Integer;
+  N, C, S, Need: NativeUInt;
+begin
+  Result := False;
+  N := LPROBE_OUT;
+  Res := lzo1x_decompress_safe(P, Min(Size, LPROBE_BACK), Work, @N);
+  // whole (-8: with more bytes after it), or cut by the room given to it (-5)
+  // or the bytes (-4)
+  if (Res <> 0) and (Res <> -8) and (Res <> -5) and (Res <> -4) then
+    exit;
+  if (N < 256) or (N > LPROBE_OUT) then
+    exit;
+  for I := First to Last do
+  begin
+    C := LZO1XCompress(Work, N, Work + LPROBE_BACK, Work + LPROBE_BACK * 2, I);
+    // a whole one no smaller than what it holds: only literals, which any
+    // place inside a stream may look like
+    if (C < LPROBE_SAME + 8) or (((Res = 0) or (Res = -8)) and (C >= N)) then
+      continue;
+    Need := Max(LPROBE_SAME, C - C div 4);
+    if NativeUInt(Size) < Need then
+      continue;
+    S := 0;
+    while (S < Need) and (P[S] = Work[LPROBE_BACK + S]) do
+      Inc(S);
+    if S = Need then
+      exit(True);
+  end;
+end;
+
+function LZO1XFastStart(P: PByte; Size: NativeInt; Work: PByte): Boolean;
+begin
+  Result := LZO1XStart(P, Size, Work, LZO1X_FASTLEVEL,
+    LZO1X_FASTLEVEL + High(LZO1X_FAST));
+end;
+
+// Can the 273 literals or more of a start with two zeros be at P? Not if they
+// repeat a few bytes: the compressor would have written a match (a plain
+// colour, 00 00 41 00 00 41...)
+function LZO1XLiterals(P: PByte): Boolean;
+var
+  D, I: Integer;
+begin
+  for D := 1 to 16 do
+  begin
+    I := 0;
+    while (I < 32) and (P[3 + I] = P[3 + I + D]) do
+      Inc(I);
+    if I = 32 then
+      exit(False);
+  end;
+  Result := True;
+end;
+
 function LZOInit(Command: PChar; Count: Integer; Funcs: PPrecompFuncs): Boolean;
 var
   I: Integer;
@@ -153,8 +289,14 @@ begin
     if (CompareText(S, LZOCodecs[LZO1X_CODEC]) = 0) and LZODLL.DLLLoaded then
     begin
       CodecEnabled[LZO1X_CODEC] := True;
-      if Funcs^.GetParam(Command, X, 'v') = '999' then
-        LZO1XVariant := 999;
+      // v999: that family only (levels 1..9); v1, v11, v12, v15: only that one
+      S := Funcs^.GetParam(Command, X, 'v');
+      if (S = '999') or (LZO1XFastLevel(S) > 0) then
+        for I := Low(SOList) to High(SOList) do
+          if S = '999' then
+            SOList[I][LZO1X_CODEC].Update([1, 2, 3, 4, 5, 6, 7, 8, 9], True)
+          else
+            SOList[I][LZO1X_CODEC].Update([LZO1XFastLevel(S)], True);
       if Funcs^.GetParam(Command, X, 'l') <> '' then
         for I := Low(SOList) to High(SOList) do
           SOList[I][LZO1X_CODEC].Update
@@ -188,6 +330,9 @@ begin
       WrkMem[X] := nil;
   end;
   SetLength(Options, 0);
+  // the fast ones first: they are the common ones, and cost a tenth
+  for I := LZO1X_FASTLEVEL to LZO1X_FASTLEVEL + High(LZO1X_FAST) do
+    Insert(I, Options, Length(Options));
   for I := 1 to 9 do
     Insert(I, Options, Length(Options));
   for X := Low(SOList) to High(SOList) do
@@ -233,9 +378,12 @@ begin
       SetBits(Option^, LZO1X_CODEC, 0, 3);
       SetBits(Option^, LZO1XVariant, 7, 12);
       if Funcs^.GetParam(Command, I, 'l') <> '' then
-        SetBits(Option^, StrToInt(Funcs^.GetParam(Command, I, 'l')), 3, 4);
-      if Funcs^.GetParam(Command, I, 'v') = '999' then
-        SetBits(Option^, 999, 7, 12);
+        SetBits(Option^, StrToInt(Funcs^.GetParam(Command, I, 'l')), 3, 4)
+      else if LZO1XFastLevel(Funcs^.GetParam(Command, I, 'v')) > 0 then
+      begin
+        SetBits(Option^, LZO1XFastLevel(Funcs^.GetParam(Command, I, 'v')), 3, 4);
+        SetBits(Option^, StrToInt(Funcs^.GetParam(Command, I, 'v')), 7, 12);
+      end;
       Result := True;
     end
     else if (CompareText(S, LZOCodecs[LZO2A_CODEC]) = 0) and LZODLL.DLLLoaded
@@ -271,33 +419,90 @@ var
   LZOSI: TLZOSI;
   SI: _StrInfo1;
   Mark: TLZOMark;
+  Work: Pointer;
+  Ahead, Found, Misses: NativeInt;
 begin
   if BoolArray(CodecEnabled, False) then
     exit;
-  Buffer := Funcs^.Allocator(Instance, LMaxSize);
-  Pos := 0;
-  Mark.Valid := False;
-  while Pos < Size do
-  begin
-    if GetLZO1XSI(Input + Pos, SizeEx - Pos, Buffer, LMaxSize, @LZOSI, Mark)
-    then
+  Work := nil;
+  try
+    Buffer := Funcs^.Allocator(Instance, LMaxSize);
+    Pos := 0;
+    Mark.Valid := False;
+    Misses := 0;
+    while Pos < Size do
     begin
-      Output(Instance, Buffer, LZOSI.DSize);
-      SI.Position := Pos;
-      SI.OldSize := LZOSI.CSize;
-      SI.NewSize := LZOSI.DSize;
-      SI.Resource := 0;
-      SI.Option := 0;
-      SetBits(SI.Option, LZO1X_CODEC, 0, 3);
-      SetBits(SI.Option, LZO1XVariant, 7, 12);
-      SI.Status := TStreamStatus.None;
-      Funcs^.LogScan1(LZOCodecs[GetBits(SI.Option, 0, 3)], SI.Position,
-        SI.OldSize, SI.NewSize);
-      Add(Instance, @SI, nil, nil);
-      Inc(Pos, LZOSI.CSize);
-      continue;
+      // two zeros start a stream only if one of the compressors gives it: they
+      // are more often the end of a size before one
+      if (SizeEx - Pos > LPROBE_SAME) and (PWord(Input + Pos)^ = 0) then
+      begin
+        if Work = nil then
+          GetMem(Work, LPROBE_WORK);
+        // cheap checks first: no end mark ahead, literals no compressor
+        // leaves; and in data full of such starts, one try each 512 bytes
+        if (Input[Pos + 2] = 0) or (SizeEx - Pos < 256) or
+          (Mark.Valid and (Mark.At = nil) and (Input + Pos >= Mark.From)) or
+          (Misses > 256 + Pos div 512) or not LZO1XLiterals(Input + Pos) then
+        begin
+          Inc(Pos);
+          continue;
+        end;
+        if not LZO1XFastStart(Input + Pos, SizeEx - Pos, Work) then
+        begin
+          Inc(Misses);
+          Inc(Pos);
+          continue;
+        end;
+      end;
+      if GetLZO1XSI(Input + Pos, SizeEx - Pos, Buffer, LMaxSize, @LZOSI, Mark)
+      then
+      begin
+        // bytes before a stream (a header, a size) may unpack too and run into
+        // it: a start a little further on that a compressor gives is the right
+        // one, unless one of them gives this one
+        if Work = nil then
+          GetMem(Work, LPROBE_WORK);
+        if not LZO1XFastStart(Input + Pos, SizeEx - Pos, Work) and
+          not LZO1XStart(Input + Pos, SizeEx - Pos, Work, 1, 9) then
+        begin
+          Found := 0;
+          for Ahead := 1 to Min(LZO1X_AHEAD, Min(Size - Pos, LZOSI.CSize) - 1) do
+            if LZO1XFastStart(Input + Pos + Ahead, SizeEx - Pos - Ahead, Work)
+            then
+            begin
+              Found := Ahead;
+              break;
+            end;
+          if Found > 0 then
+          begin
+            if GetLZO1XSI(Input + Pos + Found, SizeEx - Pos - Found, Buffer,
+              LMaxSize, @LZOSI, Mark) then
+              Inc(Pos, Found)
+            else
+              GetLZO1XSI(Input + Pos, SizeEx - Pos, Buffer, LMaxSize, @LZOSI,
+                Mark);
+          end;
+        end;
+        Output(Instance, Buffer, LZOSI.DSize);
+        SI.Position := Pos;
+        SI.OldSize := LZOSI.CSize;
+        SI.NewSize := LZOSI.DSize;
+        SI.Resource := 0;
+        SI.Option := 0;
+        SetBits(SI.Option, LZO1X_CODEC, 0, 3);
+        SetBits(SI.Option, LZO1XVariant, 7, 12);
+        SI.Status := TStreamStatus.None;
+        Funcs^.LogScan1(LZOCodecs[GetBits(SI.Option, 0, 3)], SI.Position,
+          SI.OldSize, SI.NewSize);
+        Add(Instance, @SI, nil, nil);
+        Inc(Pos, LZOSI.CSize);
+        continue;
+      end;
+      Inc(Pos);
     end;
-    Inc(Pos);
+  finally
+    if Work <> nil then
+      FreeMem(Work);
   end;
 end;
 
@@ -381,16 +586,11 @@ begin
     Res1 := StreamInfo^.NewSize;
     case X of
       LZO1X_CODEC:
-        case GetBits(StreamInfo^.Option, 7, 12) of
-          LZO1X_999:
-            begin
-              Params := 'l' + I.ToString + ':' + 'v' +
-                GetBits(StreamInfo^.Option, 7, 12).ToString;
-              if not Result then
-                if lzo1x_999_compress_level(NewInput, StreamInfo^.NewSize,
-                  Buffer, @Res1, WrkMem[Instance], nil, 0, nil, I) <> 0 then
-                  Res1 := 0;
-            end;
+        begin
+          Params := LZO1XParams(I);
+          if not Result then
+            Res1 := LZO1XCompress(NewInput, StreamInfo^.NewSize, Buffer,
+              WrkMem[Instance], I);
         end;
       LZO2A_CODEC:
         case GetBits(StreamInfo^.Option, 7, 12) of
@@ -426,6 +626,8 @@ begin
   if Result then
   begin
     SetBits(StreamInfo^.Option, I, 3, 4);
+    if X = LZO1X_CODEC then
+      SetBits(StreamInfo^.Option, LZO1XVariantOf(I), 7, 12);
     SOList[Instance][X].Add(I);
   end;
 end;
@@ -451,16 +653,10 @@ begin
   Res1 := StreamInfo.NewSize;
   case X of
     LZO1X_CODEC:
-      case GetBits(StreamInfo.Option, 7, 12) of
-        LZO1X_999:
-          begin
-            Params := 'l' + GetBits(StreamInfo.Option, 3, 4).ToString + ':' +
-              'v' + GetBits(StreamInfo.Option, 7, 12).ToString;
-            if lzo1x_999_compress_level(Input, StreamInfo.NewSize, Buffer,
-              @Res1, WrkMem[Instance], nil, 0, nil, GetBits(StreamInfo.Option,
-              3, 4)) <> 0 then
-              Res1 := 0;
-          end;
+      begin
+        Params := LZO1XParams(GetBits(StreamInfo.Option, 3, 4));
+        Res1 := LZO1XCompress(Input, StreamInfo.NewSize, Buffer,
+          WrkMem[Instance], GetBits(StreamInfo.Option, 3, 4));
       end;
     LZO2A_CODEC:
       case GetBits(StreamInfo.Option, 7, 12) of

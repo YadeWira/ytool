@@ -24,7 +24,7 @@ stay light).
     `:ma`; or a program, `-e`), repeated data (`-dd`, srep `-dd1..5` with
     `-sp` and `-seed`, OSREP `-ddo` with `-osp`; `-dm`, `-f`), `-chunk`, and
     memory and blocks (`-lm`, `-c`, `-p`, `-db`).
-  - Advanced: `-t`, `-d`, `-T`, `-df`, `-r`, `-x`, `-X`, `-cfg`, `-s`, `-o`,
+  - Advanced: `-t`, `-d`, `-T`, `-df`, `-r`, `-x`, `-X`, `-cfg`, `-o`,
     `-pa`, `-v`, and any other option.
   The columns scroll when the window is too low for them.
 - **Unpack**: a `.ytp` in, the original out (never suggested over an

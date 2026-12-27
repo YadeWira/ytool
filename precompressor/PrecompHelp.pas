@@ -183,7 +183,6 @@ begin
   HelpOption('-o', 'optimise decode: drop codec variants already verified');
 
   HelpSection('Verification and patching');
-  HelpOption('-s', 'skip stream verification');
   HelpOption('-df#[:l#]', 'accept a stream that differs by up to #, as a patch', '5p');
   HelpOption('', 'l patch compression level 1-22 [1]');
   HelpOption('-pa', 'patch every stream the level search could not reproduce');
@@ -268,7 +267,7 @@ begin
   // 0.9.9v: MPEG audio (MP3, MP2, MP1) through PMPA
   Add('pmpa', 'mpa', PMPADLL.DLLLoaded,
     {$IFDEF MSWINDOWS}'pmpa.dll'{$ELSE}'libpmpa.so'{$ENDIF});
-  // 0.9.9y: .flac files through POA
+  // 0.9.9y: .flac files through POA; 0.9.9ao: Ogg files too
   Add('poa', 'flacfile', POADLL.DLLLoaded,
     {$IFDEF MSWINDOWS}'poa.dll'{$ELSE}'libpoa.so'{$ENDIF});
   Add('kraken', 'oodle', OodleDLL.DLLLoaded,

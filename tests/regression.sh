@@ -128,6 +128,9 @@ if command -v gcc >/dev/null 2>&1 && \
    gcc -O2 tests/lzo_gen.c -o "$WORK/lzo_gen" -l:liblzo2.so.2 >/dev/null 2>&1; then
   "$WORK/lzo_gen" 200000 "$CORPUS/50_lzo1x.bin" >/dev/null 2>&1 \
     && echo "-- lzo: 50_lzo1x.bin generated (lzo1x codec covered) --"
+  # 0.9.9ao: the fast compressors, 16 blocks with an 8-byte header each
+  "$WORK/lzo_gen" 1000000 "$CORPUS/51_lzo1x_1.bin" blocks
+  "$WORK/lzo_gen" 48000 "$CORPUS/52_lzo1x_1s.bin" blocks # of 3000 bytes
 fi
 if [ "${FULL:-0}" = "1" ] && [ -f "$ROOT/test-files2.tar" ]; then
   echo "-- FULL: adding slice of test-files2.tar (300MB) --"
@@ -192,6 +195,8 @@ CODEC_EXPECT="
 78_unity_v7.bin|-munity|1
 79_unity_end.bin|-munity|1
 50_lzo1x.bin|-mlzo1x|1
+51_lzo1x_1.bin|-mlzo1x|14
+52_lzo1x_1s.bin|-mlzo1x|14
 71_jpeg_min.bin|-mpja|1
 71_jpeg_min.bin|-mbrunsli|1
 64_jpeg2000.bin|-mpja|2
@@ -200,6 +205,8 @@ CODEC_EXPECT="
 "
 [ -f libpoa.so ] && CODEC_EXPECT="${CODEC_EXPECT}80_fsb.bin|-mfsb|3
 81_flac_files.bin|-mpoa|4
+82_ogg_files.bin|-mpoa|6
+83_fsb_ima.bin|-mfsb|2
 "
 # (61_png_min.bin, 1.8 KB, PPA leaves as it is: no smaller)
 [ -f libppa.so ] && CODEC_EXPECT="${CODEC_EXPECT}62_png_photo.bin|-mppa|1
@@ -249,7 +256,7 @@ expected_stages() {
 expected_streams() {
   [ "$ALLOW_MISSING_CODECS" = "1" ] && { echo 0; return; }
   printf '%s\n' "$CODEC_EXPECT" | while IFS='|' read -r ef em en; do
-    [ "$ef" = "$1" ] && [ "$em" = "$2" ] && { echo 1; return; }
+    [ "$ef" = "$1" ] && [ "$em" = "$2" ] && { echo "$en"; return; }
   done | head -1
 }
 
@@ -288,10 +295,10 @@ for f in "$CORPUS"/*; do
       # Una etapa posterior (dedup) no corrio: el .ytp sale casi igual y el
       # round-trip cierra igual, pero el trabajo no se hizo.
       res="*** ETAPA MUERTA ($stg de $needst etapas) ***"; fail=$((fail+1)); dead=$((dead+1))
-    elif [ "$need" -ge 1 ] && [ "$proc" -lt 1 ]; then
+    elif [ "$proc" -lt "$need" ]; then
       # Reversible pero el codec no hizo nada: guardo todo literal. Es el modo
       # de falla que dejo pasar tres bugs reales.
-      res="*** CODEC MUERTO (0 streams procesados) ***"; fail=$((fail+1)); dead=$((dead+1))
+      res="*** CODEC MUERTO ($proc streams procesados, minimo $need) ***"; fail=$((fail+1)); dead=$((dead+1))
     else
       res="OK"; pass=$((pass+1))
     fi
@@ -395,6 +402,18 @@ if [ -x "$XTOOL" ]; then
   # (-q: no option of ytool starts with it; -z... is -zsp, -zlib, -zstd)
   "$XTOOL" decode -qqq "$CL/b.ytp" "$CL/c.out" > "$CL/o4" 2>&1; r=$?
   { [ $r = 0 ] && grep -q "not an option of decode" "$CL/o4" && cmp -s "$CORPUS/20_zlib_streams.bin" "$CL/c.out"; } || { cok=0; why="$why opcion-desconocida($r)"; }
+  # 0.9.9ao: con -s ningun .ytp se podia descomprimir; ahora se ignora con aviso.
+  # Y mem no hace nada con los metodos 6 y 7 de OSREP: lo dice.
+  "$XTOOL" precomp -mzlib -s -osrep:mem64mb "$CORPUS/20_zlib_streams.bin" "$CL/s.ytp" > "$CL/o5" 2>&1; r=$?
+  "$XTOOL" decode "$CL/s.ytp" "$CL/s.out" > /dev/null 2>&1
+  { [ $r = 0 ] && grep -q "warning: -s is ignored" "$CL/o5" && grep -q "mem64mb has no effect with m6" "$CL/o5" \
+    && cmp -s "$CORPUS/20_zlib_streams.bin" "$CL/s.out"; } || { cok=0; why="$why -s-o-mem($r)"; }
+  "$XTOOL" precomp -mzlib -osrep:m4:mem64mb "$CORPUS/20_zlib_streams.bin" "$CL/s.ytp" 2>&1 | grep -q "no effect" && { cok=0; why="$why aviso-mem-m4"; }
+  "$XTOOL" precomp -mzlib -osrep:dup:mem64mb "$CORPUS/20_zlib_streams.bin" "$CL/s.ytp" 2>&1 | grep -q "no effect" && { cok=0; why="$why aviso-mem-dup"; }
+  # 0.9.9ao: -db0 con streams que fallan daba un .ytp que decode no abria
+  "$XTOOL" precomp -mzlib+lzo1x+brunsli -db0 -c1mb "$CORPUS/24_zlib_mixed.bin" "$CL/d.ytp" > "$CL/o6" 2>&1; r=$?
+  "$XTOOL" decode "$CL/d.ytp" "$CL/d.out" > /dev/null 2>&1
+  { [ $r = 0 ] && cmp -s "$CORPUS/24_zlib_mixed.bin" "$CL/d.out"; } || { cok=0; why="$why db0($r)"; }
   # 0.9.9f: sin la biblioteca de un codec que el .ytp usa, decode lo dice
   # antes de empezar y el error nombra la biblioteca (era "Error in the
   # method 'pja'"). ytool solo en una carpeta, sin libpreflate (PJA va

@@ -1,7 +1,8 @@
 unit PrecompPOA;
 
-// -mpoa (0.9.9y): .flac files, whole, through POA (github.com/YadeWira/POA,
-// MIT; imports/POADLL.pas). -mflac is the other direction: it turns the WAV
+// -mpoa: .flac files (0.9.9y) and Ogg ones (0.9.9ao: Vorbis, Opus, FLAC,
+// Speex, Theora), whole, through POA (github.com/YadeWira/POA, MIT;
+// imports/POADLL.pas). -mflac is the other direction: it turns the WAV
 // it finds into FLAC.
 //
 // The module is where PrecompPackPNG was (removed in 0.9.9a) and, until
@@ -28,12 +29,15 @@ implementation
 const
   PoaName: PChar = 'poa';
   FLAC_SIGN = $43614C66; // 'fLaC'
+  OGG_SIGN = $5367674F; // 'OggS'
   POA_MAXSIZE = 256 * 1024 * 1024; // what POA's own filter takes
+  OGG_MINSIZE = 1024; // a shorter one: a few ms to save a few bytes
 
 var
   CodecEnabled: Boolean = False;
   Crc8Tab: array [0 .. 255] of Byte;
   Crc16Tab: array [0 .. 255] of Word;
+  OggCrcTab: array [0 .. 3, 0 .. 255] of Cardinal;
 
 type
   // bits, the high one first, of the N bytes at B; reading past them sets Bad
@@ -311,6 +315,109 @@ begin
     Result := P;
 end;
 
+// The size of the Ogg page at B, 0 if there is none whole within N with the
+// right CRC: 'OggS', version 0, flags (2: a stream begins, 4: it ends), its
+// position, the stream's number, the page's, the CRC (at 22), and how many
+// sizes follow, whose sum is the data.
+function OggPageSize(B: PByte; N: NativeInt): NativeInt;
+var
+  I, L: NativeInt;
+  C: Cardinal;
+begin
+  Result := 0;
+  if (N < 27) or (PCardinal(B)^ <> OGG_SIGN) or (B[4] <> 0) or (B[5] > 7) then
+    exit;
+  L := 27 + B[26];
+  if L > N then
+    exit;
+  for I := 27 to 26 + B[26] do
+    Inc(L, B[I]);
+  if L > N then
+    exit;
+  C := 0;
+  // the CRC's own bytes count as zeros
+  for I := 0 to 21 do
+    C := (C shl 8) xor OggCrcTab[0, (C shr 24) xor B[I]];
+  for I := 22 to 25 do
+    C := (C shl 8) xor OggCrcTab[0, C shr 24];
+  I := 26;
+  while I + 4 <= L do
+  begin
+    C := C xor SwapEndian(PCardinal(B + I)^);
+    C := OggCrcTab[3, C shr 24] xor OggCrcTab[2, (C shr 16) and $FF] xor
+      OggCrcTab[1, (C shr 8) and $FF] xor OggCrcTab[0, C and $FF];
+    Inc(I, 4);
+  end;
+  while I < L do
+  begin
+    C := (C shl 8) xor OggCrcTab[0, (C shr 24) xor B[I]];
+    Inc(I);
+  end;
+  if C = PCardinal(B + 22)^ then
+    Result := L;
+end;
+
+// The size of the Ogg file at B, as POA's own filter finds one: from a page
+// that begins a stream, whole pages, until each stream begun has ended, or
+// up to where there is no other page (the file's end, or that of the data
+// there is). One file after another are two.
+function OggFileSize(B: PByte; N: NativeInt): NativeInt;
+var
+  P, L: NativeInt;
+  Serials: array of Cardinal;
+  Serial: Cardinal;
+  I, Open: Integer;
+begin
+  Result := 0;
+  N := Min(N, POA_MAXSIZE);
+  if (N < 27) or (B[5] and 2 = 0) then
+    exit;
+  Serials := nil;
+  Open := 0;
+  P := 0;
+  while P < N do
+  begin
+    L := OggPageSize(B + P, N - P);
+    if L = 0 then
+      break;
+    Serial := PCardinal(B + P + 14)^;
+    I := High(Serials);
+    while (I >= 0) and (Serials[I] <> Serial) do
+      Dec(I);
+    if B[P + 5] and 2 <> 0 then
+    begin
+      if (I >= 0) or (Length(Serials) >= 64) then
+        break; // the same number again: another file
+      SetLength(Serials, Length(Serials) + 1);
+      I := High(Serials);
+      Serials[I] := Serial;
+      Inc(Open);
+    end
+    else if I < 0 then
+      break; // of no stream of this file
+    if B[P + 5] and 4 <> 0 then
+      Dec(Open);
+    Inc(P, L);
+    if Open <= 0 then
+      break;
+  end;
+  if P >= OGG_MINSIZE then
+    Result := P;
+end;
+
+// the size of the file POA takes at B, 0 if there is none
+function PoaFileSize(B: PByte; N: NativeInt): NativeInt;
+begin
+  case PCardinal(B)^ of
+    FLAC_SIGN:
+      Result := FlacFileSize(B, N);
+    OGG_SIGN:
+      Result := OggFileSize(B, N);
+  else
+    Result := 0;
+  end;
+end;
+
 function POAParse(Command: PChar; Option: PInteger;
   Funcs: PPrecompFuncs): Boolean;
 var
@@ -352,9 +459,10 @@ begin
   Pos := 0;
   while (Pos < Size) and (Pos + 42 <= SizeEx) do
   begin
-    if PCardinal(Input + Pos)^ = FLAC_SIGN then
+    if (PCardinal(Input + Pos)^ = FLAC_SIGN) or
+      (PCardinal(Input + Pos)^ = OGG_SIGN) then
     begin
-      Y := FlacFileSize(Input + Pos, SizeEx - Pos);
+      Y := PoaFileSize(Input + Pos, SizeEx - Pos);
       if Y > 0 then
       begin
         Output(Instance, Input + Pos, Y);
@@ -378,8 +486,8 @@ function POAScan2(Instance, Depth: Integer; Input: Pointer; Size: NativeInt;
   Funcs: PPrecompFuncs): Boolean;
 begin
   Result := False;
-  if (StreamInfo^.OldSize <= 0) or
-    (FlacFileSize(Input, StreamInfo^.OldSize) <> StreamInfo^.OldSize) then
+  if (StreamInfo^.OldSize < 42) or
+    (PoaFileSize(Input, StreamInfo^.OldSize) <> StreamInfo^.OldSize) then
     exit;
   Output(Instance, Input, StreamInfo^.OldSize);
   StreamInfo^.NewSize := StreamInfo^.OldSize;
@@ -391,7 +499,7 @@ function POAProcess(Instance, Depth: Integer; OldInput, NewInput: Pointer;
   StreamInfo: PStrInfo2; Output: _PrecompOutput; Funcs: PPrecompFuncs): Boolean;
 var
   Buf: Pointer;
-  Size: NativeUInt;
+  Size, Least: NativeUInt;
   T: Integer;
 begin
   Result := False;
@@ -418,7 +526,12 @@ begin
   if Result then
     try
       Result := False;
-      if Size < NativeUInt(StreamInfo^.NewSize) then
+      // an Ogg file that gets hardly smaller (what POA has no model for) stays
+      // as it is, for the codecs that take what is inside, such as a PNG
+      Least := NativeUInt(StreamInfo^.NewSize);
+      if PCardinal(OldInput)^ = OGG_SIGN then
+        Dec(Least, Least div 50);
+      if Size < Least then
       begin
         Move(Buf^, NewInput^, Size);
         StreamInfo^.NewSize := Size;
@@ -461,9 +574,17 @@ var
   I, J: Integer;
   C8: Byte;
   C16: Word;
+  C32: Cardinal;
 begin
   for I := 0 to 255 do
   begin
+    C32 := Cardinal(I) shl 24;
+    for J := 1 to 8 do
+      if C32 and $80000000 <> 0 then
+        C32 := (C32 shl 1) xor $04C11DB7
+      else
+        C32 := C32 shl 1;
+    OggCrcTab[0, I] := C32;
     C8 := I;
     C16 := I shl 8;
     for J := 1 to 8 do
@@ -480,6 +601,11 @@ begin
     Crc8Tab[I] := C8;
     Crc16Tab[I] := C16;
   end;
+  // OggCrcTab[J]: the same with J bytes of zeros after
+  for J := 1 to 3 do
+    for I := 0 to 255 do
+      OggCrcTab[J, I] := (OggCrcTab[J - 1, I] shl 8) xor
+        OggCrcTab[0, OggCrcTab[J - 1, I] shr 24];
 end;
 
 initialization

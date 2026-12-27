@@ -14,6 +14,9 @@
  *   gcc -O2 tests/lzo_gen.c -o tests/lzo_gen -l:liblzo2.so.2
  *
  * Uso:  tests/lzo_gen <raw_len> <salida.lzo>
+ *       tests/lzo_gen <raw_len> <salida.lzo> blocks   (0.9.9ao: 16 bloques de los
+ *       compresores rapidos lzo1x_1, _1_15, _1_11 y _1_12, cada uno tras una
+ *       cabecera de 8 bytes: tamano original y comprimido)
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,6 +26,11 @@
 typedef unsigned long lzo_uint;
 extern int lzo1x_999_compress(const unsigned char *src, lzo_uint src_len,
                               unsigned char *dst, lzo_uint *dst_len, void *wrkmem);
+typedef int (*comp_fn)(const unsigned char *, lzo_uint, unsigned char *, lzo_uint *, void *);
+extern int lzo1x_1_compress(const unsigned char *, lzo_uint, unsigned char *, lzo_uint *, void *);
+extern int lzo1x_1_15_compress(const unsigned char *, lzo_uint, unsigned char *, lzo_uint *, void *);
+extern int lzo1x_1_11_compress(const unsigned char *, lzo_uint, unsigned char *, lzo_uint *, void *);
+extern int lzo1x_1_12_compress(const unsigned char *, lzo_uint, unsigned char *, lzo_uint *, void *);
 extern int lzo1x_decompress_safe(const unsigned char *src, lzo_uint src_len,
                                  unsigned char *dst, lzo_uint *dst_len, void *wrkmem);
 
@@ -49,6 +57,20 @@ int main(int argc, char **argv) {
     unsigned char *out = malloc((size_t)rawlen * 2 + 512);
     lzo_uint outlen = (lzo_uint)rawlen * 2 + 512;
     void *wrk = malloc(WRK);
+    if (argc > 3) {
+        comp_fn fns[4] = { lzo1x_1_compress, lzo1x_1_15_compress, lzo1x_1_11_compress, lzo1x_1_12_compress };
+        FILE *b = fopen(argv[2], "wb"); if (!b) { perror("fopen"); return 1; }
+        /* texto con ruido, para que las cuatro variantes den bytes distintos */
+        for (p = 0; p < rawlen; p += 1 + nb() % 24) raw[p] = nb();
+        int n = rawlen / 16;
+        for (int i = 0; i < 16; i++) {
+            outlen = (lzo_uint)rawlen * 2 + 512;
+            if (fns[i & 3](raw + i * n, n, out, &outlen, wrk) != 0) return 1;
+            uint32_t h[2] = { (uint32_t)n, (uint32_t)outlen };
+            fwrite(h, 4, 2, b); fwrite(out, 1, outlen, b);
+        }
+        fclose(b); return 0;
+    }
     if (lzo1x_999_compress(raw, rawlen, out, &outlen, wrk) != 0) { fprintf(stderr, "compress fail\n"); return 1; }
     /* aserciones del contrato del scanner */
     if (out[0] == 0 && out[1] == 0) { fprintf(stderr, "ERR: primer word = 0\n"); return 1; }

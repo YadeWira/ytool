@@ -38,7 +38,7 @@ type
     sHighX, sDict, sOverlap, sAuto, sZsBy, sZsLevels, sZsAlgo, sBlock, sAlgo,
     sProgram, sProgHint, sOff, sDdMem, sMethod, sSrepParams, sSrepHint, sSeed,
     sSeedHint, sOsrepParams, sDedupMem, sFullScan, sSecAdv, sScanBlock, sLowMem,
-    sPriority, sPrefetch, sDecBlock, sSkipVerify, sOptimise, sPatchAll, sVerbose,
+    sPriority, sPrefetch, sDecBlock, sOptimise, sPatchAll, sVerbose,
     sPatchDiff, sRule, sXDir, sXFail, sCfg, sThreadsT, sDepthD, sSplitC, sUnProg,
     sSecUnpack, sSecTool, sSecReport, sSecMem, sStageWith, sStageDedup,
     sStageFinal, sStagePrecomp);
@@ -147,20 +147,20 @@ const
     // sHWavpack
     ('WavPack', 'WavPack', 'WavPack', 'WavPack'),
     // sHFsb
-    ('FMOD sound banks (FSB5, Vorbis), through POA: slow',
-     'bancos de sonido de FMOD (FSB5, Vorbis), con POA: lento',
-     'bancos de som do FMOD (FSB5, Vorbis), com o POA: lento',
-     'звуковые банки FMOD (FSB5, Vorbis), через POA: медленно'),
+    ('FMOD sound banks (FSB5, Vorbis/ADPCM), through POA: slow',
+     'bancos de sonido de FMOD (FSB5, Vorbis/ADPCM), con POA: lento',
+     'bancos de som do FMOD (FSB5, Vorbis/ADPCM), com o POA: lento',
+     'звуковые банки FMOD (FSB5, Vorbis/ADPCM), через POA: медленно'),
     // sHPmpa
     ('MP3, MP2 and MP1, with their tags, through PMPA',
      'MP3, MP2 y MP1, con sus etiquetas, con PMPA',
      'MP3, MP2 e MP1, com as suas etiquetas, com o PMPA',
      'MP3, MP2 и MP1 с тегами, через PMPA'),
     // sHPoa
-    ('.flac files, through POA: slow',
-     'archivos .flac, con POA: lento',
-     'arquivos .flac, com o POA: lento',
-     'файлы .flac, через POA: медленно'),
+    ('.flac and .ogg files, through POA: slow',
+     'archivos .flac y .ogg, con POA: lento',
+     'arquivos .flac e .ogg, com o POA: lento',
+     'файлы .flac и .ogg, через POA: медленно'),
     // sNoLibrary
     (' (its library is not next to ytool)', ' (su biblioteca no está junto a ytool)',
      ' (a biblioteca dele não está junto ao ytool)', ' (его библиотеки нет рядом с ytool)'),
@@ -421,8 +421,6 @@ const
     ('Prefetch (-p)', 'Precarga (-p)', 'Pré-carga (-p)', 'Предзагрузка (-p)'),
     // sDecBlock
     ('Decode block (-db)', 'Bloque de decode (-db)', 'Bloco de decode (-db)', 'Блок декода (-db)'),
-    // sSkipVerify
-    ('skip verification (-s)', 'sin verificar (-s)', 'sem verificar (-s)', 'без проверки (-s)'),
     // sOptimise
     ('optimise decode (-o)', 'optimizar decode (-o)', 'otimizar decode (-o)', 'ускорить декод (-o)'),
     // sPatchAll

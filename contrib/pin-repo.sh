@@ -371,19 +371,20 @@ TC
 # levels and the rest the same as 2.22.3).
 # 2.26.1: lz5 1.5.8, a crash of its 32-bit builds with a block in the first 4 MB
 # of memory; the same bytes as 2.26.0.
-ZPAQSTD_VER="2.26.1"
+# 2.27.0: changes only in its archiver (-sa); the library writes the same bytes.
+ZPAQSTD_VER="2.27.0"
 fetch_zpaqstd() {
   local plat="$1" dest="$2" lic="$3" var="${4:-}" sha sfx=""
   [ "$var" = nobzip3 ] && sfx="-nobzip3"
   case "$plat$sfx" in
-    linux-x64)           sha=b47635674ca445b1085a63e55619fedccaa663c88837fcc6b340ed664f64d569 ;;
-    linux-x86)           sha=03125603150d365966aeabfdb364c6bf5d4313005631800638d100c1d4dd047f ;;
-    windows-x64)         sha=6428687c5d02a31e84d59a9c86e232fba8f546c920c45883ce1d15a89e1e6c82 ;;
-    windows-x86)         sha=4f94409c25d340a84e3a1967f18079ace8d3f666e7a4691f10a5c152de9d5ae8 ;;
-    linux-x64-nobzip3)   sha=898549f1b9fab4c635dcd6eb89db02ce78f94d2d1dd7dbe87a735d4eff81c8fb ;;
-    linux-x86-nobzip3)   sha=ca0f1389acc1511b79c0f6ccfa59338f247b1e75a1e1c7e1d533f20e8c14c0da ;;
-    windows-x64-nobzip3) sha=a84d7001ed44b71a66d35d5916169dd8a7b80db56f8e613834e18ffa06c4488c ;;
-    windows-x86-nobzip3) sha=9869b8b184479fb9823322fd4eb7878b2064d8f0e704c17fb2ecea672f5d9837 ;;
+    linux-x64)           sha=a744da35841030a7840a2bb5f9f81e3fa1533528339d524cb6b78e4edd786132 ;;
+    linux-x86)           sha=1d31eafce21f26cd3cc8a722393482b30daeb4228368b10e25a4f58e58ab46e3 ;;
+    windows-x64)         sha=fcee8639fcef28428c25677e9387c65878184deda92d3634269ae8674264b42c ;;
+    windows-x86)         sha=8266031938de098e4ec969c1c93708271a4c7dec51977cf42ed9adaaba77fbde ;;
+    linux-x64-nobzip3)   sha=85e12fdc625baac646aaa98a3596529a14eaf385b6dfe0409c26ed704e7090dc ;;
+    linux-x86-nobzip3)   sha=9bf26b0957ae1ec6cae5e121d4146f7f206282eec1750488a5e4d0099ea624f0 ;;
+    windows-x64-nobzip3) sha=e1630592ae27cf1e857e025c4143bdfb4fd25d57ef7676d36a114f12fef5b45c ;;
+    windows-x86-nobzip3) sha=5f20561b49c0eddbed03c7034a4ef7d6b86225e834269ab214daaa23e1017324 ;;
     *) echo "   (zpaq-std: unknown platform $plat$sfx)"; return 1 ;;
   esac
   local name="zpaq-std-v${ZPAQSTD_VER}-${plat}-lib${sfx}"
@@ -409,14 +410,14 @@ fetch_zpaqstd() {
 # release, SHA-256 checked. Its licences (POA's and those of what it carries:
 # PPA, PJA, libopus BSD, libdeflate MIT, zopfli Apache 2.0) go into one
 # file, poa-LICENSES.txt. platform: linux-x64 linux-x86 windows-x64 windows-x86.
-POA_VER="0.7.1"
+POA_VER="0.8.0"
 fetch_poa() {
   local plat="$1" dest="$2" lic="$3" sha pp ext
   case "$plat" in
-    linux-x64)   pp=linux-x86_64; ext=tar.gz; sha=bafc9766bbeda8d26b87f8e96211965b92319a9c8f7e95c999147dd03ca71889 ;;
-    linux-x86)   pp=linux-x86;    ext=tar.gz; sha=af05a4c3e23779945d8f6bd22b1bce0a4ffc79744273d92c25cb9f94f4dc3b13 ;;
-    windows-x64) pp=windows-x64;  ext=zip;    sha=b5cb7b5e335ec78c73c8aa6a77332e6e882505cfcfc1b787434120d6f7898164 ;;
-    windows-x86) pp=windows-x86;  ext=zip;    sha=d4990abcb7eb2e0ceef6e80d5add95cffe48bb597836f196f81e160701f2e5d2 ;;
+    linux-x64)   pp=linux-x86_64; ext=tar.gz; sha=b78d7714aedd60d6445c0cba57ba3839b6de84e28832a124a951413c0b316d9b ;;
+    linux-x86)   pp=linux-x86;    ext=tar.gz; sha=090d6e9dd24a44bb51417c2a605f65630433dbe414e2b7973d24dbf5821533da ;;
+    windows-x64) pp=windows-x64;  ext=zip;    sha=3a3572136badc3c4a74e38e070b45e2ccab78fbad83ff2e7b188279697c0ca92 ;;
+    windows-x86) pp=windows-x86;  ext=zip;    sha=3213e00466108b824c4f56e882a03419171af87a6ad3e559912f8ab4dc9432dc ;;
     *) echo "   (POA: unknown platform $plat)"; return 1 ;;
   esac
   local name="poa-${POA_VER}-lib-$pp" asset d="$CSRC/poa-lib-$plat"

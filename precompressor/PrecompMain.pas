@@ -282,7 +282,6 @@ var
   SHOWPROGRESS: Boolean = False;
   EXTRACT: Boolean = False;
   EXTRACT_UNPROCESSED: Boolean = False;
-  NOVERIFY: Boolean = False;
   REASSIGN: String = '';
   // -rA=B (0.9.7+): streams detected by codec A are processed with B instead
   // of A; entries separated by ';' as xtool's help shows
@@ -764,7 +763,7 @@ const
   Long: array [0 .. 1] of String = ('align=', 'max-distance=');
 var
   List: TStringDynArray;
-  I, J: Integer;
+  I, J, Method: Integer;
   S, Item: String;
 begin
   Result := '';
@@ -810,6 +809,25 @@ begin
       Result := Result + Item;
     end;
   end;
+  // only m3 to m5 have a memory budget. Without m#, OSREP takes m6, or m3 with
+  // dup
+  List := DecodeStr(Result, SPrecompSep2);
+  Method := 6;
+  for I := Low(List) to High(List) do
+    if List[I] = 'dup' then
+      Method := 3;
+  for I := Low(List) to High(List) do
+    if (List[I].Length = 2) and (List[I][1] = 'm') then
+      Method := StrToInt(List[I][2]);
+  if not (Method in [3 .. 5]) then
+    for I := Low(List) to High(List) do
+      if List[I].StartsWith('mem') then
+        if Method >= 6 then
+          WriteLine(Format('warning: OSREP''s %s has no effect with m%d; ' +
+            'max-distance=<size> lowers what decode needs', [List[I], Method]))
+        else
+          WriteLine(Format('warning: OSREP''s %s has no effect with m%d',
+            [List[I], Method]));
 end;
 
 // 0.9.9j: -srep[:m#:<srep options>] and -osrep[:m#:<osrep options>], one
@@ -1312,7 +1330,10 @@ begin
       if S = '' then
       begin
         if ArgParse.AsBoolean('-s', I) then
-          NOVERIFY := True
+          // it skipped the call that finds a stream's level too, and no .ytp
+          // made with it decoded (up to 0.9.9an)
+          WriteLine('warning: -s is ignored: without the check of each ' +
+            'stream the .ytp would not decode')
         else
           break;
       end
@@ -2285,6 +2306,13 @@ begin
       if (DB^.Size = StreamInfo.OldSize) and CompareMem(@DB^.Checksum,
         @StreamInfo.Checksum, SizeOf(DB^.Checksum)) then
       begin
+        // 0.9.9ao: an FSB5 sound's channels and rate are not in its bytes: the
+        // same ones with others are another stream (which was first depended
+        // on the threads)
+        if (DB^.Codec = StreamInfo.Codec) and (DB^.Option <> StreamInfo.Option)
+          and (@Codecs[DB^.Codec].Process = @PrecompMedia.Codec.Process) and
+          (GetBits(DB^.Option, 0, 3) = FSB_CODEC) then
+          continue;
         if Assigned(Database) then
           Move(DB^, Database^, SizeOf(TDatabase));
         Result := True;
@@ -2691,10 +2719,7 @@ begin
     CompLabel := '';
     InProcess[Index] := True;
     try
-      if NOVERIFY and not(SI2.Codec in [5]) then
-        Result := True
-      else
-        Result := Codecs[SI2.Codec].Process(Index, Depth,
+      Result := Codecs[SI2.Codec].Process(Index, Depth,
           PByte(DataStore.Slot(ThreadIndex).Memory) + SI2.ActualPosition,
           PByte(MemOutput1[ThreadIndex].Memory) + SI2.StorePosition, @SI1,
           @PrecompOutput1, @PrecompFunctions);
@@ -2777,7 +2802,6 @@ begin
     if Result then
     begin
       AtomicIncrement(EncInfo.Processed);
-      // -s (no verify) skips the codec call, so no attempt named a level.
       if CompLabel = '' then
         CompLabel := Codecs[SI2.Codec].Names
           [EnsureRange(GetBits(SI1.Option, 0, 3), 0,
@@ -4280,7 +4304,10 @@ begin
               LastStream := Int64(StreamInfo.ActualPosition) +
                 StreamInfo.OldSize;
             end;
-            if (Depth = 0) and (CurrSize >= DecodeMemBlock) then
+            // 0.9.9ao: only with a stream in it (-db0: a block with none came
+            // out wrong, and the .ytp did not decode)
+            if (Depth = 0) and (StreamCount1 > 0) and
+              (CurrSize >= DecodeMemBlock) then
               break;
             J := InfoStore1[I].Get(StreamInfo);
           end;
