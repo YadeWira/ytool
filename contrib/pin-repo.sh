@@ -94,13 +94,15 @@ lz4_lib32() {
 
 
 # build_lz4_legacy <cc> <objcopy> <outdir> <suffix> <lib32:0|1> [flags...]:
-# two older lz4 compressors that -mlz4/-mlz4hc/-munity try after the current
+# older lz4 compressors that -mlz4/-mlz4hc/-munity try after the current
 # one (0.9.9m). lz4 1.11 changed the fast compressor: what 1.7.5 to 1.10.0
 # wrote at acceleration 1 (the same bytes in all of them, measured) does not
 # come out of 1.11.1, and that is what most lz4 data was made with (TUNIC's
 # Unity bundle: 0 of its blocks with 1.11.1, all with 1.10.0). And lz4hc's
 # levels 9-10 changed in 1.8.0 and 1.8.3: a Unity 2019 bundle rebuilds 66 of
-# 67 blocks with 1.7.5's level 10, 30 with 1.8.3 and later.
+# 67 blocks with 1.7.5's level 10, 30 with 1.8.3 and later. 1.11 changed
+# lz4hc's levels 1-2 and 10-12 too (0.9.9ap): what 1.8.2 to 1.10.0 write at 12
+# (Unity 2022's bundles) comes out of 1.10.0's; 3-9 are the same in both.
 # Each is one translation unit, the lz4 source plus a wrapper, and objcopy
 # keeps only the wrapper global, so the two lz4 copies do not clash with
 # lz4delphi's. lib32=1: the 64-bit reg_t patch (lz4_lib32), as for the main
@@ -109,7 +111,7 @@ LZ4_110_REF="ebb370ca83af193212df4dcbadcc5d87bc0de2f0"   # v1.10.0
 LZ4_175_REF="7bb64ff2b69a9f8367de9ab483cdadf42b4c1b65"   # v1.7.5
 build_lz4_legacy() {
   local cc="$1" objcopy="$2" out="$3" sfx="$4" lib32="$5"; shift 5
-  local v ref src inc sym
+  local v ref src inc sym sym2
   for v in 110 175; do
     if [ $v = 110 ]; then ref="$LZ4_110_REF"; else ref="$LZ4_175_REF"; fi
     src="$CSRC/lz4-$v"
@@ -126,10 +128,10 @@ build_lz4_legacy() {
       fi
     fi
     if [ $v = 110 ]; then
-      sym=ytool_lz4v110_compress_fast
-      printf '#include "lz4.c"\nint %s(const char *s, char *d, int n, int cap, int acc)\n{ return LZ4_compress_fast(s, d, n, cap, acc); }\n' "$sym" > "$CSRC/lz4v$v.c"
+      sym=ytool_lz4v110_compress_fast; sym2=ytool_lz4v110_compress_HC
+      printf '#include "lz4.c"\n#include "lz4hc.c"\nint %s(const char *s, char *d, int n, int cap, int acc)\n{ return LZ4_compress_fast(s, d, n, cap, acc); }\nint %s(const char *s, char *d, int n, int cap, int lvl)\n{ return LZ4_compress_HC(s, d, n, cap, lvl); }\n' "$sym" "$sym2" > "$CSRC/lz4v$v.c"
     else
-      sym=ytool_lz4v175_compress_HC
+      sym=ytool_lz4v175_compress_HC; sym2=$sym
       printf '#include "lz4hc.c"\nint %s(const char *s, char *d, int n, int cap, int lvl)\n{ return LZ4_compress_HC(s, d, n, cap, lvl); }\n' "$sym" > "$CSRC/lz4v$v.c"
     fi
     echo "==> lz4v$v.$sfx.o"
@@ -137,6 +139,7 @@ build_lz4_legacy() {
     # -w and the thunk pattern: gcc -m32 -fPIC's __x86.get_pc_thunk.* are
     # COMDAT globals that the linker drops if they turn local.
     "$objcopy" -w --keep-global-symbol="$sym" --keep-global-symbol="_$sym" \
+      --keep-global-symbol="$sym2" --keep-global-symbol="_$sym2" \
       --keep-global-symbol='__x86.get_pc_thunk.*' "$out/lz4v$v.$sfx.o" || return 1
   done
 }
@@ -453,14 +456,14 @@ fetch_poa() {
 # release, SHA-256 checked. Its licences (PPA's and those of what it carries:
 # PJA MIT, libdeflate MIT, zopfli Apache 2.0) go into one file,
 # ppa-LICENSES.txt. platform: linux-x64 linux-x86 windows-x64 windows-x86.
-PPA_VER="0.9.3"
+PPA_VER="0.9.4"
 fetch_ppa() {
   local plat="$1" dest="$2" lic="$3" sha pp ext
   case "$plat" in
-    linux-x64)   pp=linux-x86_64; ext=tar.gz; sha=5edc8ddf3fe08ea5905104969c4db3c729917b7f9f6b2f4a00e4ab44e6a5c515 ;;
-    linux-x86)   pp=linux-x86;    ext=tar.gz; sha=fd55c71a54136f86c87dd91c3c17dd26805603cc8023fb1e58029cb004c19c36 ;;
-    windows-x64) pp=windows-x64;  ext=zip;    sha=d845c0a91c48924f3fcb2921c59c532585560fa91bf4a64671a43c712782a03e ;;
-    windows-x86) pp=windows-x86;  ext=zip;    sha=7ac923e2b24141f3b00d5c157f3e8dc4af92c1866b500d983d5c9a63fdf8f17a ;;
+    linux-x64)   pp=linux-x86_64; ext=tar.gz; sha=0fb3c43882d77e1d7f2f10e63c9a0af577f6a1b978c0af2d72bfe5f30796d170 ;;
+    linux-x86)   pp=linux-x86;    ext=tar.gz; sha=575fc6ef51066d5ad79e9e29b570fa95a60849c24e2e8a2d70243f87e59bd85c ;;
+    windows-x64) pp=windows-x64;  ext=zip;    sha=5df5718ec554461b4bcc7d050ee25e7ed834fd16cb61f7e6cd0353008bbb34fc ;;
+    windows-x86) pp=windows-x86;  ext=zip;    sha=f1bf28200559a35ce12dcaf071feeee13e294d4c741d9c46517b6faec56bb18f ;;
     *) echo "   (PPA: unknown platform $plat)"; return 1 ;;
   esac
   local name="ppa-${PPA_VER}-lib-$pp" asset d="$CSRC/ppa-lib-$plat"
@@ -491,14 +494,14 @@ fetch_ppa() {
 # release, SHA-256 checked. Its licences (PMPA's and those of what it carries
 # for the covers: PJA, PPA, libdeflate, zlib-ng, zopfli) go into one file,
 # pmpa-LICENSES.txt. platform: linux-x64 linux-x86 windows-x64 windows-x86.
-PMPA_VER="0.9.3"
+PMPA_VER="0.9.4"
 fetch_pmpa() {
   local plat="$1" dest="$2" lic="$3" sha pp ext
   case "$plat" in
-    linux-x64)   pp=linux-x86_64; ext=tar.gz; sha=4ec2eb5d693d5e86039d50bebfd1f979dee88d7add93e85891922afaed9fbeff ;;
-    linux-x86)   pp=linux-x86;    ext=tar.gz; sha=8aac1c954931963ddb11178ead4c9b6c3d0ad680fa41656297a944f5fed00b38 ;;
-    windows-x64) pp=windows-x64;  ext=zip;    sha=622bbdbf5671bb517e8fe18dfa692f44cf28d76352874c79391db2a482081af1 ;;
-    windows-x86) pp=windows-x86;  ext=zip;    sha=37a314bf5585c61f4b49eeedc1a3aea9337528515ec221cf1ffa5686b2a8c99e ;;
+    linux-x64)   pp=linux-x86_64; ext=tar.gz; sha=de60e96c62443c82739a613a0b9cd518bcfbebd0f799727d208ba6fb0297b159 ;;
+    linux-x86)   pp=linux-x86;    ext=tar.gz; sha=7a3a158621edbcb61f17032535af2aa112160d455b1657f2e6d04762fc60f7f2 ;;
+    windows-x64) pp=windows-x64;  ext=zip;    sha=ae92ffe753a1354c9b177bf476cbc9762f163236e33effe9e53a4091d72cba71 ;;
+    windows-x86) pp=windows-x86;  ext=zip;    sha=0ee8c0e5075f6ddf7b64d173427b52c22302ec4ec06b177c830c360291180106 ;;
     *) echo "   (PMPA: unknown platform $plat)"; return 1 ;;
   esac
   local name="pmpa-${PMPA_VER}-lib-$pp" asset d="$CSRC/pmpa-lib-$plat"

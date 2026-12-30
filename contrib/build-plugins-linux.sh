@@ -114,13 +114,13 @@ fi
 # The library is PJA's released build (FreePascal plus C), downloaded and
 # checked against the SHA-256 in that release's SHA256SUMS; the version is
 # spelled once.
-PJA_VER="0.9.24"
+PJA_VER="0.9.25"
 if [ "$ARCH" = x86 ]; then
   PJA_PLAT="linux-x86"
-  PJA_SHA256="7aaa7659f1bdab053ffd5b86135d7c15d6bbb9df3702564ae4b93db5b2bd4ed7"
+  PJA_SHA256="de9cd9f69afd38315057f05e8ba7ced9f65629863092273996f7f52a5765e9d7"
 else
   PJA_PLAT="linux-x86_64"
-  PJA_SHA256="ebdaddda6b2eaa7ed8628f47249d79425245745be27d2d3fe11bf5adbc50c095"
+  PJA_SHA256="9c854600acd7ef95b3b077a6ecfd18dbcb339539cd40a988d32dfadfa3207d8f"
 fi
 PJA_ASSET="pja-${PJA_VER}-lib-${PJA_PLAT}.tar.gz"
 echo "==> PJA (libpja.so)"

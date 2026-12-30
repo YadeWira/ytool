@@ -706,7 +706,7 @@ function LZ4Process(Instance, Depth: Integer; OldInput, NewInput: Pointer;
   StreamInfo: PStrInfo2; Output: _PrecompOutput; Funcs: PPrecompFuncs): Boolean;
 var
   Buffer, Ptr: PByte;
-  Params: String;
+  Params, OldVer: String;
   I: Integer;
   X, Y: Integer;
   Res1: NativeInt;
@@ -839,7 +839,7 @@ begin
     begin
       // lz4f keeps its content-checksum flag in bit 28
       if X in [LZ4_CODEC, LZ4HC_CODEC] then
-        SetBits(StreamInfo^.Option, 0, 28, 1);
+        SetBits(StreamInfo^.Option, 0, 28, 2);
       Result := (Res1 = StreamInfo^.OldSize) and CompareMem(OldInput, Buffer,
         StreamInfo^.OldSize);
       // Then the older lz4 (lz4legacy): bit 28, unused by lz4/lz4hc (lz4f's
@@ -848,15 +848,32 @@ begin
       if not Result and (X in [LZ4_CODEC, LZ4HC_CODEC]) and
         (GetBits(StreamInfo^.Option, 15, 13) = 0) then
       begin
-        if X = LZ4_CODEC then
-          Res1 := ytool_lz4v110_compress_fast(NewInput, Buffer,
-            StreamInfo^.NewSize, Y, LZ4Accel(StreamInfo^.Option,
-            StreamInfo^.Resource))
-        else
-          Res1 := ytool_lz4v175_compress_HC(NewInput, Buffer,
+        OldVer := '110';
+        // 0.9.9ap: lz4hc's levels 10-12 (Unity 2022's bundles: 12) and 2 are
+        // others since lz4 1.11: 1.10.0's too, marked with bit 29 besides 28
+        if (X = LZ4HC_CODEC) and (I in [2, 10 .. 12]) then
+        begin
+          Res1 := ytool_lz4v110_compress_HC(NewInput, Buffer,
             StreamInfo^.NewSize, Y, I);
-        Result := (Res1 = StreamInfo^.OldSize) and CompareMem(OldInput, Buffer,
-          StreamInfo^.OldSize);
+          Result := (Res1 = StreamInfo^.OldSize) and CompareMem(OldInput,
+            Buffer, StreamInfo^.OldSize);
+        end;
+        SetBits(StreamInfo^.Option, Ord(Result), 29, 1);
+        if not Result then
+        begin
+          if X = LZ4_CODEC then
+            Res1 := ytool_lz4v110_compress_fast(NewInput, Buffer,
+              StreamInfo^.NewSize, Y, LZ4Accel(StreamInfo^.Option,
+              StreamInfo^.Resource))
+          else
+          begin
+            OldVer := '175';
+            Res1 := ytool_lz4v175_compress_HC(NewInput, Buffer,
+              StreamInfo^.NewSize, Y, I);
+          end;
+          Result := (Res1 = StreamInfo^.OldSize) and CompareMem(OldInput,
+            Buffer, StreamInfo^.OldSize);
+        end;
         // 0.9.9p: bit 28 set even when it did not rebuild it. Buffer now
         // holds the older lz4's output, and a patch (below) is made against
         // Buffer: decode has to make the same output to apply it. It was
@@ -864,7 +881,7 @@ begin
         // onto other bytes: a .ytp that did not decode (exit 0 on precomp).
         SetBits(StreamInfo^.Option, 1, 28, 1);
         if Result then
-          Params := Params + ':v' + IfThen(X = LZ4_CODEC, '110', '175');
+          Params := Params + ':v' + OldVer;
       end;
     end;
     Funcs^.LogProcess(LZ4Codecs[GetBits(StreamInfo^.Option, 0, 3)],
@@ -965,7 +982,10 @@ begin
           GetBits(StreamInfo.Option, 15, 13).ToString;
         if GetBits(StreamInfo.Option, 15, 13) = 0 then
         begin
-          if GetBits(StreamInfo.Option, 28, 1) = 1 then
+          if GetBits(StreamInfo.Option, 28, 2) = 3 then
+            Res1 := ytool_lz4v110_compress_HC(Input, Buffer,
+              StreamInfo.NewSize, Cap, GetBits(StreamInfo.Option, 3, 4))
+          else if GetBits(StreamInfo.Option, 28, 1) = 1 then
             Res1 := ytool_lz4v175_compress_HC(Input, Buffer,
               StreamInfo.NewSize, Cap, GetBits(StreamInfo.Option, 3, 4))
           else

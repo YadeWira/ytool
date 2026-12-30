@@ -260,6 +260,33 @@ def make_fsb_ima():
             shdr + data + rng_bytes(99, SEED ^ 0xADD))
 
 
+def make_fsb_pcm():
+    """FMOD FSB5 banks of PCM of 8, 16 and 24 bits (modes 1 to 3) for -mfsb
+    (0.9.9ap): mono, stereo with a rate of its own, 6 channels, one of 2.4 MB
+    (two streams), one with bytes after the last whole sample, and one too
+    short. 8 streams."""
+    out = rng_bytes(300, SEED ^ 0x9C0)
+    for mode, snds in ((2, ((1, 30001, 3), (2, 600000, 5), (6, 5001, 7), (1, 40, 3))),
+                       (1, ((1, 30000, 2), (2, 9999, 9))),
+                       (3, ((2, 20001, 4), (1, 7777, 11)))):
+        shdr, data = b'', b''
+        for ch, n, f0 in snds:
+            own = ch == 2 and mode == 2
+            shdr += struct.pack('<Q', int(own) | (8 << 1) | ({1: 0, 2: 1, 6: 2}[ch] << 5) |
+                                ((len(data) // 32) << 7) | (n << 34))
+            if own:
+                shdr += struct.pack('<II', (4 << 1) | (2 << 25), 47999)
+            amp = 100 << (8 * (mode - 1))
+            per = [[(abs((t * f0 * (c + 1)) % 200 - 100) * amp // 100 - amp // 2) & ((1 << 8 * mode) - 1)
+                    for c in range(ch)] for t in range(200)]
+            one = b''.join(v.to_bytes(mode, 'little') for fr in per for v in fr)
+            pcm = (one * (n // 200 + 1))[:n * ch * mode]
+            data += pcm + bytes(-len(pcm) % 32)
+        out += (b'FSB5' + struct.pack('<6I', 1, len(snds), len(shdr), 0, len(data), mode) +
+                bytes(32) + shdr + data + rng_bytes(99, SEED ^ (0x9C1 + mode)))
+    return out
+
+
 def make_ogg_files():
     """Whole Ogg files for -mpoa (0.9.9ao), from ffmpeg: Vorbis, Opus, two
     glued together, one cut in the middle of a page, one with a page whose CRC
@@ -378,9 +405,9 @@ def make_fsb():
     return b'RIFF\0\0\0\0FEV FMT ' + rng_bytes(100, SEED) + fsb + rng_bytes(77, SEED + 1)
 
 
-def make_unity(seed, at_end):
+def make_unity(seed, at_end, level=9):
     """A Unity asset bundle (UnityFS) for -munity: 8 blocks of 128 KB, lz4
-    (type 2) and lz4hc level 9 (type 3) in turn, one stored block (type 0),
+    (type 2) and lz4hc at level (9; 12 is Unity 2022's: type 3) in turn, one stored block (type 0),
     and the block table compressed with lz4hc. at_end=False: format 7 with
     the table after the header (what Unity 2019.4+ writes); True: format 6
     with the table at the end of the bundle (flag 0x80). Written with the
@@ -398,7 +425,7 @@ def make_unity(seed, at_end):
     def comp(raw, hc):
         cap = len(raw) + len(raw) // 255 + 64
         out = ctypes.create_string_buffer(cap)
-        n = (L.LZ4_compress_HC(raw, out, len(raw), cap, 9) if hc else
+        n = (L.LZ4_compress_HC(raw, out, len(raw), cap, level) if hc else
              L.LZ4_compress_default(raw, out, len(raw), cap))
         return out.raw[:n]
     data = b''.join(_discriminating_payload(seed + i) for i in range(8))
@@ -789,8 +816,9 @@ def main():
     if lz4ffast is not None:
         write(d, '75_lz4f_fast.bin', lz4ffast)
 
-    for nm, end in (('78_unity_v7.bin', False), ('79_unity_end.bin', True)):
-        u = make_unity(SEED, end)
+    for nm, end, lv in (('78_unity_v7.bin', False, 9), ('79_unity_end.bin', True, 9),
+                        ('85_unity_hc12.bin', False, 12)):
+        u = make_unity(SEED, end, lv)
         if u is not None:
             write(d, nm, u)
         else:
@@ -812,6 +840,7 @@ def main():
               ' (sin cobertura de -mpoa)', file=sys.stderr)
 
     write(d, '83_fsb_ima.bin', make_fsb_ima())
+    write(d, '84_fsb_pcm.bin', make_fsb_pcm())
 
     og = make_ogg_files()
     if og is not None:

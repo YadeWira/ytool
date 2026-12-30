@@ -131,6 +131,8 @@ if command -v gcc >/dev/null 2>&1 && \
   # 0.9.9ao: the fast compressors, 16 blocks with an 8-byte header each
   "$WORK/lzo_gen" 1000000 "$CORPUS/51_lzo1x_1.bin" blocks
   "$WORK/lzo_gen" 48000 "$CORPUS/52_lzo1x_1s.bin" blocks # of 3000 bytes
+  # 0.9.9ap: lzo1x_999 and lzo1x_1 in turns, data 999 packs 40 times smaller
+  "$WORK/lzo_gen" 65532 "$CORPUS/53_lzo1x_mix.bin" mixed
 fi
 if [ "${FULL:-0}" = "1" ] && [ -f "$ROOT/test-files2.tar" ]; then
   echo "-- FULL: adding slice of test-files2.tar (300MB) --"
@@ -192,11 +194,13 @@ CODEC_EXPECT="
 75_lz4f_fast.bin|-mlz4f|1
 76_zstd_levels.bin|-mzstd|4
 77_zstd_nocheck.bin|-mzstd|1
-78_unity_v7.bin|-munity|1
-79_unity_end.bin|-munity|1
+78_unity_v7.bin|-munity|9
+79_unity_end.bin|-munity|9
+85_unity_hc12.bin|-munity|9
 50_lzo1x.bin|-mlzo1x|1
 51_lzo1x_1.bin|-mlzo1x|14
 52_lzo1x_1s.bin|-mlzo1x|14
+53_lzo1x_mix.bin|-mlzo1x|12
 71_jpeg_min.bin|-mpja|1
 71_jpeg_min.bin|-mbrunsli|1
 64_jpeg2000.bin|-mpja|2
@@ -207,6 +211,7 @@ CODEC_EXPECT="
 81_flac_files.bin|-mpoa|4
 82_ogg_files.bin|-mpoa|6
 83_fsb_ima.bin|-mfsb|2
+84_fsb_pcm.bin|-mfsb|8
 "
 # (61_png_min.bin, 1.8 KB, PPA leaves as it is: no smaller)
 [ -f libppa.so ] && CODEC_EXPECT="${CODEC_EXPECT}62_png_photo.bin|-mppa|1

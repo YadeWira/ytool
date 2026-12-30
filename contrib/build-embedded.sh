@@ -28,8 +28,9 @@ case "$T" in
   *) echo "unknown target $T" >&2; exit 1 ;;
 esac
 O="$ROOT/contrib/embedded/$FT"; mkdir -p "$O"
-rm -f "$O"/*.zst "$O/none.bin" "$O/embedded.rc"
+rm -f "$O"/*.zst "$O/none.bin" "$O/embedded.rc" "$O/embedded.ref"
 RC=""
+REF=""
 add() { # resource name, library, file
   zstd -q -f -19 "$2" -o "$O/$3"
   RC="$RC$1 RCDATA \"$3\"\n"
@@ -44,25 +45,25 @@ export CSRC="$ROOT/contrib/.csrc"; mkdir -p "$CSRC"
 . "$ROOT/contrib/pin-repo.sh"
 ZT="$(mktemp -d)"; trap 'rm -rf "$ZT"' EXIT
 if fetch_zpaqstd "$ZP" "$ZT/zpaqstd.lib" "$O" nobzip3 >/dev/null; then
-  add YZPAQSTD "$ZT/zpaqstd.lib" zpaqstd.zst
+  add YZPAQSTD "$ZT/zpaqstd.lib" zpaqstd.zst; REF="$REF zpaq-std $ZPAQSTD_VER"
 else
   echo "   (no libzpaqstd without bzip3: embedded.res without zpaq-std)" >&2
   rm -f "$O"/zpaqstd-*.txt
 fi
 if fetch_poa "$ZP" "$ZT/poa.lib" "$O" >/dev/null; then
-  add YPOA "$ZT/poa.lib" poa.zst
+  add YPOA "$ZT/poa.lib" poa.zst; REF="$REF POA $POA_VER"
 else
   echo "   (no POA library: embedded.res without POA)" >&2
   rm -f "$O"/poa-LICENSES.txt
 fi
 if fetch_ppa "$ZP" "$ZT/ppa.lib" "$O" >/dev/null; then
-  add YPPA "$ZT/ppa.lib" ppa.zst
+  add YPPA "$ZT/ppa.lib" ppa.zst; REF="$REF PPA $PPA_VER"
 else
   echo "   (no PPA library: embedded.res without PPA)" >&2
   rm -f "$O"/ppa-LICENSES.txt
 fi
 if fetch_pmpa "$ZP" "$ZT/pmpa.lib" "$O" >/dev/null; then
-  add YPMPA "$ZT/pmpa.lib" pmpa.zst
+  add YPMPA "$ZT/pmpa.lib" pmpa.zst; REF="$REF PMPA $PMPA_VER"
 else
   echo "   (no PMPA library: embedded.res without PMPA)" >&2
   rm -f "$O"/pmpa-LICENSES.txt
@@ -73,6 +74,9 @@ if [ -z "$RC" ]; then
 fi
 printf "$RC" > "$O/embedded.rc"
 ( cd "$O" && fpcres embedded.rc -o embedded.res -of res >/dev/null )
+# which versions are inside: winbuild-wine.sh stops if they are not the pinned
+# ones (0.9.9an and 0.9.9ao for Windows, full, had 0.9.9am's: no ADPCM)
+echo "${REF# }" > "$O/embedded.ref"
 echo "   OK -> contrib/embedded/$FT/embedded.res ($(stat -c %s "$O/embedded.res") bytes: $(grep -o '^[A-Z]*' "$O/embedded.rc" | tr '\n' ' '))"
 # FPC copies the .res next to EmbeddedLib's unit when it compiles it, and
 # does not look at the .res again: a new resource reached the binary only

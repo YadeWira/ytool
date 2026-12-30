@@ -376,6 +376,15 @@ for spec in "x64:" "x86:-x86"; do
       cmp -s "$D/zpaqstd.dll" "$zref" \
         || die "zpaqstd${sfx}.dll no es la de zpaq-std $local_zv (pin-repo.sh): correr fetch_zpaqstd windows-$zw"
     fi
+    # 0.9.9ap: the same for the pack family's (0.9.9ao's full packages had
+    # 0.9.9am's POA inside: winbuild-wine.sh checks that one)
+    case "$d" in pja|poa|ppa|pmpa)
+      pf="$ROOT/contrib/pin-repo.sh"; [ "$d" = pja ] && pf="$ROOT/contrib/build-plugins-windows.sh"
+      pv="$(sed -n "s/^$(echo "$d" | tr a-z A-Z)_VER=\"\(.*\)\"/\1/p" "$pf")"
+      zw="${arch%-plugins}"; pn="$d-$pv-lib-windows-$zw"
+      unzip -p "$ROOT/contrib/.csrc/$pn.zip" "$pn/$d.dll" 2>/dev/null | cmp -s - "$D/$d.dll" \
+        || die "${d}${sfx}.dll no es la de la version $pv: correr build-plugins-windows*.sh"
+    esac
   done
   for e in $WIN_EXES; do
     [ -f "$ROOT/${e}${sfx}.exe" ] || die "falta ${e}${sfx}.exe para $arch"

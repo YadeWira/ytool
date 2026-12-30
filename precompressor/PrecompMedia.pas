@@ -333,6 +333,58 @@ begin
     end;
 end;
 
+// 0.9.9ap: Frames samples of Ch channels of Bytes bytes each, no WAV header,
+// into a .flac at OutBuff; its size, 0 if it does not fit or FLAC fails (it
+// decodes what it writes and compares: set_verify)
+function FlacEncodePCM(ctx: Pointer; cd: PFlacEncCD; InBuff: PByte;
+  Frames, Ch, Bytes, Rate: Integer; OutBuff: PByte; OutSize: Integer;
+  Level: Integer): Integer;
+const
+  BLOCK = 4096;
+var
+  I, N: Integer;
+  ok: Boolean;
+  pcm: TArray<Integer>;
+begin
+  Result := 0;
+  ok := FLAC__stream_encoder_set_verify(ctx, True) and
+    FLAC__stream_encoder_set_compression_level(ctx, Level) and
+    FLAC__stream_encoder_set_channels(ctx, Ch) and
+    FLAC__stream_encoder_set_bits_per_sample(ctx, Bytes * 8) and
+    FLAC__stream_encoder_set_sample_rate(ctx, Rate);
+  if not ok then
+    exit;
+  SetLength(pcm, BLOCK * Ch);
+  cd^.Error := False;
+  cd^.Output.Update(OutBuff, OutSize);
+  cd^.Output.Size := 0;
+  try
+    ok := FLAC__stream_encoder_init_stream(ctx, @FlacEncoderWriteCB, nil, nil,
+      nil, cd) = 0;
+    while ok and not cd^.Error and (Frames > 0) do
+    begin
+      N := Min(Frames, BLOCK);
+      case Bytes of
+        1: for I := 0 to N * Ch - 1 do
+            pcm[I] := PShortInt(InBuff)[I];
+        2: for I := 0 to N * Ch - 1 do
+            pcm[I] := PSmallInt(InBuff)[I];
+      else
+        for I := 0 to N * Ch - 1 do
+          pcm[I] := InBuff[I * 3] or (InBuff[I * 3 + 1] shl 8) or
+            (Integer(PShortInt(InBuff)[I * 3 + 2]) * 65536);
+      end;
+      ok := FLAC__stream_encoder_process_interleaved(ctx, pcm[0], N);
+      Inc(InBuff, N * Ch * Bytes);
+      Dec(Frames, N);
+    end;
+  finally
+    ok := FLAC__stream_encoder_finish(ctx) and ok;
+    if ok and not cd^.Error then
+      Result := cd^.Output.Size;
+  end;
+end;
+
 function FlacDecode(ctx: Pointer; cd: PFlacDecCD; InBuff: PByte;
   InSize: Integer; OutBuff: PByte; OutSize: Integer): Integer;
 var
@@ -885,6 +937,18 @@ const
   // POA sets up 16 MB for each call: a shorter sound takes 17 ms to save a few
   // hundred bytes, and banks may have thousands
   FSB_IMA_MIN = 2048;
+  // 0.9.9ap: PCM of 8, 16 or 24 bits, of one to eight channels, through FLAC.
+  // The mode (1 to 3: bytes a sample) goes where the rate does, no sound has
+  // one so low; an older ytool stops with an error at it. A sound is cut into
+  // streams of 1 MB: they run in parallel, and one longer than the chunk
+  // (-c) is taken too. The stream is [the .flac][the bytes after the last
+  // whole sample]. The rate given to FLAC is fixed: it changes no sample.
+  FSB_MODE_PCM8 = 1;
+  FSB_MODE_PCM24 = 3;
+  FSB_PCM_MIN = 2048;
+  FSB_PCM_PIECE = 1 shl 20;
+  FSB_FLAC_LEVEL = 8;
+  FSB_FLAC_RATE = 44100;
 
 // 0.9.9s: the length of a PNG, APNG or JNG (to IEND) or MNG (to MEND: an MNG
 // has an IEND in each of its images) at B, by walking its chunks: 4 bytes of
@@ -1097,7 +1161,8 @@ var
   More: Boolean;
   Snd: array of TSnd;
   SI: _StrInfo1;
-  Len: Int64;
+  Len, Piece: Int64;
+  Pcm: Boolean;
 begin
   Result := 0;
   if SizeEx - Pos < 64 then
@@ -1108,8 +1173,10 @@ begin
   NTS := PCardinal(Input + Pos + 16)^;
   DS := PCardinal(Input + Pos + 20)^;
   Mode := PCardinal(Input + Pos + 24)^;
+  Pcm := InRange(Mode, FSB_MODE_PCM8, FSB_MODE_PCM24) and
+    CodecAvailable[FLAC_CODEC];
   if (Ver > 1) or ((Mode <> FSB_MODE_VORBIS) and (Mode <>
-    FSB_MODE_IMA)) or (NS = 0) or (NS > 1000000) or
+    FSB_MODE_IMA) and not Pcm) or (NS = 0) or (NS > 1000000) or
     (Int64(SHS) < Int64(NS) * 8) or (SHS > 64 shl 20) or (NTS > 64 shl 20)
   then
     exit;
@@ -1189,7 +1256,16 @@ begin
     Len := Next - Snd[I].Off;
     if (Len < 16) or (Len > Integer.MaxValue div 2) then
       continue;
-    if Mode = FSB_MODE_IMA then
+    Piece := Len;
+    if Pcm then
+    begin
+      if (Len < FSB_PCM_MIN) or not InRange(Snd[I].Ch, 1, 8) then
+        continue;
+      Snd[I].Rate := Mode;
+      Snd[I].Crc := 0;
+      Piece := FSB_PCM_PIECE - FSB_PCM_PIECE mod (Snd[I].Ch * Mode);
+    end
+    else if Mode = FSB_MODE_IMA then
     begin
       if (Len < FSB_IMA_MIN) or not InRange(Snd[I].Ch, 1, 2) then
         continue;
@@ -1197,20 +1273,28 @@ begin
       Snd[I].Crc := 0;
     end
     else if not Snd[I].HasCrc or not InRange(Snd[I].Ch, 1, 255) or
-      not InRange(Snd[I].Rate, 1, $FFFFF) then
+      not InRange(Snd[I].Rate, FSB_MODE_PCM24 + 1, $FFFFF) then
       continue;
-    FillChar(SI, SizeOf(SI), 0);
-    SI.Position := Data0 + Snd[I].Off;
-    SI.OldSize := Len;
-    SI.NewSize := Len;
-    SI.Resource := Integer(Snd[I].Crc);
-    SI.Option := 0;
-    SetBits(SI.Option, FSB_CODEC, 0, 3);
-    SetBits(SI.Option, Snd[I].Ch, 3, 8);
-    SetBits(SI.Option, Snd[I].Rate, 11, 20);
-    SI.Status := TStreamStatus.None;
-    Funcs^.LogScan1(MediaCodecs[FSB_CODEC], SI.Position, SI.OldSize, -1);
-    Add(Instance, @SI, nil, nil);
+    Next := Data0 + Snd[I].Off;
+    while Len > 0 do
+    begin
+      if Len < 2 * Piece then
+        Piece := Len;
+      FillChar(SI, SizeOf(SI), 0);
+      SI.Position := Next;
+      SI.OldSize := Piece;
+      SI.NewSize := Piece;
+      SI.Resource := Integer(Snd[I].Crc);
+      SI.Option := 0;
+      SetBits(SI.Option, FSB_CODEC, 0, 3);
+      SetBits(SI.Option, Snd[I].Ch, 3, 8);
+      SetBits(SI.Option, Snd[I].Rate, 11, 20);
+      SI.Status := TStreamStatus.None;
+      Funcs^.LogScan1(MediaCodecs[FSB_CODEC], SI.Position, SI.OldSize, -1);
+      Add(Instance, @SI, nil, nil);
+      Inc(Next, Piece);
+      Dec(Len, Piece);
+    end;
   end;
 end;
 
@@ -1776,7 +1860,29 @@ begin
           end;
       end;
     FSB_CODEC:
-      if GetBits(StreamInfo^.Option, 11, 20) = 0 then
+      if InRange(GetBits(StreamInfo^.Option, 11, 20), FSB_MODE_PCM8,
+        FSB_MODE_PCM24) then
+      begin
+        I := GetBits(StreamInfo^.Option, 11, 20);
+        J := GetBits(StreamInfo^.Option, 3, 8);
+        if not CodecAvailable[FLAC_CODEC] or not InRange(J, 1, 8) then
+          exit;
+        if not Assigned(cctx[Instance]) then
+          cctx[Instance] := FLAC__stream_encoder_new;
+        // what is left after the last whole sample
+        Y := StreamInfo^.OldSize mod (I * J);
+        Res1 := FlacEncodePCM(cctx[Instance], @ccd[Instance], OldInput,
+          StreamInfo^.OldSize div (I * J), J, I, FSB_FLAC_RATE, NewInput,
+          StreamInfo^.NewSize, FSB_FLAC_LEVEL);
+        if (Res1 > 0) and (Res1 + Y < StreamInfo^.OldSize) then
+        begin
+          Move((PByte(OldInput) + StreamInfo^.OldSize - Y)^,
+            (PByte(NewInput) + Res1)^, Y);
+          StreamInfo^.NewSize := Res1 + Y;
+          Result := True;
+        end;
+      end
+      else if GetBits(StreamInfo^.Option, 11, 20) = 0 then
       begin
         // IMA ADPCM: POA decodes its result and compares it before POA_OK
         PjaOut := nil;
@@ -1987,7 +2093,36 @@ begin
     FSB_CODEC:
       begin
         Res := 0;
-        if GetBits(StreamInfo.Option, 11, 20) = 0 then
+        I := GetBits(StreamInfo.Option, 11, 20);
+        if InRange(I, FSB_MODE_PCM8, FSB_MODE_PCM24) then
+        begin
+          if not CodecAvailable[FLAC_CODEC] then
+            raise Exception.Create('the .ytp has PCM sounds of FSB5 banks: ' +
+              'the FLAC library is needed to decode it');
+          J := GetBits(StreamInfo.Option, 3, 8);
+          if not InRange(J, 1, 8) or (StreamInfo.OldSize <= 0) then
+            exit;
+          Y := StreamInfo.OldSize mod (I * J);
+          if StreamInfo.NewSize <= Y then
+            exit;
+          Buffer := Funcs^.Allocator(Instance, StreamInfo.OldSize);
+          if not Assigned(dctx[Instance]) then
+            dctx[Instance] := FLAC__stream_decoder_new;
+          Res := FlacDecode(dctx[Instance], @dcd[Instance], Input,
+            StreamInfo.NewSize - Y, Buffer, StreamInfo.OldSize - Y);
+          Result := Int64(Res) = StreamInfo.OldSize - Y;
+          if Result then
+          begin
+            Move((PByte(Input) + StreamInfo.NewSize - Y)^,
+              (Buffer + StreamInfo.OldSize - Y)^, Y);
+            Res := StreamInfo.OldSize;
+            Output(Instance, Buffer, Res);
+          end;
+          Funcs^.LogRestore(MediaCodecs[X], PChar(Params), StreamInfo.NewSize,
+            Res, -1, Result);
+          exit;
+        end;
+        if I = 0 then
         begin
           // IMA ADPCM. max_size: the sound's size; POA also checks its hash
           if not POADLL.Bind or (StreamInfo.NewSize <= 0) or

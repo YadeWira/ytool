@@ -17,6 +17,9 @@
  *       tests/lzo_gen <raw_len> <salida.lzo> blocks   (0.9.9ao: 16 bloques de los
  *       compresores rapidos lzo1x_1, _1_15, _1_11 y _1_12, cada uno tras una
  *       cabecera de 8 bytes: tamano original y comprimido)
+ *       tests/lzo_gen <raw_len> <salida.lzo> mixed    (0.9.9ap: 12 bloques, uno de
+ *       lzo1x_999 y otro de lzo1x_1, de datos en los que el 999 deja 40 veces
+ *       menos: que lo que da uno no descarte los del otro)
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -57,6 +60,18 @@ int main(int argc, char **argv) {
     unsigned char *out = malloc((size_t)rawlen * 2 + 512);
     lzo_uint outlen = (lzo_uint)rawlen * 2 + 512;
     void *wrk = malloc(WRK);
+    if (argc > 3 && !strcmp(argv[3], "mixed")) {
+        FILE *b = fopen(argv[2], "wb"); if (!b) { perror("fopen"); return 1; }
+        for (int i = 0; i < 12; i++) {
+            unsigned char a[40];
+            for (p = 0; p < 40; p++) a[p] = i * 4 + (nb() & 3);
+            for (p = 0; p < rawlen; p++) raw[p] = a[p / 6 % 40];
+            outlen = (lzo_uint)rawlen * 2 + 512;
+            if ((i & 1 ? lzo1x_1_compress : lzo1x_999_compress)(raw, rawlen, out, &outlen, wrk) != 0) return 1;
+            fwrite(out, 1, outlen, b);
+        }
+        fclose(b); return 0;
+    }
     if (argc > 3) {
         comp_fn fns[4] = { lzo1x_1_compress, lzo1x_1_15_compress, lzo1x_1_11_compress, lzo1x_1_12_compress };
         FILE *b = fopen(argv[2], "wb"); if (!b) { perror("fopen"); return 1; }

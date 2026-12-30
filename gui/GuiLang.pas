@@ -147,10 +147,10 @@ const
     // sHWavpack
     ('WavPack', 'WavPack', 'WavPack', 'WavPack'),
     // sHFsb
-    ('FMOD sound banks (FSB5, Vorbis/ADPCM), through POA: slow',
-     'bancos de sonido de FMOD (FSB5, Vorbis/ADPCM), con POA: lento',
-     'bancos de som do FMOD (FSB5, Vorbis/ADPCM), com o POA: lento',
-     'звуковые банки FMOD (FSB5, Vorbis/ADPCM), через POA: медленно'),
+    ('FMOD sound banks (FSB5, Vorbis/ADPCM/PCM): slow, but not PCM',
+     'bancos de sonido de FMOD (FSB5, Vorbis/ADPCM/PCM): lento, salvo PCM',
+     'bancos de som do FMOD (FSB5, Vorbis/ADPCM/PCM): lento, exceto PCM',
+     'звуковые банки FMOD (FSB5, Vorbis/ADPCM/PCM): медленно, кроме PCM'),
     // sHPmpa
     ('MP3, MP2 and MP1, with their tags, through PMPA',
      'MP3, MP2 y MP1, con sus etiquetas, con PMPA',

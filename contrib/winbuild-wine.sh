@@ -25,6 +25,8 @@ FPC="$WINEPREFIX/drive_c/fpc324/bin/i386-win32/fpc.exe"
 [ -f "$FPC" ] || { echo "no $FPC" >&2; exit 1; }
 [ -f "$LCL/lcl/forms.pp" ] || { echo "no Lazarus sources in $LCL" >&2; exit 1; }
 REF="$(sed -n 's/^PJA_REF="\([0-9a-f]*\)".*/\1/p' contrib/build-pja.sh)"
+pin() { sed -n "s/^$1_VER=\"\(.*\)\".*/\1/p" contrib/pin-repo.sh; }
+EMB="zpaq-std $(pin ZPAQSTD) POA $(pin POA) PPA $(pin PPA) PMPA $(pin PMPA)"
 run() { # log, fpc arguments
   local log="$1"; shift
   wine "$FPC" "$@" > "$log" 2>&1 || { echo "failed: $log" >&2; grep -E 'Error:|Fatal:|undefined' "$log" >&2; return 1; }; }
@@ -34,6 +36,9 @@ build() { # x64|x86
   local P="contrib/pja/out/$T" J=contrib/.csrc/pja-src/pas U=".fpcout-wine-$a"
   # the C objects must be of the PJA whose units are compiled here
   [ "$(cat "$P/c.ref" 2>/dev/null)" = "$REF" ] || { echo "PJA's C objects for $T are not of $REF: contrib/build-pja.sh" >&2; return 1; }
+  # and the libraries inside, the pinned ones
+  local E; E="$(cat "contrib/embedded/$T/embedded.ref" 2>/dev/null || true)"
+  [ "$E" = "$EMB" ] || { echo "embedded.res for $T has '$E', not '$EMB': contrib/build-embedded.sh" >&2; return 1; }
   rm -rf "$P/u" "$U"; mkdir -p "$P/u" "$U/full" "$U/plugins" "$U/gui"
   rm -f "$OUT/ytool$S.exe" "$OUT/ytool$S-plugins.exe" "$OUT/ytool-gui$S.exe"
   run "$U/pja.log" $F -O3 -dPJA_FAST -Fu$J -Fi$J "-Fo$P/c" "-FU$P/u" contrib/pja/PjaBuiltin.pas

@@ -108,6 +108,7 @@ type
     Log: AnsiString;
     Done, Ok, TooSlow: Boolean;
     Seconds: Double;
+    Gain: Int64;               // what it saves with -osrep, if only so
     OutSize: Int64;            // on the whole input: each part's, by what
     Processed, Found: Integer; // its sample stands for
   end;
@@ -574,14 +575,15 @@ begin
       // balanced: a slow best codec that gains under 5% gives way to the
       // group's quick one (Alt), if that one is not slow too
       if (Mode = 1) and IsSlow(Trials[K], Base) and
-        (Base.OutSize - Trials[K].OutSize < Base.OutSize div 20) then
+        (Max(Base.OutSize - Trials[K].OutSize, Trials[K].Gain) <
+        Base.OutSize div 20) then
         K := Alt[I];
       with Trials[K] do
       begin
         // (one that gains 5% or more was left out of balanced too, until
         // 0.9.9an: zlib at -29% beside zeros, which pack in no time)
         if IsSlow(Trials[K], Base) and ((Mode = 0) or (Mode = 1) and
-          (Base.OutSize - OutSize < Base.OutSize div 20)) then
+          (Max(Base.OutSize - OutSize, Gain) < Base.OutSize div 20)) then
           continue;
         P := Method.Split(['+']);
         for J := Low(P) to High(P) do
@@ -657,6 +659,8 @@ begin
       finally
         Free;
       end;
+    // a cancel cuts it short: no reason to call the .ytp damaged
+    CleanupWaitIfCancelled;
     Seconds := Seconds + (Now - T0) * 86400;
     Result := SameContent(Samples[I].Path, Restored) and Result;
     DeleteFile(Restored);
@@ -708,7 +712,7 @@ var
   Only: TStringList;
   Trials, Final: TTrials;
   Base: TTrial;
-  Groups, Hints, Skipped, Silent, Unrebuilt, Unknown: TStringList;
+  Groups, HidGroups, Hints, Skipped, Silent, Unrebuilt, Unknown: TStringList;
   RealSize, InSize, FreeRoom, Need: Int64;
   I, J, Jobs, Threads, Level: Integer;
   Sampled, Verbose, IsFolder: Boolean;
@@ -717,7 +721,7 @@ var
   S, M, FastFinal: String;
   BalFinals, MaxFinals: TArray<String>;
   X: TArray<String>;
-  BestIdx, FastIdx: array of Integer;
+  BestIdx, FastIdx, HidIdx, AllIdx, AllAlt: TArray<Integer>;
   Gain: Int64;
   Bal, Main, Fst, Mx: Integer;
   AllRestored: Boolean;
@@ -923,6 +927,7 @@ begin
 
   Only := TStringList.Create;
   Groups := TStringList.Create;
+  HidGroups := TStringList.Create;
   Hints := TStringList.Create;
   Skipped := TStringList.Create;
   Silent := TStringList.Create;
@@ -1117,7 +1122,81 @@ begin
         '-osrep takes it out before the final compressor (not counted here)',
         [Far * 100, IfThen(IsFolder, 'folder', 'file'), UISize(FarFrom)]);
 
-    if Groups.Count = 0 then
+    // 0.9.9ap: a codec that unpacks can leave more after the final compressor
+    // alone, and yet pay with -osrep: what it unpacks may repeat far apart and
+    // did not when packed (the same bundles for two systems: 33 MB as they
+    // are, 51 unpacked, 24 unpacked with -osrep). The best of each such group
+    // that rebuilds most of what it finds is tried with -osrep, against the
+    // same without it: only what the codec itself saves counts.
+    SetLength(HidIdx, 0);
+    HidGroups.Clear;
+    for I := 1 to High(Trials) do
+      with Trials[I] do
+        // (one that changes nothing, under 0.1%, has too little to repeat)
+        if Ok and (Processed > 0) and (Int64(Processed) * 2 >= Found) and
+          (OutSize > Base.OutSize + Base.OutSize div 1000) and
+          (Groups.IndexOf(Group) < 0) and MatchStr(Group, ['unity', 'deflate',
+          'zstd', 'lz4', 'lz4f', 'lzo', 'lzma', 'lzip', 'oodle']) then
+        begin
+          J := HidGroups.IndexOf(Group);
+          if J < 0 then
+          begin
+            HidGroups.Add(Group);
+            Insert(I, HidIdx, Length(HidIdx));
+          end
+          else if OutSize < Trials[HidIdx[J]].OutSize then
+            HidIdx[J] := I;
+        end;
+
+    AllIdx := nil;
+    AllAlt := nil;
+    if Length(HidIdx) > 0 then
+    begin
+      // each on its own: one that only loses would go along with one that pays
+      Final := nil;
+      Combine(Trials, BestIdx, BestIdx, Base, 2, M, X);
+      Insert(NewTrial('without', M, X + ['-osrep', '-l9']), Final, 0);
+      for I := 0 to High(HidIdx) do
+      begin
+        AllIdx := BestIdx + [HidIdx[I]];
+        Combine(Trials, AllIdx, AllIdx, Base, 2, M, X);
+        Insert(NewTrial('with', M, X + ['-osrep', '-l9']), Final,
+          Length(Final));
+      end;
+      for I := 0 to High(Final) do
+        Final[I].OwnFinal := True;
+      RunTrials(Final, Max(Jobs, 2), False, 'Trying with -osrep');
+      AllIdx := HidIdx;
+      HidIdx := nil;
+      // under 1%: not worth unpacking it all
+      if Final[0].Ok then
+        for I := 0 to High(AllIdx) do
+          if Final[I + 1].Ok and (Final[I + 1].OutSize < Final[0].OutSize -
+            Final[0].OutSize div 100) and (Final[I + 1].OutSize <
+            Base.OutSize - Base.OutSize div 100) then
+          begin
+            Trials[AllIdx[I]].Gain := Final[0].OutSize - Final[I + 1].OutSize;
+            Insert(AllIdx[I], HidIdx, Length(HidIdx));
+          end;
+      AllIdx := BestIdx + HidIdx;
+    end;
+
+    // 0.9.9ap: no codec pays: -osrep alone may, on an input tried whole
+    // (the pass over a sampled one looked for it)
+    if (Groups.Count = 0) and (Length(HidIdx) = 0) and (FarNote = '') and
+      not Sampled then
+    begin
+      Final := nil;
+      Insert(NewTrial('osrep', '', ['-osrep']), Final, 0);
+      RunTrials(Final, Max(Jobs, 1), False, 'Trying -osrep');
+      if Final[0].Ok and (Final[0].OutSize < Base.OutSize - Base.OutSize div 50)
+      then
+        FarNote := Format('it repeats data far apart: %s instead of %s (%s)',
+          [UISize(Final[0].OutSize), UISize(Base.OutSize),
+          Pct(Final[0].OutSize, Base.OutSize)]);
+    end;
+
+    if (Groups.Count = 0) and (Length(HidIdx) = 0) then
     begin
       // one that failed or was too slow is not known to be of no use
       WriteLine(IfThen(Unknown.Count = 0, 'No codec', 'None of the codecs ' +
@@ -1134,7 +1213,7 @@ begin
         WriteLine(UIYellow('  hint: ') + Hints[I]);
       if FarNote <> '' then
       begin
-        // not measured: said so
+        // of a sampled input, not measured: said so
         WriteLine('');
         WriteLine(UIBold('Recommended: ') + UICyan('ytool precomp -osrep ' +
           LevelArg + ' input output'));
@@ -1207,8 +1286,28 @@ begin
           Length(Final));
         Final[High(Final)].OwnFinal := True;
       end;
+    // those that pay only with -osrep (HidIdx)
+    if Length(HidIdx) > 0 then
+    begin
+      AllAlt := FastIdx + HidIdx;
+      Combine(Trials, AllIdx, AllAlt, Base, 1, M, X);
+      // the slow ones stay out of it, unless they are all there is
+      if M = '' then
+        Combine(Trials, AllIdx, AllAlt, Base, 2, M, X);
+      for S in BalFinals do
+      begin
+        Insert(NewTrial('balanced', M, X + ['-osrep', S]), Final,
+          Length(Final));
+        Final[High(Final)].OwnFinal := True;
+      end;
+    end
+    else
+    begin
+      AllIdx := BestIdx;
+      AllAlt := FastIdx;
+    end;
     // max: every codec, OSREP, each final stage
-    Combine(Trials, BestIdx, FastIdx, Base, 2, M, X);
+    Combine(Trials, AllIdx, AllAlt, Base, 2, M, X);
     for S in MaxFinals do
     begin
       Insert(NewTrial('max', M, X + ['-osrep', S]), Final, Length(Final));
@@ -1309,6 +1408,7 @@ begin
     RemoveWorkDir;
     Only.Free;
     Groups.Free;
+    HidGroups.Free;
     Hints.Free;
     Skipped.Free;
     Silent.Free;

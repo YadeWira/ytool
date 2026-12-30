@@ -119,15 +119,282 @@ begin
     Result := 'l' + Level.ToString + ':v' + LZO1X_999.ToString;
 end;
 
+// 0.9.9ap: where the LZO1X stream that would start at P ends (the offset from
+// Base after its end mark), 0 if it is none: it takes a match from before its
+// start, unpacks to more than MaxOut, runs into the end of the data at Last or
+// ends in other bytes than the compressors' 11 00 00. Only the tokens are
+// followed, nothing is unpacked: unpacking each start again up to every end
+// mark on its way took minutes in textures. Two starts whose tokens meet go
+// the same way from there on, so what a walk finds is remembered at one token
+// in each cell of the data (Walk): where it ends, how much it unpacks from
+// there, and how much has to be unpacked before it (Need) for its matches.
+const
+  LWALK_CELLS = 1 shl 17; // at most this many, of 32 bytes or more each
+  LWALK_WAYS = 2;         // walks remembered in each
+  LWALK_SHORT = 32;       // tokens: a shorter walk is not worth remembering
+
+type
+  TLZOCell = record
+    Key: Cardinal; // offset in the cell * 4 + kind of state + 1; 0: free
+    EndAt: Integer; // 0: none; -1: not known, Need and Rest are at least that
+    Need, Rest: Integer;
+  end;
+
+  TLZOStep = record
+    Cell: Integer;
+    Key: Cardinal;
+    Done, Need: Integer; // unpacked before it; most a match after it lacks
+  end;
+
+  TLZOWalk = record
+    Shift: Integer; // 0: not made yet
+    Cells: array of array [0 .. LWALK_WAYS - 1] of TLZOCell;
+    Path: array of TLZOStep;
+  end;
+
+function LZO1XEnd(Base, P, Last: PByte; MaxOut: Integer;
+  var Walk: TLZOWalk): NativeInt;
+const
+  NONE = Low(Integer) div 2;
+var
+  T, State, Lits, N, I, W, C, Tokens: Integer;
+  Len, Off, Done: NativeInt;
+  K: Cardinal;
+  EndAt, WalkNeed, Total: Integer;
+  Known: TLZOCell;
+
+  // a length in more bytes: each zero is 255, up to one that is not
+  function More(var L: NativeInt): Boolean;
+  begin
+    while (P < Last) and (P^ = 0) and (L <= MaxOut) do
+    begin
+      Inc(L, 255);
+      Inc(P);
+    end;
+    Result := (P < Last) and (L <= MaxOut);
+    if Result then
+    begin
+      Inc(L, P^);
+      Inc(P);
+    end;
+  end;
+
+begin
+  Result := 0;
+  if P >= Last then
+    exit;
+  if Walk.Shift = 0 then
+  begin
+    Walk.Shift := 5;
+    while (Last - Base) shr Walk.Shift >= LWALK_CELLS do
+      Inc(Walk.Shift);
+    SetLength(Walk.Cells, (Last - Base) shr Walk.Shift + 1);
+    SetLength(Walk.Path, Length(Walk.Cells));
+  end;
+  N := 0;
+  Tokens := 0;
+  Done := 0;
+  State := 0;
+  EndAt := 0;
+  WalkNeed := NONE; // what a token met before lacks
+  Total := 0;
+  if P^ > 17 then
+  begin
+    T := P^ - 17;
+    Inc(P);
+    if Last - P < T + 3 then
+      exit;
+    Inc(P, T);
+    Done := T;
+    State := Min(T, 4);
+  end;
+  while True do
+  begin
+    if Done > MaxOut then
+    begin
+      // from this start, not from every one
+      EndAt := -1;
+      Total := Done;
+      break;
+    end;
+    Inc(Tokens);
+    C := (P - Base) shr Walk.Shift;
+    K := Cardinal((P - Base) and (NativeInt(1) shl Walk.Shift - 1)) * 4 +
+      Cardinal(Ord(State > 0) + Ord(State = 4)) + 1;
+    W := -1;
+    for I := 0 to LWALK_WAYS - 1 do
+      if Walk.Cells[C][I].Key = K then
+      begin
+        W := I;
+        break;
+      end;
+    if W >= 0 then
+    begin
+      Known := Walk.Cells[C][W];
+      if (Known.EndAt >= 0) or (Done < Known.Need) or
+        (Done + Known.Rest > MaxOut) then
+      begin
+        EndAt := Known.EndAt;
+        Total := Done + Known.Rest;
+        WalkNeed := Known.Need - Integer(Done);
+        if EndAt = 0 then
+          WalkNeed := NONE
+        else if (EndAt < 0) or (WalkNeed > 0) or (Total > MaxOut) then
+          Result := 0
+        else
+          Result := EndAt;
+        break;
+      end;
+    end;
+    // the last token of each cell: walks that met are together there
+    if (N = 0) or (Walk.Path[N - 1].Cell <> C) then
+    begin
+      Inc(N);
+      Walk.Path[N - 1].Need := NONE;
+    end
+    else if N > 1 then
+    begin
+      Walk.Path[N - 2].Need := Max(Walk.Path[N - 2].Need,
+        Walk.Path[N - 1].Need);
+      Walk.Path[N - 1].Need := NONE;
+    end
+    else
+      Walk.Path[0].Need := NONE;
+    with Walk.Path[N - 1] do
+    begin
+      Cell := C;
+      Key := K;
+    end;
+    Walk.Path[N - 1].Done := Done;
+    if Last - P < 3 then
+      break;
+    T := P^;
+    Inc(P);
+    if T < 16 then
+    begin
+      if State = 0 then
+      begin
+        Len := T;
+        if T = 0 then
+        begin
+          Len := 15;
+          if not More(Len) then
+            break;
+        end;
+        Inc(Len, 3);
+        if Last - P < Len + 3 then
+          break;
+        Inc(P, Len);
+        Inc(Done, Len);
+        State := 4;
+        continue;
+      end;
+      Lits := T and 3;
+      Off := 1 + T shr 2 + NativeInt(P^) shl 2;
+      Len := 2;
+      if State = 4 then
+      begin
+        Inc(Off, 2048);
+        Len := 3;
+      end;
+      Inc(P);
+    end
+    else if T >= 64 then
+    begin
+      Lits := T and 3;
+      Off := 1 + (T shr 2) and 7 + NativeInt(P^) shl 3;
+      Len := T shr 5 + 1;
+      Inc(P);
+    end
+    else
+    begin
+      if T >= 32 then
+        W := 31
+      else
+        W := 7;
+      Len := T and W;
+      if Len = 0 then
+      begin
+        Len := W;
+        if not More(Len) then
+          break;
+      end;
+      Inc(Len, 2);
+      if Last - P < 2 then
+        break;
+      Lits := P^ and 3;
+      Off := P^ shr 2 + NativeInt(P[1]) shl 6;
+      if T >= 32 then
+        Inc(Off)
+      else
+      begin
+        Inc(Off, (T and 8) shl 11);
+        if Off = 0 then
+        begin
+          // an end: the compressors' own only
+          if (T = $11) and (P^ = 0) then
+          begin
+            EndAt := P + 2 - Base;
+            Result := EndAt;
+            Total := Done;
+          end;
+          break;
+        end;
+        Inc(Off, 16384);
+      end;
+      Inc(P, 2);
+    end;
+    I := Off - Done;
+    Walk.Path[N - 1].Need := Max(Walk.Path[N - 1].Need, I);
+    if I > 0 then
+    begin
+      EndAt := -1;
+      Total := Done;
+      break;
+    end;
+    Inc(Done, Len);
+    State := Lits;
+    if Lits > 0 then
+    begin
+      if Last - P < Lits + 3 then
+        break;
+      Inc(P, Lits);
+      Inc(Done, Lits);
+    end;
+  end;
+  if Tokens < LWALK_SHORT then
+    exit;
+  // backwards: what each remembered token needs is what those after it lack
+  for I := N - 1 downto 0 do
+    with Walk.Path[I] do
+    begin
+      Need := Max(Need, WalkNeed);
+      WalkNeed := Need;
+      // its own place, or the first one, and the oldest goes
+      W := 0;
+      while (W < LWALK_WAYS) and (Walk.Cells[Cell][W].Key <> Key) do
+        Inc(W);
+      if W = LWALK_WAYS then
+      begin
+        for W := LWALK_WAYS - 1 downto 1 do
+          Walk.Cells[Cell][W] := Walk.Cells[Cell][W - 1];
+        W := 0;
+      end;
+      Walk.Cells[Cell][W].Key := Key;
+      Walk.Cells[Cell][W].EndAt := EndAt;
+      Walk.Cells[Cell][W].Need := Max(0, Need + Done);
+      Walk.Cells[Cell][W].Rest := Total - Done;
+    end;
+end;
+
 function GetLZO1XSI(InBuff: Pointer; InSize: Integer; OutBuff: Pointer;
-  OutSize: Integer; StreamInfo: PLZOSI; var Mark: TLZOMark): Boolean;
+  OutSize: Integer; StreamInfo: PLZOSI; var Mark: TLZOMark; Base: PByte;
+  var Walk: TLZOWalk): Boolean;
 const
   MinSize = 256;
-  RetryCount = -1;
 var
-  I, Res: Integer;
   OSize: NativeUInt;
-  Pos: NativeInt;
+  Pos, EndAt: NativeInt;
 
   // the first end mark at offset Start or after it
   function NextMark(Start: NativeInt): Boolean;
@@ -160,37 +427,18 @@ begin
   // decode
   if (InSize <= MinSize) or not NextMark(MinSize) then
     exit;
-  StreamInfo^.CSize := Min(InSize, MinSize);
-  Res := -1;
-  I := 0;
-  while Res <> 0 do
-  begin
-    OSize := OutSize;
-    Res := lzo1x_decompress_safe(InBuff, Min(InSize, StreamInfo^.CSize),
-      OutBuff, @OSize);
-    case Res of
-      0:
-        begin
-          StreamInfo^.DSize := OSize;
-          if (StreamInfo^.CSize > MinSize) then
-            Result := True;
-        end;
-      -4, -7:
-        begin
-          if I = RetryCount then
-            break;
-          if NextMark(StreamInfo^.CSize) then
-          begin
-            Inc(I);
-            StreamInfo^.CSize := Pos + Length(LZOSB)
-          end
-          else
-            break;
-        end;
-    else
-      break;
-    end;
-  end;;
+  EndAt := LZO1XEnd(Base, InBuff, PByte(InBuff) + InSize, OutSize, Walk);
+  if EndAt = 0 then
+    exit;
+  Dec(EndAt, PByte(InBuff) - Base);
+  if EndAt < MinSize + Length(LZOSB) then
+    exit;
+  OSize := OutSize;
+  if lzo1x_decompress_safe(InBuff, EndAt, OutBuff, @OSize) <> 0 then
+    exit;
+  StreamInfo^.CSize := EndAt;
+  StreamInfo^.DSize := OSize;
+  Result := True;
 end;
 
 // Does a stream of the compressors of levels First..Last start at P? They go
@@ -420,11 +668,13 @@ var
   SI: _StrInfo1;
   Mark: TLZOMark;
   Work: Pointer;
+  Walk: TLZOWalk;
   Ahead, Found, Misses: NativeInt;
 begin
   if BoolArray(CodecEnabled, False) then
     exit;
   Work := nil;
+  Walk.Shift := 0;
   try
     Buffer := Funcs^.Allocator(Instance, LMaxSize);
     Pos := 0;
@@ -454,8 +704,8 @@ begin
           continue;
         end;
       end;
-      if GetLZO1XSI(Input + Pos, SizeEx - Pos, Buffer, LMaxSize, @LZOSI, Mark)
-      then
+      if GetLZO1XSI(Input + Pos, SizeEx - Pos, Buffer, LMaxSize, @LZOSI, Mark,
+        Input, Walk) then
       begin
         // bytes before a stream (a header, a size) may unpack too and run into
         // it: a start a little further on that a compressor gives is the right
@@ -476,11 +726,11 @@ begin
           if Found > 0 then
           begin
             if GetLZO1XSI(Input + Pos + Found, SizeEx - Pos - Found, Buffer,
-              LMaxSize, @LZOSI, Mark) then
+              LMaxSize, @LZOSI, Mark, Input, Walk) then
               Inc(Pos, Found)
             else
               GetLZO1XSI(Input + Pos, SizeEx - Pos, Buffer, LMaxSize, @LZOSI,
-                Mark);
+                Mark, Input, Walk);
           end;
         end;
         Output(Instance, Buffer, LZOSI.DSize);
@@ -556,6 +806,7 @@ var
   X: Integer;
   Res1: NativeUInt;
   Res2: NativeUInt;
+  Skip999: Boolean;
 begin
   Result := False;
   X := GetBits(StreamInfo^.Option, 0, 3);
@@ -566,9 +817,30 @@ begin
   // payloads.
   Buffer := Funcs^.Allocator(Instance, StreamInfo^.NewSize +
     (StreamInfo^.NewSize shr 3) + 67 { lzo2a: n + n/8 + 64 at worst });
+  // 0.9.9ap: other data that happens to unpack unpacks to less than twice its
+  // size, and LZO1X's fastest compressor makes it 2.5 times smaller: no level
+  // of lzo1x_999, the slow ones, gives back what was there. In 18,000 samples
+  // that packed to half or more none left over 1.7 times what the fastest did;
+  // in plainer data (flat images) level 1 leaves 7 times that, so not there.
+  // The other fast ones can leave 4 times that and are always tried. Always
+  // against the same one, never the first of SOList: its order is each
+  // thread's, and the .ytp would change with -t
+  Skip999 := False;
+  if (X = LZO1X_CODEC) and (StreamInfo^.Status < TStreamStatus.Predicted) then
+  begin
+    if not Assigned(WrkMem[Instance]) then
+      WrkMem[Instance] := GetMemory(L_WORKMEM);
+    Res1 := LZO1XCompress(NewInput, StreamInfo^.NewSize, Buffer,
+      WrkMem[Instance], LZO1X_FASTLEVEL);
+    Skip999 := (Res1 > 0) and (Int64(StreamInfo^.OldSize) * 2 >=
+      StreamInfo^.NewSize) and (Int64(Res1) * 5 div 2 + 64 <
+      StreamInfo^.OldSize);
+  end;
   SOList[Instance][X].Index := 0;
   while SOList[Instance][X].Get(I) >= 0 do
   begin
+    if Skip999 and (I < LZO1X_FASTLEVEL) then
+      continue;
     if StreamInfo^.Status >= TStreamStatus.Predicted then
     begin
       if GetBits(StreamInfo^.Option, 3, 4) <> I then
