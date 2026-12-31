@@ -6,9 +6,9 @@ ytool        el programa (precomp, decode, extract, erase, execute, find, replac
 ytool-gui    una ventana para ytool (solo x64; necesita GTK2): empaquetar, desempaquetar,
              analizar y las herramientas; en inglés, español, portugués o ruso
 zpaqstd-*.txt  las licencias de zpaq-std 2.27.0, que va dentro (la compresion final -zsp)
-poa-LICENSES.txt  las licencias de POA 0.8.0, que va dentro (-mfsb, -mpoa)
+poa-LICENSES.txt  las licencias de POA 0.8.1, que va dentro (-mfsb, -mpoa)
 ppa-LICENSES.txt  las licencias de PPA 0.9.4, que va dentro (-mppa)
-pmpa-LICENSES.txt  las licencias de PMPA 0.9.4, que va dentro (-mpmpa)
+pmpa-LICENSES.txt  las licencias de PMPA 0.9.5, que va dentro (-mpmpa)
 
 Van dentro de ytool: plzo (LZO 2.10 reescrito, MIT: -mlzo1x, -mlzo1c, -mlzo2a), zlib
 1.4 (-mzlib, -mpng), lz4 1.11.1, 1.10.0 y 1.7.5 (-mlz4*, -munity), libdeflate 1.27
@@ -16,8 +16,8 @@ Van dentro de ytool: plzo (LZO 2.10 reescrito, MIT: -mlzo1x, -mlzo1c, -mlzo2a), 
 compresion final, -l#), FLAC (-mflac), WavPack (-mwavpack), PJA 0.9.25 (JPEG,
 JPEG-LS y JPEG 2000, -mpja), y comprimidas dentro del programa las bibliotecas de
 preflate (-mpreflate, -mpng), brunsli (-mbrunsli), zpaq-std 2.27.0 sin bzip3 (la
-compresion final -zsp) POA 0.8.0 (-mfsb: bancos de sonido de FMOD con Vorbis, ADPCM o PCM; -mpoa: archivos .flac y Ogg)
-PPA 0.9.4 (-mppa: PNG, APNG, MNG y JNG) y PMPA 0.9.4 (-mpmpa: MP3, MP2 y MP1),
+compresion final -zsp) POA 0.8.1 (-mfsb: bancos de sonido de FMOD con Vorbis, ADPCM o PCM; -mpoa: archivos .flac y Ogg)
+PPA 0.9.4 (-mppa: PNG, APNG, MNG y JNG) y PMPA 0.9.5 (-mpmpa: MP3, MP2 y MP1),
 que carga de memoria al usarlas.
 
 El paquete ytool-linux-*-plugins es el mismo ytool con FLAC, WavPack, PJA, preflate,

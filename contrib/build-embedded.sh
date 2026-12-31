@@ -75,7 +75,7 @@ fi
 printf "$RC" > "$O/embedded.rc"
 ( cd "$O" && fpcres embedded.rc -o embedded.res -of res >/dev/null )
 # which versions are inside: winbuild-wine.sh stops if they are not the pinned
-# ones (0.9.9an and 0.9.9ao for Windows, full, had 0.9.9am's: no ADPCM)
+# ones (0.9.9ao for Windows, full, had 0.9.9an's: no ADPCM)
 echo "${REF# }" > "$O/embedded.ref"
 echo "   OK -> contrib/embedded/$FT/embedded.res ($(stat -c %s "$O/embedded.res") bytes: $(grep -o '^[A-Z]*' "$O/embedded.rc" | tr '\n' ' '))"
 # FPC copies the .res next to EmbeddedLib's unit when it compiles it, and

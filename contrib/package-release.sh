@@ -377,7 +377,7 @@ for spec in "x64:" "x86:-x86"; do
         || die "zpaqstd${sfx}.dll no es la de zpaq-std $local_zv (pin-repo.sh): correr fetch_zpaqstd windows-$zw"
     fi
     # 0.9.9ap: the same for the pack family's (0.9.9ao's full packages had
-    # 0.9.9am's POA inside: winbuild-wine.sh checks that one)
+    # 0.9.9an's POA inside: winbuild-wine.sh checks that one)
     case "$d" in pja|poa|ppa|pmpa)
       pf="$ROOT/contrib/pin-repo.sh"; [ "$d" = pja ] && pf="$ROOT/contrib/build-plugins-windows.sh"
       pv="$(sed -n "s/^$(echo "$d" | tr a-z A-Z)_VER=\"\(.*\)\"/\1/p" "$pf")"
