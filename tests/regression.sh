@@ -2368,6 +2368,82 @@ PY
   else echo "-- *** 0.9.9am: comportamiento equivocado *** --"; fail=$((fail+1)); fi
 fi
 
+# 0.9.9au: -p con la entrada o la salida que fallan (se quedaba esperando para
+# siempre), un .ytp de ytool 2.x, y lo que se lee por delante: un plugin que lo
+# hace en Process (el .ytp salia con otros datos y codigo 0) y una base .xtl
+# (con -t1 y bloques de 1 MB se perdia la mitad de los streams)
+if [ -x "$XTOOL" ]; then
+  AU="$(mktemp -d "$WORK/au.XXXXXX")"; ok=1
+  for v in 2 3 9; do
+    printf 'YTP%s y lo que siga' $v > "$AU/n.ytp"
+    for c in decode info; do
+      if [ $c = decode ]; then "$XTOOL" decode "$AU/n.ytp" "$AU/n.out" > "$AU/l" 2>&1; r=$?; else "$XTOOL" info "$AU/n.ytp" > "$AU/l" 2>&1; r=$?; fi
+      { [ $r = 1 ] && [ ! -e "$AU/n.out" ] && grep "made by a newer ytool: this file needs ytool 2.x" "$AU/l" >/dev/null; } || { ok=0; echo "   $c de YTP$v: $r, $(tail -n 1 "$AU/l")"; }
+    done
+  done
+  printf 'YTP1 y lo que siga' > "$AU/n.ytp"
+  "$XTOOL" decode "$AU/n.ytp" "$AU/n.out" > "$AU/l" 2>&1; grep "Unrecognized .ytp format" "$AU/l" >/dev/null || { ok=0; echo "   decode de YTP1: otro mensaje"; }
+  if [ $LINUX = 1 ]; then
+    # un archivo de /sys dice medir 4096 bytes y tiene menos: es uno que se acorta
+    mkdir "$AU/d1" "$AU/d2"; S=/sys/kernel/mm/transparent_hugepage/enabled; [ -r "$S" ] || S=/sys/kernel/uevent_seqnum
+    head -c 30000000 /dev/urandom > "$AU/d2/a"
+    if [ -r "$S" ] && [ "$(stat -c %s "$S")" != "$(wc -c < "$S")" ]; then
+      ln -s "$S" "$AU/d1/a"; ln -s "$S" "$AU/d2/b"
+      for d in d1 d2; do for t in 1 4; do for x in "" -zsp1; do
+        timeout 60 "$XTOOL" precomp -mzlib -t$t -p64mb $x "$AU/$d" "$AU/c.ytp" > "$AU/l" 2>&1; r=$?
+        { [ $r = 1 ] && [ ! -e "$AU/c.ytp" ] && grep "changed while ytool read it" "$AU/l" >/dev/null; } || { ok=0; echo "   -p64mb $x -t$t, $d que se acorta: $r, $(tail -n 1 "$AU/l")"; }
+      done; done; done
+    fi
+    timeout 60 "$XTOOL" precomp -mzlib -t2 -p16mb "$AU/d2/a" /dev/full > "$AU/l" 2>&1; r=$?
+    { [ $r = 1 ] && grep "write error" "$AU/l" >/dev/null; } || { ok=0; echo "   precomp -p16mb a /dev/full: $r, $(tail -n 1 "$AU/l")"; }
+    # decode: la tercera lectura del .ytp falla (con strace, si se puede usar)
+    "$XTOOL" precomp -mzlib "$AU/d2/a" "$AU/e.ytp" >/dev/null 2>&1
+    if strace -f -qq -o /dev/null true >/dev/null 2>&1; then
+      for t in 1 4; do
+        timeout 60 strace -f -qq -o /dev/null -P "$AU/e.ytp" -e trace=read -e inject=read:error=EIO:when=3 "$XTOOL" decode -t$t -p16mb "$AU/e.ytp" "$AU/e.out" > "$AU/l" 2>&1; r=$?
+        { [ $r = 1 ] && [ ! -e "$AU/e.out" ] && grep "cannot read" "$AU/l" >/dev/null; } || { ok=0; echo "   decode -p16mb -t$t con error de lectura: $r, $(tail -n 1 "$AU/l")"; }
+      done
+    fi
+  fi
+  # lo que se lee por delante
+  mkdir "$AU/pl"
+  python3 - "$AU" <<'PY'
+import random,struct,sys,zlib
+D=sys.argv[1]+'/'; R=random.Random(9); M=65536; C=1<<20
+o=bytearray(R.randbytes(60*C))
+for b in range(60):
+    for k in range(60 if b%6>=2 else 1):
+        p=b*C+k*8000+16; o[p:p+8]=b'RAF1'+struct.pack('<i',5000)
+open(D+'raf.bin','wb').write(o)
+d=bytearray(R.randbytes(40*C)); at=[b*C+C-200000 for b in range(1,28)]; z=[]
+for i,p in enumerate(at):
+    raw=(b'%d hello '%i)*3000+R.randbytes(9000); c=zlib.compress(raw,6); d[p:p+len(c)]=c; z.append((len(c),len(raw)))
+open(D+'fut.bin','wb').write(d)
+# una .xtl: cada stream se da por bueno con un CRC de los 9 MB que le siguen
+with open(D+'pl/fut.xtl','wb') as f:
+    f.write(struct.pack('<i',0x31445458))
+    for p,(a,b) in zip(at,z):
+        pat=bytes(d[p:p+M])
+        f.write(pat[:4]+pat[-4:]+struct.pack('<IiiIi',zlib.crc32(pat),1,9*C,zlib.crc32(bytes(d[p:p+9*C])),4)+b'zlib'+struct.pack('<iqiii',1,0,a,b,0))
+PY
+  for t in "-t1 -c1mb" "-t4 -c1mb" "-t3 -c4mb"; do
+    "$XTOOL" precomp "-bd$AU/pl" -mfut $t "$AU/fut.bin" "$AU/f.ytp" > "$AU/l" 2>&1
+    "$XTOOL" decode "-bd$AU/pl" "$AU/f.ytp" "$AU/f.out" >/dev/null 2>&1
+    { grep "27 / 27" "$AU/l" >/dev/null && cmp -s "$AU/fut.bin" "$AU/f.out"; } || { ok=0; echo "   .xtl $t: $(tr '\r' '\n' < "$AU/l" | grep Streams | tail -n 1)"; }
+  done
+  if [ $LINUX = 1 ] && gcc -O2 -shared -fPIC -o "$AU/pl/raf.so" tests/readahead.c 2>/dev/null; then
+    for i in 1 2 3; do
+      "$XTOOL" precomp "-bd$AU/pl" -mraf -c1mb -t6 "$AU/raf.bin" "$AU/r.ytp" > "$AU/l" 2>&1; r=$?
+      if grep "Method 'raf' not found" "$AU/l" >/dev/null; then echo "   (plugin saltado: gcc no es de esta arquitectura)"; break; fi
+      "$XTOOL" decode "-bd$AU/pl" "$AU/r.ytp" "$AU/r.out" >/dev/null 2>&1
+      { [ $r = 0 ] && cmp -s "$AU/raf.bin" "$AU/r.out"; } || { ok=0; echo "   plugin que lee por delante en Process: $r, $(tail -n 1 "$AU/l")"; }
+    done
+  fi
+  rm -rf "$AU"
+  if [ $ok = 1 ]; then echo "-- -p con errores de lectura y escritura, .ytp de ytool 2.x, lectura por delante: ok --"; pass=$((pass+1))
+  else echo "-- *** 0.9.9au: comportamiento equivocado *** --"; fail=$((fail+1)); fi
+fi
+
 echo "-- resumen: $pass OK, $fail FAIL ($err por exit code != 0, $dead por codec muerto) --"
 [ "$dead" -gt 0 ] && echo "AVISO: $dead caso(s) fueron reversibles pero el codec no proceso NINGUN stream (guardo literal)."
 [ "$err" -gt 0 ] && echo "AVISO: $err caso(s) abortaron; eso NO es un fallo de reversibilidad. Artefactos en $FAILDIR/"

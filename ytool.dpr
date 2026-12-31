@@ -334,6 +334,14 @@ begin
     CleanupSetHandle(ExpandFileName(Path), 0);
 end;
 
+// 0.9.9au: "YTP2" to "YTP9", the marks of ytool 2 and later
+procedure CheckNewer(Magic: Integer);
+begin
+  if ((Magic and $FFFFFF) = $505459) and
+    (((Magic shr 24) and $FF) in [Ord('2')..Ord('9')]) then
+    raise Exception.Create('made by a newer ytool: this file needs ytool 2.x');
+end;
+
 // decode's output, opened at its first byte: by then the .ytp's header has
 // said whether it holds a folder (PrecompMain.DecFolder) or a file and its
 // name (DecName), which decides what Path means:
@@ -1057,6 +1065,7 @@ begin
         try
           SetProgressInput(Input);
           Input.ReadBuffer(I, I.Size);
+          CheckNewer(I);
           if (I <> YTOOL_PRECOMP) and (I <> YTOOL_PRECOMP2) then
             raise Exception.CreateFmt('info: %s was not made by ytool precomp ' +
               '(magic: $%.8x)', [ParamArg[1, 0], I]);
@@ -1239,6 +1248,7 @@ begin
                 end;
               end;
           else
+            CheckNewer(I);
             raise Exception.CreateFmt(
               'Unrecognized .ytp format (bad magic: $%.8x)', [I]);
           end;

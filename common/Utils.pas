@@ -414,11 +414,17 @@ type
     FPosition1, FPosition2: Int64;
     FUsedSize, FMaxSize: Int64;
     FDone: Boolean;
+    // what stopped the caching thread: raised again to whoever uses the stream
+    FFailed: Boolean;
+    FFailClass: ExceptClass;
+    FFailMsg: String;
     FComp: TCacheCompression;
     FCCtx: ZSTD_CCtx;
     FDCtx: ZSTD_DCtx;
     FCached: Int64;
     procedure CacheMemory;
+    procedure DoCache;
+    procedure RaiseFailed;
   public
     constructor Create(Input, Cache: TStream;
       AComp: TCacheCompression = ccNone);
@@ -443,16 +449,25 @@ type
     FPosition1, FPosition2: Int64;
     FUsedSize, FMaxSize: Int64;
     FDone: Boolean;
+    // what stopped the caching thread: raised again to whoever uses the stream
+    FFailed: Boolean;
+    FFailClass: ExceptClass;
+    FFailMsg: String;
     FComp: TCacheCompression;
     FCCtx: ZSTD_CCtx;
     FDCtx: ZSTD_DCtx;
     FCached: Int64;
     procedure CacheMemory;
+    procedure DoCache;
+    procedure RaiseFailed;
   public
     constructor Create(Output, Cache: TStream;
       AComp: TCacheCompression = ccNone);
     destructor Destroy; override;
     function Write(const Buffer; Count: LongInt): LongInt; override;
+    // writes what is left and raises the error there was, if any. To be called
+    // before Free, which cannot tell
+    procedure Finish;
     function Cached(Compressed: PInt64): Int64;
   end;
 
@@ -479,6 +494,8 @@ type
     FError: String;
     FTempFile: String;
     FTempPos: Int64;
+    // what LoadEx took since the round began, of what follows the memory
+    FTaken: Int64;
     FBuffer: array [0 .. FBufferSize - 1] of Byte;
     FDynamic: Boolean;
     FIndex: Integer;
@@ -503,6 +520,9 @@ type
     function Done: Boolean; override;
     procedure Load;
     procedure LoadEx;
+  private
+    procedure DoLoadEx;
+  public
   end;
 
   TDataStore2 = class(TDataStore)
@@ -3627,20 +3647,43 @@ begin
   inherited Destroy;
 end;
 
-procedure TCacheReadStream.CacheMemory;
+procedure TCacheReadStream.DoCache;
 begin
   CopyStream(FInput, FStorage1, Int64.MaxValue, FCallback);
   if not FDone then
-  begin
     FStorage1.Flush;
-    FDone := True;
+end;
+
+// 0.9.9au: an error here (the input cannot be read, or a file got shorter) left
+// FDone unset, and Read waited for ever for data that would not come
+procedure TCacheReadStream.CacheMemory;
+begin
+  try
+    DoCache;
+  except
+    on E: Exception do
+    begin
+      FFailClass := ExceptClass(E.ClassType);
+      FFailMsg := E.Message;
+      ReadWriteBarrier;
+      FFailed := True;
+    end;
   end;
+  ReadWriteBarrier;
+  FDone := True;
+end;
+
+procedure TCacheReadStream.RaiseFailed;
+begin
+  ReadBarrier;
+  raise FFailClass.Create(FFailMsg);
 end;
 
 function TCacheReadStream.Read(var Buffer; Count: Integer): Integer;
 var
   I: Int64;
   J: Integer;
+  Last: Boolean;
 
   procedure DoRead;
   begin
@@ -3680,14 +3723,21 @@ begin
     exit(0);
   if FStorage2.Position = FStorage2.Size then
   begin
-    AtomicExchange(I, FUsedSize);
-    while I = 0 do
-    begin
-      Sleep(1);
+    // FDone is looked at before the size: after it, the last data could come
+    // in between, and be taken for the end of the input
+    repeat
+      if FFailed then
+        RaiseFailed;
+      Last := FDone;
+      ReadBarrier;
       AtomicExchange(I, FUsedSize);
-      if FDone then
+      if (I > 0) or Last then
         break;
-    end;
+      Sleep(1);
+    until False;
+    // (it failed between the two)
+    if (I = 0) and FFailed then
+      RaiseFailed;
     I := Min(FBufferSize, Min(I, FMaxSize - (FPosition2 mod FMaxSize)));
     if I <= 0 then
       exit(0);
@@ -3822,6 +3872,8 @@ var
 begin
   if FMaxSize > FBufferSize then
   begin
+    // (an error is Finish's to tell)
+    FStorage.OnFull := nil;
     FStorage.Free;
     FDone := True;
     FTask.Wait;
@@ -3843,10 +3895,11 @@ begin
   inherited Destroy;
 end;
 
-procedure TCacheWriteStream.CacheMemory;
+procedure TCacheWriteStream.DoCache;
 var
   I: Int64;
   J: Integer;
+  Last: Boolean;
 
   procedure DoRead;
   begin
@@ -3877,14 +3930,15 @@ var
 begin
   while True do
   begin
-    AtomicExchange(I, FUsedSize);
-    while I = 0 do
-    begin
-      Sleep(1);
+    // FDone before the size, as in TCacheReadStream.Read
+    repeat
+      Last := FDone;
+      ReadBarrier;
       AtomicExchange(I, FUsedSize);
-      if FDone then
+      if (I > 0) or Last then
         break;
-    end;
+      Sleep(1);
+    until False;
     I := Min(FBufferSize, Min(I, FMaxSize - (FPosition1 mod FMaxSize)));
     if I <= 0 then
       exit;
@@ -3901,6 +3955,41 @@ begin
     if FDone and (FPosition1 = FPosition2) then
       break;
   end;
+end;
+
+// 0.9.9au: an error here (a full disk) was kept in the task: FOnFull waited for
+// ever for room, or, with little left to write, nobody was told
+procedure TCacheWriteStream.CacheMemory;
+begin
+  try
+    DoCache;
+  except
+    on E: Exception do
+    begin
+      FFailClass := ExceptClass(E.ClassType);
+      FFailMsg := E.Message;
+      ReadWriteBarrier;
+      FFailed := True;
+    end;
+  end;
+end;
+
+procedure TCacheWriteStream.RaiseFailed;
+begin
+  ReadBarrier;
+  raise FFailClass.Create(FFailMsg);
+end;
+
+procedure TCacheWriteStream.Finish;
+begin
+  if FMaxSize <= FBufferSize then
+    exit;
+  FStorage.Flush;
+  ReadWriteBarrier;
+  FDone := True;
+  FTask.Wait;
+  if FFailed then
+    RaiseFailed;
 end;
 
 function TCacheWriteStream.Write(const Buffer; Count: LongInt): LongInt;
@@ -3929,10 +4018,14 @@ begin
   while X < Stream.Size do
   begin
     AtomicExchange(I, FUsedSize);
+    if FFailed then
+      RaiseFailed;
     while FMaxSize - I < FBufferSize do
     begin
       Sleep(1);
       AtomicExchange(I, FUsedSize);
+      if FFailed then
+        RaiseFailed;
     end;
     I := Min(Stream.Size - X, Min(FMaxSize - I,
       FMaxSize - (FPosition2 mod FMaxSize)));
@@ -3999,6 +4092,7 @@ begin
     CleanupAddTemp(ATempFile);
   FTempFile := ATempFile;
   FTempPos := 0;
+  FTaken := 0;
   FDynamic := ADynamic;
   FIndex := 0;
   FSlots := ASlots;
@@ -4063,6 +4157,7 @@ var
 begin
   FInput := AInput;
   FIndex := 0;
+  FTaken := 0;
   if FDynamic then
     FMemStm.Size := (FSlots + 1) * FSize
   else
@@ -4113,7 +4208,13 @@ begin
         FTemp := TFileStreamEx.Create(FTempFile, $100000);
         CleanupSetCloser(FTempFile, TFileStreamEx(FTemp).CleanupRelease);
       end;
-      Dec(LPos, LMemSize);
+      // 0.9.9au: from where the temporary file is read next, not from its
+      // start (what was read ahead in an earlier round came again, and the
+      // streams of a .xtl were not found), less what LoadEx has taken
+      Dec(LPos, LMemSize + FTaken);
+      if LPos < 0 then
+        exit;
+      Inc(LPos, FTempPos);
       if LPos > FTemp.Size then
       begin
         FTemp.Position := FTemp.Size;
@@ -4125,8 +4226,11 @@ begin
           FTemp.WriteBuffer(Buff[0], I);
         end;
       end;
-      if (LPos = FTemp.Position) and (LPos = FTemp.Size) then
+      // (not only if it is there already: another thread may have moved it, and
+      // the read below found the end)
+      if LPos = FTemp.Size then
       begin
+        FTemp.Position := LPos;
         I := FInput.Read(Buffer, Count);
         FTemp.WriteBuffer(Buffer, I);
         Result := I;
@@ -4264,7 +4368,20 @@ begin
   FDone := FMemData[0].Size = 0;
 end;
 
+// 0.9.9au: under the lock of Read. A library plugin can read ahead (ReadFuture)
+// from Process, while the main thread is here for the blocks already written:
+// both moved in the same temporary file and input, and the .ytp got wrong data
 procedure TDataStore1.LoadEx;
+begin
+  FSync.Lock;
+  try
+    DoLoadEx;
+  finally
+    FSync.UnLock;
+  end;
+end;
+
+procedure TDataStore1.DoLoadEx;
 var
   W, X: Int64;
 begin
@@ -4295,6 +4412,7 @@ begin
       end
       else
         X := FInput.Read(FBuffer[0], Min(W - FMemStm.Position, FBufferSize));
+      Inc(FTaken, X);
       if X > 0 then
         FMemStm.WriteBuffer(FBuffer[0], X)
       else
@@ -4325,6 +4443,7 @@ begin
       end
       else
         X := FInput.Read(FBuffer[0], Min(W - FMemStm.Position, FBufferSize));
+      Inc(FTaken, X);
       if X > 0 then
         FMemStm.WriteBuffer(FBuffer[0], X)
       else
@@ -4338,7 +4457,10 @@ begin
   end;
   Inc(FIndex);
   if FIndex = FSlots then
+  begin
     FIndex := 0;
+    FTaken := 0; // every block is a new one: a new round
+  end;
   FDone := FMemData[0].Size = 0;
 end;
 

@@ -4556,6 +4556,7 @@ begin
       begin
         if StoreDD > 0 then
         begin
+          (TempOutput as TCacheWriteStream).Finish;
           TempOutput.Free;
           TBufferedStream(LOutput).Flush;
           TProcessStream(TBufferedStream(LOutput).Instance)
@@ -4576,6 +4577,7 @@ begin
         S := TFileStream(TBufferedStream(LOutput).Instance).FileName;
         // about to be closed: a cancel must not close that handle number
         CleanupSetHandle(S, 0);
+        (TempOutput as TCacheWriteStream).Finish;
         TempOutput.Free;
         TBufferedStream(LOutput).Flush;
         if StoreDD > 0 then
@@ -4626,6 +4628,7 @@ begin
     else
     begin
       UpdateInfo;
+      (TempOutput as TCacheWriteStream).Finish;
       TempOutput.Free;
       try
         EncFree;
