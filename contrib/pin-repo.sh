@@ -532,14 +532,14 @@ fetch_ppa() {
 # release, SHA-256 checked. Its licences (PMPA's and those of what it carries
 # for the covers: PJA, PPA, libdeflate, zlib-ng, zopfli) go into one file,
 # pmpa-LICENSES.txt. platform: linux-x64 linux-x86 windows-x64 windows-x86.
-PMPA_VER="0.9.5"
+PMPA_VER="0.9.6"
 fetch_pmpa() {
   local plat="$1" dest="$2" lic="$3" sha pp ext
   case "$plat" in
-    linux-x64)   pp=linux-x86_64; ext=tar.gz; sha=7717f628995a1626860cc5c43b2c2575a5341f3900ca94ea909d414c3b77f8cd ;;
-    linux-x86)   pp=linux-x86;    ext=tar.gz; sha=55b357a89fc6e53f3bca0af3bb75a601e6d4a6e92ad94c7db33ef3e81aba157e ;;
-    windows-x64) pp=windows-x64;  ext=zip;    sha=48f8a12d199a7ae251a12b411660e6a123937c7055ec44fa7b703ff83dcfc9f1 ;;
-    windows-x86) pp=windows-x86;  ext=zip;    sha=5027302559a95ec80b812373c02a2159d9b8401f0ee354c70b0f48f2b96dff5d ;;
+    linux-x64)   pp=linux-x86_64; ext=tar.gz; sha=a3954e4fa80738da707599ab8ee181ba9b3f08a086b194e2aaea9fb8025d56e0 ;;
+    linux-x86)   pp=linux-x86;    ext=tar.gz; sha=efaecedb2748bfec83cd91be8b36cab3c2975411f68e13a235002dd6aaf72fa7 ;;
+    windows-x64) pp=windows-x64;  ext=zip;    sha=d649101dbf6d3cee1ee62bd5d261130e61b9d53199f6f7e711d54a0cd6bb4400 ;;
+    windows-x86) pp=windows-x86;  ext=zip;    sha=8db3dfc9067ab1eb43663be3891f034fa2f88af2259670e76704cd64de019629 ;;
     *) echo "   (PMPA: unknown platform $plat)"; return 1 ;;
   esac
   local name="pmpa-${PMPA_VER}-lib-$pp" asset d="$CSRC/pmpa-lib-$plat"

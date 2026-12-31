@@ -94,7 +94,7 @@ summary. Redirected to a file or a pipe they print only the summary, as plain te
 | raw LZMA | `lzma` | LZMA SDK 26.07 |
 | lzip (`.lz`, plzip, tarlz) | `lzip` | [lzlib](https://www.nongnu.org/lzip/lzlib.html) 1.16 (rebuilds lzip 1.22-1.26) |
 | WAV | `flac`, `wavpack` | libFLAC 1.5, WavPack 5.9 |
-| MPEG audio (MP3, MP2, MP1), with their tags and covers | `pmpa` | [PMPA](https://github.com/YadeWira/PMPA) 0.9.5 (inside the full build, next to ytool-plugins): about 17% smaller, the size of the `pmpa` program alone; about 0.5 MB/s a thread compressing, 1 MB/s decoding |
+| MPEG audio (MP3, MP2, MP1), with their tags and covers | `pmpa` | [PMPA](https://github.com/YadeWira/PMPA) 0.9.6 (inside the full build, next to ytool-plugins): about 17% smaller, the size of the `pmpa` program alone; about 0.5 MB/s a thread compressing, 1 MB/s decoding |
 | FMOD sound banks (FSB5: Vorbis; IMA ADPCM since 0.9.9ao; PCM, the sound of a WAV, since 0.9.9ap) | `fsb` | PCM through libFLAC, fast; the others through [POA](https://github.com/YadeWira/POA) 0.8.2 (inside the full build, next to ytool-plugins); slow: about 300 KB/s a core compressing and 600 KB/s decoding |
 | `.flac` and Ogg files (`.ogg`, `.opus`, `.spx`, `.ogv`; Ogg since 0.9.9ao), with their tags and covers | `poa` | POA 0.8.2: `.flac` about 9% smaller (24 real files, POA's figures), Ogg Vorbis 10 to 27% at normal quality; slow. A file longer than what ytool has read (16 to 32 MB with the default `-c16mb`) is taken up to there: give a larger `-c` |
 | Oodle | `kraken`, `mermaid`, … | proprietary: bring your own, next to ytool (`oo2core_9_win64.dll` on Windows, `liboo2corelinux64.so.9` or `liboo2core.so.9` on Linux x64) or with `-oodle<path>` |
