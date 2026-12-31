@@ -2453,6 +2453,21 @@ PY
   else echo "-- *** 0.9.9au: comportamiento equivocado *** --"; fail=$((fail+1)); fi
 fi
 
+# 0.9.9au gui: lo que ytool-gui hace con los archivos de un trabajo, sin ventana
+# (gui/GuiJobs.pas): la salida que ya estaba se borraba antes de empezar, y con
+# ella la entrada si era la misma; opciones con dos espacios, ventana a 200%
+if [ -x "$XTOOL" ] && command -v fpc >/dev/null 2>&1; then
+  AG="$(mktemp -d "$WORK/ag.XXXXXX")"; ok=1; mkdir "$AG/u" "$AG/t"
+  if fpc -Mobjfpc -Sh -Fugui -Fucompat -FU"$AG/u" -o"$AG/guitest" tests/guitest.pas > "$AG/l" 2>&1; then
+    "$AG/guitest" "$XABS" "$AG/t" || ok=0
+  else ok=0; echo "   tests/guitest.pas no compila: $(grep -E 'Error|Fatal' "$AG/l" | head -n 1)"; fi
+  # la ventana no borra nada por su cuenta
+  grep -E 'DeleteFile|RemoveDir' gui/GuiMain.pas | grep -v '//' && { ok=0; echo "   GuiMain.pas borra archivos: eso es de GuiJobs"; }
+  rm -rf "$AG"
+  if [ $ok = 1 ]; then echo "-- ytool-gui, salidas y entradas de un trabajo: ok --"; pass=$((pass+1))
+  else echo "-- *** ytool-gui: FALLA *** --"; fail=$((fail+1)); fi
+fi
+
 echo "-- resumen: $pass OK, $fail FAIL ($err por exit code != 0, $dead por codec muerto) --"
 [ "$dead" -gt 0 ] && echo "AVISO: $dead caso(s) fueron reversibles pero el codec no proceso NINGUN stream (guardo literal)."
 [ "$err" -gt 0 ] && echo "AVISO: $err caso(s) abortaron; eso NO es un fallo de reversibilidad. Artefactos en $FAILDIR/"

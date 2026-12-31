@@ -27,7 +27,7 @@ interface
 
 uses
   Classes, SysUtils, DirUtils, Forms, Controls, StdCtrls, ExtCtrls, Dialogs,
-  Graphics, Clipbrd, Process, LCLType, IniFiles, GuiLang, GuiTheme;
+  Graphics, Clipbrd, Process, LCLType, IniFiles, GuiLang, GuiTheme, GuiJobs;
 
 type
   TJobKind = (jkNone, jkPack, jkUnpack, jkAnalyze, jkDetect, jkTool);
@@ -100,6 +100,9 @@ type
     Timer: TTimer;
     Job: TJobKind;
     JobOutput: string;
+    // what it writes, and what it reads and must stay as it is
+    JobOuts: TJobOuts;
+    JobInputs: TStringArray;
     JobTotal: Int64;
     // what ytool is doing now (its STAGE lines): kind and the programs
     StageKind, StageText: string;
@@ -168,6 +171,10 @@ type
     function Args(Kind: TJobKind): TStringList;
     procedure RefreshCommand;
     procedure RunJob(Kind: TJobKind; A: TStringList; const OutPath: string; Total: Int64);
+    function PathOk(const OutP: string; const Ins: array of string; SameOnly: Boolean): Boolean;
+    function MayReplace(const OutP: string; Parts: Boolean): Boolean;
+    procedure DiscardOuts;
+    function CommitOuts: string;
     procedure EndJob(ExitCode: Integer);
     procedure HandleLine(const Line: string);
     procedure ApplyRecommendation(const Line: string);
@@ -259,12 +266,6 @@ const
   ToolActNames: array[TToolAct] of TStr = (sActFind, sActExtract, sActErase, sActReplace, sActPutBack);
   ToolActDescs: array[TToolAct] of TStr = (sDescFind, sDescExtract, sDescErase, sDescReplace, sDescPutBack);
 
-// "game.pak" -> "game (modified).pak": the copy an in-place tool works on
-function CopyName(const F: string): string;
-begin
-  Result := ChangeFileExt(F, '') + ' (modified)' + ExtractFileExt(F);
-end;
-
 function Quote(const S: string): string;
 begin
   if (S = '') or (Pos(' ', S) > 0) then
@@ -279,12 +280,6 @@ begin
   else if N >= 1 shl 20 then Result := Format('%.1f MB', [N / (1 shl 20)])
   else if N >= 1 shl 10 then Result := Format('%.1f KB', [N / (1 shl 10)])
   else Result := IntToStr(N) + ' B';
-end;
-
-// -chunk's parts of P: P.001, P.002...
-function PartName(const P: string; N: Integer): string;
-begin
-  Result := P + '.' + Format('%.3d', [N]);
 end;
 
 // the size of P, or of its parts when there is no P but P.001
@@ -302,18 +297,6 @@ begin
       Inc(Result, SR.Size);
       FindClose(SR);
     end;
-    Inc(N);
-  end;
-end;
-
-procedure DropParts(const P: string);
-var
-  N: Integer;
-begin
-  N := 1;
-  while FileExists(PartName(P, N)) do
-  begin
-    DeleteFile(PartName(P, N));
     Inc(N);
   end;
 end;
@@ -1577,15 +1560,20 @@ begin
 end;
 
 procedure TMainForm.FormShow(Sender: TObject);
+var
+  W, H, MinW, MinH, X, Y: Integer;
 begin
-  // the size again, now scaled to the screen's DPI: never bigger than it
-  if Width > Screen.WorkAreaWidth - 20 then
-    Width := Screen.WorkAreaWidth - 20;
-  // (the title bar and frame are not in Height)
-  if Height > Screen.WorkAreaHeight - 70 then
-    Height := Screen.WorkAreaHeight - 70;
-  Left := Screen.WorkAreaLeft + (Screen.WorkAreaWidth - Width) div 2;
-  Top := Screen.WorkAreaTop + (Screen.WorkAreaHeight - Height - 30) div 2;
+  // the size again, now scaled to the screen's DPI, and the minimum too: at
+  // 200% it was larger than the screen, and the window's top went off it
+  W := Width;
+  H := Height;
+  MinW := Constraints.MinWidth;
+  MinH := Constraints.MinHeight;
+  FitWindow(Screen.WorkAreaLeft, Screen.WorkAreaTop, Screen.WorkAreaWidth,
+    Screen.WorkAreaHeight, W, H, MinW, MinH, X, Y);
+  Constraints.MinWidth := MinW;
+  Constraints.MinHeight := MinH;
+  SetBounds(X, Y, W, H);
   SetPage(PageIdx);
   Application.QueueAsyncCall(@LaterLayout, 0);
   DarkenNative(Self);
@@ -1823,7 +1811,7 @@ begin
         if PatchAll.Checked then Result.Add('-pa');
         if Verbose.Checked then Result.Add('-v');
         if Opt(Extra) <> '' then
-          Result.AddDelimitedText(Opt(Extra), ' ', True);
+          AddOptions(Result, Opt(Extra));
         Result.Add(PackIn.Text);
         Result.Add(PackOut.Text);
       end;
@@ -1840,7 +1828,7 @@ begin
         if Opt(UnProg) <> '' then Result.Add('-e' + Opt(UnProg));
         if UnVerbose.Checked then Result.Add('-v');
         if Opt(UnExtra) <> '' then
-          Result.AddDelimitedText(Opt(UnExtra), ' ', True);
+          AddOptions(Result, Opt(UnExtra));
         Result.Add(UnIn.Text);
         Result.Add(UnOut.Text);
       end;
@@ -2084,8 +2072,7 @@ var
   A: TStringList;
   InP, OutP: string;
   InSize: Int64;
-  HasM: Boolean;
-  I: Integer;
+  O: TJobOut;
 begin
   if Job <> jkNone then
   begin
@@ -2121,35 +2108,90 @@ begin
     MessageDlg(L(sChooseFirst), mtInformation, [mbOK], 0);
     exit;
   end;
-  if K = jkPack then
+  if K <> jkAnalyze then
   begin
-    HasM := False;
-    for I := 0 to High(Codecs) do
-      if Codecs[I].Box.Checked and Codecs[I].Box.Enabled then
-        HasM := True;
-    if not HasM then
+    // without one, ytool works for nothing: a test run
+    if (Trim(OutP) = '') or (Trim(OutP) = '-') then
     begin
-      MessageDlg(L(sTickOne), mtInformation, [mbOK], 0);
+      MessageDlg(L(sChooseOutput), mtInformation, [mbOK], 0);
       exit;
     end;
+    if not PathOk(OutP, [InP], False) then
+      exit;
   end;
-  if (OutP <> '') and (FileExists(OutP) or DirectoryExists(OutP) or
-    FileExists(PartName(OutP, 1))) then
-    if MessageDlg(Format(L(sExists), [OutP]), mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
-      exit
-    else
-    begin
-      if FileExists(OutP) then
-        DeleteFile(OutP);
-      DropParts(OutP);
-    end;
   A := Args(K);
+  if (K = jkPack) and not HasWork(A) then
+  begin
+    A.Free;
+    MessageDlg(L(sTickOne), mtInformation, [mbOK], 0);
+    exit;
+  end;
+  if (K = jkPack) and not HasCodec(A) then
+    if MessageDlg(L(sNoCodec), mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
+    begin
+      A.Free;
+      exit;
+    end;
+  JobOuts := nil;
+  JobInputs := nil;
+  if K <> jkAnalyze then
+  begin
+    if not MayReplace(OutP, K = jkPack) then
+    begin
+      A.Free;
+      exit;
+    end;
+    try
+      if (K = jkUnpack) and DirectoryExists(OutP) then
+        O := JobFolder(OutP)
+      else
+        O := JobFile(OutP, K = jkPack);
+    except
+      on E: Exception do
+      begin
+        A.Free;
+        Status.Caption := E.Message;
+        exit;
+      end;
+    end;
+    JobOuts := [O];
+    JobInputs := [InP];
+    // the output is the last argument
+    A[A.Count - 1] := O.Path;
+  end;
   // a set of parts (-chunk) counts whole: x.ytp.001 or x.ytp with only parts
   if SameText(ExtractFileExt(InP), '.001') then
     InSize := OutputSize(ChangeFileExt(InP, ''))
   else
     InSize := PathSize(InP) + OutputSize(InP);
   RunJob(K, A, OutP, InSize);
+end;
+
+// False, after saying why, when writing OutP would harm what the job reads
+function TMainForm.PathOk(const OutP: string; const Ins: array of string;
+  SameOnly: Boolean): Boolean;
+var
+  I: Integer;
+  C: TClash;
+begin
+  Result := True;
+  for I := 0 to High(Ins) do
+  begin
+    C := OutputClash(OutP, Ins[I]);
+    if (C = clNone) or (SameOnly and (C <> clSame)) then
+      continue;
+    if C = clSame then
+      MessageDlg(Format(L(sSameFile), [OutP]), mtWarning, [mbOK], 0)
+    else
+      MessageDlg(Format(L(sInsideInput), [OutP]), mtWarning, [mbOK], 0);
+    exit(False);
+  end;
+end;
+
+function TMainForm.MayReplace(const OutP: string; Parts: Boolean): Boolean;
+begin
+  Result := not OutputThere(OutP, Parts) or
+    (MessageDlg(Format(L(sExists), [OutP]), mtConfirmation, [mbYes, mbNo], 0) = mrYes);
 end;
 
 // the Tools page: every field the action shows is needed but the map to
@@ -2159,11 +2201,21 @@ end;
 procedure TMainForm.StartTool;
 var
   F: TToolField;
-  Src, Dst, Made: string;
-  A: TToolAct;
-  InS, OutS: TFileStream;
+  Src, Dst, Map, Made: string;
+  Act: TToolAct;
+  Ins: TStringArray;
+  A: TStringList;
+  O: TJobOut;
+
+  // what ytool writes, by the name it is to use meanwhile: argument At
+  procedure AddOut(At: Integer);
+  begin
+    JobOuts := Concat(JobOuts, [O]);
+    A[At] := O.Path;
+  end;
+
 begin
-  A := ToolAct;
+  Act := ToolAct;
   for F := Low(TToolField) to High(TToolField) do
     if ToolRows[F].Panel.Visible and (F <> tfMapOut) and (Trim(ToolRows[F].Ed.Text) = '') then
     begin
@@ -2176,50 +2228,101 @@ begin
     MessageDlg(L(sChooseFirst) + ' (' + ToolRows[tfFile].Lbl.Caption + ')', mtInformation, [mbOK], 0);
     exit;
   end;
-  Made := '';
-  if ToolRows[tfMapOut].Panel.Visible and (Trim(ToolRows[tfMapOut].Ed.Text) <> '') then
-  begin
-    Dst := ToolRows[tfMapOut].Ed.Text;
-    if FileExists(Dst) then
-      if MessageDlg(Format(L(sExists), [Dst]), mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
-        exit
-      else
-        DeleteFile(Dst);
-    Made := Dst;
-  end;
-  if A = taExtract then
-    ForceDirectories(ToolRows[tfOutFolder].Ed.Text);
+  // what it reads besides the file
+  Ins := nil;
+  for F in [tfStreams, tfOld, tfNew, tfMapIn] do
+    if ToolRows[F].Panel.Visible then
+      Ins := Concat(Ins, [ToolRows[F].Ed.Text]);
+  Dst := '';
   if ToolInPlace and KeepBox.Checked then
-  begin
     Dst := ToolTarget;
-    if FileExists(Dst) then
-      if MessageDlg(Format(L(sExists), [Dst]), mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
-        exit;
-    Status.Caption := L(sCopying);
-    Application.ProcessMessages;
-    try
-      InS := TFileStream.Create(Src, fmOpenRead or fmShareDenyWrite);
-      try
-        OutS := TFileStream.Create(Dst, fmCreate);
-        try
-          OutS.CopyFrom(InS, 0);
-        finally
-          OutS.Free;
-        end;
-      finally
-        InS.Free;
-      end;
-    except
-      on E: Exception do
-      begin
-        Status.Caption := E.Message;
-        exit;
-      end;
-    end;
-    // the copy is the window's: removed if the job does not finish
-    Made := Dst;
+  Map := '';
+  if ToolRows[tfMapOut].Panel.Visible and (Trim(ToolRows[tfMapOut].Ed.Text) <> '') then
+    Map := ToolRows[tfMapOut].Ed.Text;
+  if ToolInPlace and (Dst = '') and not PathOk(Src, Ins, True) then
+    exit;
+  if (Dst <> '') and not (PathOk(Dst, Ins, False) and PathOk(Dst, [Src], False)) then
+    exit;
+  if (Map <> '') and not (PathOk(Map, Ins, False) and PathOk(Map, [Src, Dst], False)) then
+    exit;
+  if (Act = taExtract) and FileExists(ToolRows[tfOutFolder].Ed.Text) then
+  begin
+    // ytool would take the folder it is in
+    MessageDlg(L(sChooseOutput) + ' (' + ToolRows[tfOutFolder].Lbl.Caption + ')', mtInformation, [mbOK], 0);
+    exit;
   end;
-  RunJob(jkTool, Args(jkTool), Made, 0);
+  if (Map <> '') and not MayReplace(Map, False) then
+    exit;
+  if (Dst <> '') and not MayReplace(Dst, False) then
+    exit;
+  JobOuts := nil;
+  JobInputs := Concat(Ins, [Src]);
+  Made := Map;
+  A := Args(jkTool);
+  try
+    if Map <> '' then
+    begin
+      O := JobFile(Map, False);
+      // without it, a file changed in place could not be put back
+      if ToolInPlace and (Dst = '') then
+        O.Map := True;
+      AddOut(A.Count - 1);
+    end;
+    if Act = taExtract then
+    begin
+      ForceDirectories(ToolRows[tfOutFolder].Ed.Text);
+      O := JobFolder(ToolRows[tfOutFolder].Ed.Text);
+      AddOut(A.Count - 1);
+    end;
+    if Dst <> '' then
+    begin
+      Status.Caption := L(sCopying);
+      Application.ProcessMessages;
+      O := JobCopy(Src, Dst);
+      AddOut(A.Count - 1 - Ord(Map <> ''));   // the map goes after it
+      Made := Dst;
+    end;
+  except
+    on E: Exception do
+    begin
+      A.Free;
+      DiscardOuts;
+      Status.Caption := E.Message;
+      exit;
+    end;
+  end;
+  RunJob(jkTool, A, Made, 0);
+end;
+
+procedure TMainForm.DiscardOuts;
+var
+  I: Integer;
+begin
+  for I := 0 to High(JobOuts) do
+  begin
+    JobDiscard(JobOuts[I]);
+    if JobOuts[I].Map and FileExists(JobOuts[I].Path) then
+      Log.Lines.Add(Format(L(sMapLeft), [JobOuts[I].Path]));
+  end;
+  JobOuts := nil;
+end;
+
+// the job ended well: what it wrote takes its place. '' or what did not
+function TMainForm.CommitOuts: string;
+var
+  I: Integer;
+  E: string;
+begin
+  Result := '';
+  for I := 0 to High(JobOuts) do
+  begin
+    E := JobCommit(JobOuts[I], JobInputs);
+    if E = '' then
+      continue;
+    Result := Format(L(sNotReplaced), [E, JobOuts[I].Path]);
+    Log.Lines.Add(Result);
+  end;
+  JobOuts := nil;
 end;
 
 procedure TMainForm.RunJob(Kind: TJobKind; A: TStringList; const OutPath: string; Total: Int64);
@@ -2249,6 +2352,9 @@ begin
     Bar.Marquee := Kind in [jkAnalyze, jkDetect, jkTool];
     SetRunning(True);
     Proc.Execute;
+    // nothing is ever sent to it: whatever reads it gets the end, not a wait
+    // for ever
+    Proc.CloseInput;
     Timer.Enabled := True;
   except
     on E: Exception do
@@ -2256,6 +2362,7 @@ begin
       Log.Lines.Add('ytool: ' + E.Message);
       FreeAndNil(Proc);
       Job := jkNone;
+      DiscardOuts;
       SetRunning(False);
     end;
   end;
@@ -2287,6 +2394,7 @@ end;
 
 procedure TMainForm.HandleLine(const Line: string);
 var
+  T: string;
   W: TStringList;
   Done, Whole: Int64;
   Share: Double;
@@ -2447,14 +2555,21 @@ begin
     exit;
   if Copy(Line, 1, 6) = 'ytool ' then
     exit; // the banner
+  // the names the user gave, not those the job writes under
+  T := JobText(JobOuts, Line);
   // decode into a folder: where the file went
-  if (Job = jkUnpack) and (Copy(Line, 1, 11) = 'Written to ') then
-    JobOutput := Copy(Line, 12, MaxInt);
-  Captured.Add(Line);
+  if (Job = jkUnpack) and (Copy(T, 1, 11) = 'Written to ') then
+  begin
+    T := Copy(T, 12, MaxInt);
+    if not SamePath(T, JobOutput) then
+      JobOutput := T;
+    T := 'Written to ' + T;
+  end;
+  Captured.Add(T);
   if Job = jkAnalyze then
-    AnReport.Lines.Add(Line)
+    AnReport.Lines.Add(T)
   else
-    Log.Lines.Add(Line);
+    Log.Lines.Add(T);
 end;
 
 procedure TMainForm.TimerTick(Sender: TObject);
@@ -2493,7 +2608,7 @@ begin
       HandleLine(Pending);
     Pending := '';
     Timer.Enabled := False;
-    EndJob(Proc.ExitCode);
+    EndJob(JobCode(Proc.ExitCode, Proc.ExitStatus));
   end;
 end;
 
@@ -2599,7 +2714,7 @@ end;
 procedure TMainForm.EndJob(ExitCode: Integer);
 var
   I: Integer;
-  Rec: string;
+  Rec, Err: string;
   Kind: TJobKind;
 begin
   Kind := Job;
@@ -2613,13 +2728,17 @@ begin
     Status.Caption := L(sCancelled);
     Log.Lines.Add(L(sCancelled));
     // no half-written output left behind
-    if (Kind in [jkPack, jkUnpack, jkTool]) and (JobOutput <> '') and FileExists(JobOutput) then
-      DeleteFile(JobOutput);
-    if Kind = jkPack then
-      DropParts(JobOutput);
+    DiscardOuts;
   end
   else if ExitCode = 0 then
   begin
+    Err := CommitOuts;
+    if Err <> '' then
+    begin
+      Bar.Position := 0;
+      Status.Caption := Err;
+      exit;
+    end;
     Bar.Position := Bar.Max;
     case Kind of
       jkPack, jkUnpack:
@@ -2671,10 +2790,7 @@ begin
     Bar.Position := 0;
     Status.Caption := Format(L(sFailed), [ExitCode]);
     // a failed job leaves no half-written output behind
-    if (Kind in [jkPack, jkUnpack, jkTool]) and (JobOutput <> '') and FileExists(JobOutput) then
-      DeleteFile(JobOutput);
-    if Kind = jkPack then
-      DropParts(JobOutput);
+    DiscardOuts;
   end;
 end;
 
@@ -2700,8 +2816,7 @@ begin
       end;
       if Proc.Running then
         Proc.Terminate(1);
-      if FileExists(JobOutput) then
-        DeleteFile(JobOutput);
+      DiscardOuts;
     end;
   end;
 end;
