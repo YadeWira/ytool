@@ -188,7 +188,10 @@ begin
   for O in Opts do
     // -cancel:<name>: any command (CancelName)
     if not O.StartsWith('-cancel', False) and
-      ((Length(O) < 2) or (Pos(O[2], Known) = 0)) then
+      ((Length(O) < 2) or (Pos(O[2], Known) = 0) or
+      // analyze's only -i is -install: a slip there would drop the limit
+      (O.StartsWith('-i', True) and Cmd.StartsWith(CommandAnalyze, True) and
+      not O.StartsWith('-install', False))) then
       WriteLine('warning: ' + O + ' is not an option of ' + LowerCase(Cmd) +
         ': ignored');
 end;

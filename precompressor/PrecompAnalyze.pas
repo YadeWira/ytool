@@ -584,7 +584,9 @@ end;
 // some inputs. Balanced keeps it only when it gains 5% or more.
 function IsSlow(const T, Base: TTrial): Boolean;
 begin
-  Result := T.Seconds > 4 * Base.Seconds + 2;
+  // 0.9.9at: 12 times, 4 until then: no codec at all took 3 to 4 times longer
+  // with -zsp than it does with -l9 (on few cores zlib counted as slow)
+  Result := T.Seconds > 12 * Base.Seconds + 2;
 end;
 
 // The -m and options of the trials Idx points to, joined: 'png+preflate'
@@ -2004,7 +2006,7 @@ begin
         'that ended') + ' makes this ' + IfThen(IsFolder, 'folder', 'file') +
         ' smaller after ' + LevelArg + IfThen((FarNote = '') and
         (Unknown.Count = 0), IfThen(NoCodec, ': only the final stage counts.',
-        ': precomp would only add work.'), '.'));
+        IfThen(LevelGiven, '.', ': precomp would only add work.')), '.'));
       if Sampled and (Unknown.Count = 0) then
         WriteLine(UIDim('  (in the samples; -full tries them on all of it)'));
       if Unknown.Count > 0 then
@@ -2195,7 +2197,7 @@ begin
           not Final[Main].Restored) then
           Main := I;
       WriteLine(UIYellow(Format('None decodes within %s on this PC: ' +
-        'the fastest of them, about %s', [LimitText,
+        'of the combinations below, the fastest takes about %s', [LimitText,
         TimeStr(Final[Main].Whole)])));
     end;
     WriteLine(UIBold('Recommended: ') + UICyan(Command(Final[Main])));
