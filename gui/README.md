@@ -30,7 +30,7 @@ stay light).
 - **Unpack**: a `.ytp` in, the original out (never suggested over an
   existing file), and decode's options (`-t`, `-T`, `-dm`, `-p`, `-sp`, `-e`,
   `-v`).
-- **Analyze**: the full `ytool analyze` report.
+- **Analyze**: the full `ytool analyze` report. "Decode within" (90s, 2m, 1h) asks for the smallest that decodes in that time (`-install`).
 - **Tools**: find, extract, erase, replace, and put erased files back
   (`decode` with a map), each with a plain description and only the fields
   it needs. Erase, replace and put back change the file itself: by default

@@ -41,7 +41,7 @@ type
     sPriority, sPrefetch, sDecBlock, sOptimise, sPatchAll, sVerbose,
     sPatchDiff, sRule, sXDir, sXFail, sCfg, sThreadsT, sDepthD, sSplitC, sUnProg,
     sSecUnpack, sSecTool, sSecReport, sSecMem, sStageWith, sStageDedup,
-    sStageFinal, sStagePrecomp);
+    sStageFinal, sStagePrecomp, sInstallTime, sInstallHint);
 
 const
   LangCodes: array[TLang] of string = ('en', 'es', 'pt', 'ru');
@@ -463,7 +463,12 @@ const
      'Terminando a compressão final (%s)...', 'Завершение сжатия (%s)...'),
     // sStagePrecomp
     ('Finding and unpacking streams', 'Buscando y desempaquetando streams',
-     'Procurando e desempacotando streams', 'Поиск и распаковка потоков')
+     'Procurando e desempacotando streams', 'Поиск и распаковка потоков'),
+    // sInstallTime
+    ('Decode within', 'Descomprimir en', 'Descompactar em', 'Распаковать за'),
+    // sInstallHint
+    ('the most it may take on this PC: 90s, 2m, 1h', 'lo máximo que puede tardar en este PC: 90s, 2m, 1h',
+     'o máximo que pode levar neste PC: 90s, 2m, 1h', 'не дольше, на этом ПК: 90s, 2m, 1h')
   );
 
 function L(S: TStr): string;

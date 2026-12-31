@@ -653,6 +653,41 @@ PYEOF
   fi
   rm -f "$WORK/an_clus.bin" "$WORK/an_long.bin" "$WORK/an_far.bin" "$WORK/an_cross.bin" "$WORK/an_full.bin" "$WORK/an_wav.bin"
 fi
+# 0.9.9at: analyze prueba tambien -d (streams dentro de streams) y, sin codec
+# que valga, la etapa final; -install:<tiempo> da la menor que descomprime en
+# ese tiempo, lo dice si ninguna, y no acepta otra cosa.
+if [ -x "$XTOOL" ] && [ "${ALLOW_MISSING_CODECS:-0}" != "1" ]; then
+  python3 - "$WORK" <<'PYEOF'
+import random, sys, zlib
+R = random.Random(9); W = [bytes(R.choices(range(97, 123), k=R.randint(3, 9))) for _ in range(4000)]
+t = lambda n: b' '.join(R.choices(W, k=n))
+open(sys.argv[1] + '/an_deep.bin', 'wb').write(b''.join(zlib.compress(t(400) + zlib.compress(t(9000), 6) + t(400), 6) for _ in range(12)))
+open(sys.argv[1] + '/an_plain.bin', 'wb').write(t(60000))
+# mas de 64 MB: con muestras (la estimacion leia fuera de una lista)
+open(sys.argv[1] + '/an_samp.bin', 'wb').write(b''.join(zlib.compress(t(9000), 6) for _ in range(40)) + bytes(66 << 20))
+PYEOF
+  { "$XTOOL" analyze -mzlib -l1 -t2 "$WORK/an_deep.bin" > "$WORK/an_t1.log" 2>&1; echo $? > "$WORK/an_t1.rc"; } &
+  { "$XTOOL" analyze -mzlib -t2 -install:1h "$WORK/an_plain.bin" > "$WORK/an_t2.log" 2>&1; echo $? > "$WORK/an_t2.rc"; } &
+  { "$XTOOL" analyze -mzlib -l1 -t2 -install:0.001s "$WORK/an_text.bin" > "$WORK/an_t3.log" 2>&1; echo $? > "$WORK/an_t3.rc"; } &
+  { "$XTOOL" analyze -install:pronto "$WORK/an_plain.bin" > "$WORK/an_t4.log" 2>&1; echo $? > "$WORK/an_t4.rc"; } &
+  { "$XTOOL" analyze -mzlib -l1 -t2 -install:1h "$WORK/an_samp.bin" > "$WORK/an_t5.log" 2>&1; echo $? > "$WORK/an_t5.rc"; } &
+  wait
+  aok=1; awhy=""
+  { [ "$(cat "$WORK/an_t5.rc")" = 0 ] && grep -q 'tried on samples' "$WORK/an_t5.log" && grep -q 'decodes within 1h' "$WORK/an_t5.log" \
+    && grep -q 'decodes in about .* on this PC' "$WORK/an_t5.log" && grep -q 'decodes back byte for byte' "$WORK/an_t5.log"; } || { aok=0; awhy="$awhy muestras"; }
+  { [ "$(cat "$WORK/an_t1.rc")" = 0 ] && grep -qE 'Recommended: ytool precomp -mzlib .*-d1' "$WORK/an_t1.log" \
+    && grep -q 'decodes back byte for byte' "$WORK/an_t1.log"; } || { aok=0; awhy="$awhy profundidad"; }
+  { [ "$(cat "$WORK/an_t2.rc")" = 0 ] && grep -q 'only the final stage counts' "$WORK/an_t2.log" \
+    && grep -qE 'Recommended: ytool precomp -' "$WORK/an_t2.log" && ! grep -q 'Recommended:.* -m' "$WORK/an_t2.log" \
+    && grep -q 'smallest found that decodes within 1h' "$WORK/an_t2.log" \
+    && grep -q 'decodes back byte for byte' "$WORK/an_t2.log"; } || { aok=0; awhy="$awhy sin-codec"; }
+  { [ "$(cat "$WORK/an_t3.rc")" = 0 ] && grep -q 'None decodes within' "$WORK/an_t3.log" \
+    && grep -q 'Recommended: ytool precomp' "$WORK/an_t3.log"; } || { aok=0; awhy="$awhy limite-imposible"; }
+  { [ "$(cat "$WORK/an_t4.rc")" = 1 ] && grep -q 'install:2m' "$WORK/an_t4.log"; } || { aok=0; awhy="$awhy limite-malo"; }
+  if [ $aok = 1 ]; then echo "-- analyze: -d1, la etapa final sin codec y -install --"; pass=$((pass+1))
+  else echo "-- *** analyze: falla$awhy *** --"; tail -n 14 "$WORK"/an_t[1-5].log | sed 's/^/   /'; fail=$((fail+1)); fi
+  rm -f "$WORK/an_deep.bin" "$WORK/an_plain.bin" "$WORK/an_samp.bin"
+fi
 # 0.9.9an: -l# no acababa nunca (fast-lzma2 1.2.1, contrib/patch_flzma2.py) si
 # un patron de 2 bytes repetido empezaba justo donde empieza un bloque suyo:
 # con -l1, en 1 MB y luego cada 896 KB, con reinicio cada 4. El patron va en 40

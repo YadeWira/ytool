@@ -82,7 +82,7 @@ type
     UnThreads, UnPriority: TYNum;
     UnDedupMem, UnPrefetch, UnSrep, UnProg, UnExtra: TEdit;
     // Analyze
-    AnIn: TEdit;
+    AnIn, AnInstall: TEdit;
     AnReport: TMemo;
     // Tools
     ToolSeg: TYSeg;
@@ -1069,6 +1069,8 @@ begin
   AnIn.TextHint := L(sAnIn);
   AnIn.OnChange := @AnyChange;
   S := Section(Page, L(sSecReport), alClient);
+  // 0.9.9at: analyze -install:<time>
+  AnInstall := EditRow(S, L(sInstallTime), 'an.install', L(sInstallHint));
   Lb := TLabel.Create(Self);
   Lb.Parent := S;
   Lb.Align := alTop;
@@ -1880,6 +1882,9 @@ begin
     jkAnalyze, jkDetect:
       begin
         Result.Add('analyze');
+        if (Kind = jkAnalyze) and (Trim(AnInstall.Text) <> '') then
+          Result.Add('-install:' + StringReplace(Trim(AnInstall.Text), ' ', '',
+            [rfReplaceAll]));
         if Kind = jkDetect then
           Result.Add(PackIn.Text)
         else
@@ -2560,8 +2565,24 @@ begin
         ZsBlock.Value := -1;
         if (Length(W[I]) > 4) and (W[I][5] in ['1' .. '5']) then
           ZsLevel.Value := Ord(W[I][5]) - Ord('0');
-        if Length(W[I]) > 5 then
-          ZsBlock.Value := StrToIntDef(Copy(W[I], 6, 2), ZsBlock.Value);
+        // 0.9.9at: -zsp[<level><block>]:ma:<algorithm>[:<level>]
+        J := Pos(':ma:', W[I]);
+        if J > 0 then
+        begin
+          M := Copy(W[I], J + 4, MaxInt);
+          ZsMode.ItemIndex := 1;
+          for J := 0 to High(ZsAlgos) do
+            if AlgoField(ZsAlgos[J], 0) = AlgoField(M, 0) then
+              ZsAlgo.Value := J;
+          AlgoRange(True);
+          if Pos(':', M) > 0 then
+            ZsAlgoLevel.Value := StrToIntDef(AlgoField(M, 1), ZsAlgoLevel.Value);
+          M := Copy(W[I], 1, Pos(':', W[I]) - 1);
+        end
+        else
+          M := W[I];
+        if Length(M) > 5 then
+          ZsBlock.Value := StrToIntDef(Copy(M, 6, 2), ZsBlock.Value);
       end
       else if (Copy(W[I], 1, 2) = '-c') and (Length(W[I]) > 2) and (W[I][3] in ['0' .. '9']) then
         ScanBlock.Text := Copy(W[I], 3, MaxInt)
