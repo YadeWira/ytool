@@ -405,7 +405,17 @@ def make_fsb():
     return b'RIFF\0\0\0\0FEV FMT ' + rng_bytes(100, SEED) + fsb + rng_bytes(77, SEED + 1)
 
 
-def make_unity(seed, at_end, level=9):
+def _runs_payload(seed, n=131072):
+    """Runs and short noise: what lz4hc 1.12.0 compresses otherwise than 1.11.1
+    at levels 9 and 10 (on _discriminating_payload both write the same bytes)."""
+    r, o = random.Random(seed), bytearray()
+    while len(o) < n:
+        o += bytes([r.randrange(4)]) * r.randint(1, 40)
+        o += bytes(r.randrange(6) for _ in range(r.randint(0, 12)))
+    return bytes(o[:n])
+
+
+def make_unity(seed, at_end, level=9, lib=None, payload=_discriminating_payload):
     """A Unity asset bundle (UnityFS) for -munity: 8 blocks of 128 KB, lz4
     (type 2) and lz4hc at level (9; 12 is Unity 2022's: type 3) in turn, one stored block (type 0),
     and the block table compressed with lz4hc. at_end=False: format 7 with
@@ -413,9 +423,9 @@ def make_unity(seed, at_end, level=9):
     with the table at the end of the bundle (flag 0x80). Written with the
     system liblz4 through ctypes, so the lz4 blocks are what most lz4 data
     is: 1.10.0 or older (ytool's 1.11.1 does not rebuild them; its 1.10.0
-    copy does). None if there is no liblz4."""
+    copy does), or with the one in lib. None if there is no liblz4."""
     import ctypes, ctypes.util, struct
-    name = ctypes.util.find_library('lz4')
+    name = lib or ctypes.util.find_library('lz4')
     if not name:
         return None
     try:
@@ -428,7 +438,7 @@ def make_unity(seed, at_end, level=9):
         n = (L.LZ4_compress_HC(raw, out, len(raw), cap, level) if hc else
              L.LZ4_compress_default(raw, out, len(raw), cap))
         return out.raw[:n]
-    data = b''.join(_discriminating_payload(seed + i) for i in range(8))
+    data = b''.join(payload(seed + i) for i in range(8))
     blocks, table = [], []
     for i in range(9):
         raw = data[i * 131072:(i + 1) * 131072]
@@ -824,6 +834,18 @@ def main():
         else:
             print('aviso: no hay liblz4 del sistema, se omite ' + nm +
                   ' (sin cobertura de -munity)', file=sys.stderr)
+
+    # lz4 1.12.0 (0.9.9ar): lz4hc's levels 9-10 are not 1.11.1's. The library is
+    # made by tests/regression.sh from the sources of contrib/.csrc/lz4-112.
+    lib = os.environ.get('LZ4_112_LIB', '')
+    if lib and os.path.isfile(lib):
+        write(d, '86_unity_112.bin', make_unity(SEED, False, 9, lib, _runs_payload))
+        write(d, '87_lz4f_112.bin', b''.join(
+            _lz4f_compress_with(lib, _runs_payload(SEED + lv, 400000), lv, 5, 1) + rng_bytes(99, lv)
+            for lv in (9, 10)))
+    else:
+        print('aviso: no hay lz4 1.12.0 (LZ4_112_LIB), se omiten 86 y 87',
+              file=sys.stderr)
 
     fsb = make_fsb()
     if fsb is not None:

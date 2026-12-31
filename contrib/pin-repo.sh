@@ -83,13 +83,21 @@ pin_repo() {
 # on 32-bit), so a 32-bit lz4 does not reproduce a fast-mode stream a 64-bit
 # lz4 wrote, and a .ytp made on x64 holding one failed to decode on x86.
 # reg_t becomes 64 bits everywhere, as lz4 already does for the x32 ABI.
-# Measured: 39 settings (fast acceleration 1-1000, HC 1-12, frames) x 8
-# inputs, all equal to x86-64; 64-bit builds are unchanged by it.
+# And the hash table of blocks over 64 KB holds 32-bit offsets (byU32), not
+# pointers (byPtr), as on 64-bit: until 0.9.9aq 1.11.1 kept byPtr, and an x64
+# .ytp with such fast-mode blocks or frames could stop with an error on 32-bit
+# (0.9.9ar). 64-bit builds are unchanged by either.
 lz4_lib32() {
   local src="$1/lib" out="$2"
   rm -rf "$out" && mkdir -p "$out" && cp "$src"/*.c "$src"/*.h "$out"/ || return 1
   sed -i 's|^#if defined(__x86_64__)$|#if 1  /* ytool: 64-bit reg_t on 32-bit too (lz4_lib32 in contrib/pin-repo.sh) */|' "$out/lz4.c"
   grep -q 'ytool: 64-bit reg_t' "$out/lz4.c" || { echo "   lz4_lib32: the reg_t line moved; check lz4.c" >&2; return 1; }
+  # 1.11 and later: one place. 1.10.0: five, in build_lz4_legacy. 1.7.5: only
+  # its lz4hc is used, which has no such table.
+  if grep -q 'tableType_t LZ4_largeInputTableType' "$out/lz4.c"; then
+    sed -i 's|return ((sizeof(void\*)==4) && ((uptrval)src|return (0 \&\& ((uptrval)src|' "$out/lz4.c"
+    [ "$(grep -c 'return (0 && ((uptrval)src' "$out/lz4.c")" = 1 ] || { echo "   lz4_lib32: the byPtr line moved; check lz4.c" >&2; return 1; }
+  fi
 }
 
 
@@ -103,17 +111,21 @@ lz4_lib32() {
 # 67 blocks with 1.7.5's level 10, 30 with 1.8.3 and later. 1.11 changed
 # lz4hc's levels 1-2 and 10-12 too (0.9.9ap): what 1.8.2 to 1.10.0 write at 12
 # (Unity 2022's bundles) comes out of 1.10.0's; 3-9 are the same in both.
+# 1.12 changed lz4hc's levels 9-10, frames of those levels included (0.9.9ar):
+# 1.12.0's are tried too. Its decoders are also the ones ytool uses, for their
+# fixes; what compresses stays 1.11.1's, or earlier .ytp files would not decode.
 # Each is one translation unit, the lz4 source plus a wrapper, and objcopy
 # keeps only the wrapper global, so the two lz4 copies do not clash with
 # lz4delphi's. lib32=1: the 64-bit reg_t patch (lz4_lib32), as for the main
 # 32-bit lz4. $CSRC must be set.
+LZ4_112_REF="36f36d0f3e59668936da3d2b3a48e85cd1613062"   # v1.12.0
 LZ4_110_REF="ebb370ca83af193212df4dcbadcc5d87bc0de2f0"   # v1.10.0
 LZ4_175_REF="7bb64ff2b69a9f8367de9ab483cdadf42b4c1b65"   # v1.7.5
 build_lz4_legacy() {
   local cc="$1" objcopy="$2" out="$3" sfx="$4" lib32="$5"; shift 5
-  local v ref src inc sym sym2
-  for v in 110 175; do
-    if [ $v = 110 ]; then ref="$LZ4_110_REF"; else ref="$LZ4_175_REF"; fi
+  local v ref src inc sym sym2 syms keep
+  for v in 112 110 175; do
+    case $v in 112) ref="$LZ4_112_REF" ;; 110) ref="$LZ4_110_REF" ;; *) ref="$LZ4_175_REF" ;; esac
     src="$CSRC/lz4-$v"
     pin_repo https://github.com/lz4/lz4 "$src" "$ref" || return 1
     inc="$src/lib"
@@ -127,19 +139,42 @@ build_lz4_legacy() {
         [ "$(grep -c '(0 && ((uptrval)' "$inc/lz4.c")" = 5 ] || { echo "   build_lz4_legacy: the byPtr lines moved; check lz4.c" >&2; return 1; }
       fi
     fi
-    if [ $v = 110 ]; then
+    if [ $v = 112 ]; then
+      syms="compress_HC compressFrame decompress_safe createDecompressionContext freeDecompressionContext decompress getFrameInfo"
+      syms="$(printf 'ytool_lz4v112_%s ' $syms)"
+      cat > "$CSRC/lz4v112.c" <<'C112'
+#include "lz4.c"
+#include "lz4hc.c"
+#include "lz4frame.c"
+#include "xxhash.c"
+int ytool_lz4v112_compress_HC(const char *s, char *d, int n, int cap, int lvl)
+{ return LZ4_compress_HC(s, d, n, cap, lvl); }
+size_t ytool_lz4v112_compressFrame(void *d, size_t cap, const void *s, size_t n, const LZ4F_preferences_t *p)
+{ return LZ4F_compressFrame(d, cap, s, n, p); }
+int ytool_lz4v112_decompress_safe(const char *s, char *d, int n, int cap)
+{ return LZ4_decompress_safe(s, d, n, cap); }
+size_t ytool_lz4v112_createDecompressionContext(LZ4F_dctx **c, unsigned v)
+{ return LZ4F_createDecompressionContext(c, v); }
+size_t ytool_lz4v112_freeDecompressionContext(LZ4F_dctx *c)
+{ return LZ4F_freeDecompressionContext(c); }
+size_t ytool_lz4v112_decompress(LZ4F_dctx *c, void *d, size_t *dn, const void *s, size_t *sn, const LZ4F_decompressOptions_t *o)
+{ return LZ4F_decompress(c, d, dn, s, sn, o); }
+size_t ytool_lz4v112_getFrameInfo(LZ4F_dctx *c, LZ4F_frameInfo_t *i, const void *s, size_t *sn)
+{ return LZ4F_getFrameInfo(c, i, s, sn); }
+C112
+    elif [ $v = 110 ]; then
       sym=ytool_lz4v110_compress_fast; sym2=ytool_lz4v110_compress_HC
-      printf '#include "lz4.c"\n#include "lz4hc.c"\nint %s(const char *s, char *d, int n, int cap, int acc)\n{ return LZ4_compress_fast(s, d, n, cap, acc); }\nint %s(const char *s, char *d, int n, int cap, int lvl)\n{ return LZ4_compress_HC(s, d, n, cap, lvl); }\n' "$sym" "$sym2" > "$CSRC/lz4v$v.c"
+      printf '#include "lz4.c"\n#include "lz4hc.c"\nint %s(const char *s, char *d, int n, int cap, int acc)\n{ return LZ4_compress_fast(s, d, n, cap, acc); }\nint %s(const char *s, char *d, int n, int cap, int lvl)\n{ return LZ4_compress_HC(s, d, n, cap, lvl); }\n' "$sym" "$sym2" > "$CSRC/lz4v$v.c"; syms="$sym $sym2"
     else
-      sym=ytool_lz4v175_compress_HC; sym2=$sym
+      sym=ytool_lz4v175_compress_HC; syms=$sym
       printf '#include "lz4hc.c"\nint %s(const char *s, char *d, int n, int cap, int lvl)\n{ return LZ4_compress_HC(s, d, n, cap, lvl); }\n' "$sym" > "$CSRC/lz4v$v.c"
     fi
     echo "==> lz4v$v.$sfx.o"
     "$cc" "$@" -c -O2 -I "$inc" -o "$out/lz4v$v.$sfx.o" "$CSRC/lz4v$v.c" || return 1
     # -w and the thunk pattern: gcc -m32 -fPIC's __x86.get_pc_thunk.* are
     # COMDAT globals that the linker drops if they turn local.
-    "$objcopy" -w --keep-global-symbol="$sym" --keep-global-symbol="_$sym" \
-      --keep-global-symbol="$sym2" --keep-global-symbol="_$sym2" \
+    keep=(); for sym in $syms; do keep+=(--keep-global-symbol="$sym" --keep-global-symbol="_$sym"); done
+    "$objcopy" -w "${keep[@]}" \
       --keep-global-symbol='__x86.get_pc_thunk.*' "$out/lz4v$v.$sfx.o" || return 1
   done
 }

@@ -7,15 +7,15 @@
 # 7zVersion.h. The old check was `[ -d lzma-sdk-ref ]`, so an existing
 # directory kept whatever version was extracted into it first.
 #
-# 26.06 since 0.9.9a (was 19.00). Measured with ytool's own parameter grid:
+# 26.07 since 0.9.9ar (same bytes as 26.06), 26.06 since 0.9.9a (was 19.00). Measured with ytool's own parameter grid:
 # normal mode (levels 5-9, every lc/lp/pb/fb/dictionary tried) gives the same
 # bytes as 19.00; fast mode (levels 0-4) differs, so raw LZMA streams written
 # in fast mode by 7-Zip 19 or older no longer reproduce, and those from current
 # 7-Zip do. It also brings seven years of decoder fixes, and ytool runs that
 # decoder over untrusted input while scanning.
-LZMA_SDK_VER="26.06"
-LZMA_SDK_URL="https://github.com/ip7z/7zip/releases/download/26.06/lzma2606.7z"
-LZMA_SDK_SHA256="1d9da340870b12712e9068be178a4436fbad785486b62aed6e2aa88ea1e3bb65"
+LZMA_SDK_VER="26.07"
+LZMA_SDK_URL="https://github.com/ip7z/7zip/releases/download/26.07/lzma2607.7z"
+LZMA_SDK_SHA256="bdea43c68b8b9aabe38b7c7f4ceac5a837ff3bfffa0fa69cdf71f17e3334b609"
 
 fetch_lzma_sdk() {
   local dir="$CSRC/lzma-sdk-$LZMA_SDK_VER"

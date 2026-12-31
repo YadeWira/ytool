@@ -6,7 +6,7 @@ interface
 
 uses
   WinArgs, // ParamStr keeps accents and ñ on Windows (0.9.9n)
-  Threading, Cleanup, SynCommons, lz4lib, ZSTDLib, fphttpclient,
+  Threading, Cleanup, SynCommons, lz4lib, lz4legacy, ZSTDLib, fphttpclient,
 {$IFDEF MSWINDOWS}
   Windows,
 {$ENDIF}
@@ -3657,7 +3657,7 @@ var
       end;
       case FComp of
         ccLZ4:
-          J := LZ4_decompress_safe(FCompBuffer, FStorage2.Memory, J,
+          J := ytool_lz4v112_decompress_safe(FCompBuffer, FStorage2.Memory, J,
             FCompBufferSize);
         ccZSTD:
           J := ZSTD_decompressDCtx(FDCtx, FStorage2.Memory, FCompBufferSize,
@@ -3863,7 +3863,7 @@ var
       end;
       case FComp of
         ccLZ4:
-          J := LZ4_decompress_safe(FCompBuffer, FBuffer, J, FCompBufferSize);
+          J := ytool_lz4v112_decompress_safe(FCompBuffer, FBuffer, J, FCompBufferSize);
         ccZSTD:
           J := ZSTD_decompressDCtx(FDCtx, FBuffer, FCompBufferSize,
             FCompBuffer, J);

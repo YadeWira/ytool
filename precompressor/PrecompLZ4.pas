@@ -753,6 +753,7 @@ begin
       end;
     end;
     Params := '';
+    OldVer := '';
     case X of
       LZ4_CODEC:
         begin
@@ -837,6 +838,8 @@ begin
     end;
     if not Result then
     begin
+      if X = LZ4F_CODEC then
+        SetBits(StreamInfo^.Option, 0, 9, 1);
       // lz4f keeps its content-checksum flag in bit 28
       if X in [LZ4_CODEC, LZ4HC_CODEC] then
         SetBits(StreamInfo^.Option, 0, 28, 2);
@@ -849,6 +852,24 @@ begin
         (GetBits(StreamInfo^.Option, 15, 13) = 0) then
       begin
         OldVer := '110';
+        // 0.9.9ar: lz4hc's levels 9-10 are others since lz4 1.12: 1.12.0's
+        // too, marked with bit 29 and not 28
+        if (X = LZ4HC_CODEC) and (I in [9, 10]) then
+        begin
+          Res1 := ytool_lz4v112_compress_HC(NewInput, Buffer,
+            StreamInfo^.NewSize, Y, I);
+          Result := (Res1 = StreamInfo^.OldSize) and CompareMem(OldInput,
+            Buffer, StreamInfo^.OldSize);
+          if Result then
+          begin
+            SetBits(StreamInfo^.Option, 2, 28, 2);
+            OldVer := '112';
+          end;
+        end;
+      end;
+      if not Result and (X in [LZ4_CODEC, LZ4HC_CODEC]) and
+        (GetBits(StreamInfo^.Option, 15, 13) = 0) then
+      begin
         // 0.9.9ap: lz4hc's levels 10-12 (Unity 2022's bundles: 12) and 2 are
         // others since lz4 1.11: 1.10.0's too, marked with bit 29 besides 28
         if (X = LZ4HC_CODEC) and (I in [2, 10 .. 12]) then
@@ -880,9 +901,30 @@ begin
         // left at 0, decode rebuilt with the current lz4 and the patch went
         // onto other bytes: a .ytp that did not decode (exit 0 on precomp).
         SetBits(StreamInfo^.Option, 1, 28, 1);
-        if Result then
-          Params := Params + ':v' + OldVer;
       end;
+      // 0.9.9ar: and frames of those levels, marked with bit 9 (unused by
+      // lz4f). A frame that is not rebuilt may get a patch below, against
+      // 1.11.1's bytes: only then are they made again
+      if not Result and (X = LZ4F_CODEC) and (I in [9, 10]) then
+      begin
+        Res2 := ytool_lz4v112_compressFrame(Buffer, Y, NewInput,
+          StreamInfo^.NewSize, @LZ4FT);
+        Result := (Res2 = NativeUInt(StreamInfo^.OldSize)) and
+          CompareMem(OldInput, Buffer, StreamInfo^.OldSize);
+        if Result then
+        begin
+          Res1 := Res2;
+          OldVer := '112';
+          SetBits(StreamInfo^.Option, 1, 9, 1);
+        end
+        else if (PATCH_ALL or
+          (StreamInfo^.Status >= TStreamStatus.Predicted) or
+          (SOList[Instance][X].Count = 1)) and (DIFF_TOLERANCE > 0) then
+          Res1 := LZ4F_compressFrame(Buffer, Y, NewInput,
+            StreamInfo^.NewSize, @LZ4FT);
+      end;
+      if Result and (OldVer <> '') then
+        Params := Params + ':v' + OldVer;
     end;
     Funcs^.LogProcess(LZ4Codecs[GetBits(StreamInfo^.Option, 0, 3)],
       PChar(Params), StreamInfo^.OldSize, StreamInfo^.NewSize, Res1, Result);
@@ -985,6 +1027,9 @@ begin
           if GetBits(StreamInfo.Option, 28, 2) = 3 then
             Res1 := ytool_lz4v110_compress_HC(Input, Buffer,
               StreamInfo.NewSize, Cap, GetBits(StreamInfo.Option, 3, 4))
+          else if GetBits(StreamInfo.Option, 28, 2) = 2 then
+            Res1 := ytool_lz4v112_compress_HC(Input, Buffer,
+              StreamInfo.NewSize, Cap, GetBits(StreamInfo.Option, 3, 4))
           else if GetBits(StreamInfo.Option, 28, 1) = 1 then
             Res1 := ytool_lz4v175_compress_HC(Input, Buffer,
               StreamInfo.NewSize, Cap, GetBits(StreamInfo.Option, 3, 4))
@@ -1023,8 +1068,12 @@ begin
         Params := 'l' + GetBits(StreamInfo.Option, 3, 4).ToString + ':' + 'b' +
           (GetBits(StreamInfo.Option, 15, 13) + 4).ToString + ':' + 'd' +
           GetBits(StreamInfo.Option, 14, 1).ToString;
-        Res1 := LZ4F_compressFrame(Buffer, Cap, Input, StreamInfo.NewSize,
-          @LZ4FT);
+        if GetBits(StreamInfo.Option, 9, 1) = 1 then
+          Res1 := ytool_lz4v112_compressFrame(Buffer, Cap, Input,
+            StreamInfo.NewSize, @LZ4FT)
+        else
+          Res1 := LZ4F_compressFrame(Buffer, Cap, Input, StreamInfo.NewSize,
+            @LZ4FT);
       end;
   end;
   Funcs^.LogRestore(LZ4Codecs[GetBits(StreamInfo.Option, 0, 3)], PChar(Params),

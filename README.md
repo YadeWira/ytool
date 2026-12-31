@@ -85,11 +85,11 @@ summary. Redirected to a file or a pipe they print only the summary, as plain te
 | PNG, APNG, MNG, JNG | `ppa` | [PPA](https://github.com/YadeWira/PPA) 0.9.4 (inside the full build, next to ytool-plugins): models the pixels, half the size of `-mpng`; slow, about 0.8 MB/s a thread; `-mppa:l1` to `l5` |
 | JPEG, JPEG-LS, JPEG 2000 | `pja` | [PJA](https://github.com/YadeWira/PJA) 0.9.25 |
 | JPEG | `brunsli` | brunsli |
-| LZ4 frames / raw blocks | `lz4f` / `lz4`, `lz4hc` | lz4 1.11.1, then 1.10.0 (since 0.9.9ap its lz4hc too, which Unity 2022 uses) and 1.7.5's lz4hc for data older lz4 wrote (raw blocks need their size: `-mlz4:s64kb`) |
+| LZ4 frames / raw blocks | `lz4f` / `lz4`, `lz4hc` | lz4 1.11.1, then 1.12.0 (since 0.9.9ar: levels 9-10 of `lz4hc` and `lz4f`), 1.10.0 (since 0.9.9ap its lz4hc too, which Unity 2022 uses) and 1.7.5's lz4hc for data other versions wrote (raw blocks need their size: `-mlz4:s64kb`) |
 | Unity asset bundles (UnityFS) | `unity` | the lz4/lz4hc blocks, found by the bundle's table (lzma blocks are left as they are) |
 | Zstandard | `zstd` | zstd 1.6.0 |
 | LZO | `lzo1x`, `lzo1c`, `lzo2a` | [plzo](https://github.com/YadeWira/plzo) (MIT, built in; byte-exact with LZO 2.10); `lzo1x` rebuilds what `lzo1x_1` (also `_1_11`, `_1_12`, `_1_15`; 0.9.9ao) and `lzo1x_999` write, the other two only their `999` |
-| raw LZMA | `lzma` | LZMA SDK 26.06 |
+| raw LZMA | `lzma` | LZMA SDK 26.07 |
 | lzip (`.lz`, plzip, tarlz) | `lzip` | [lzlib](https://www.nongnu.org/lzip/lzlib.html) 1.16 (rebuilds lzip 1.22-1.26) |
 | WAV | `flac`, `wavpack` | libFLAC 1.5, WavPack 5.9 |
 | MPEG audio (MP3, MP2, MP1), with their tags and covers | `pmpa` | [PMPA](https://github.com/YadeWira/PMPA) 0.9.5 (inside the full build, next to ytool-plugins): about 17% smaller, the size of the `pmpa` program alone; about 0.5 MB/s a thread compressing, 1 MB/s decoding |

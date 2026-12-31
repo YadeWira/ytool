@@ -60,7 +60,7 @@ trap 'rm -rf "$WORK"' EXIT
 # tests/lzo_gen.c, not a simple frame -> left out of this coverage pass.
 # "-munity" (0.9.9m) runs on 78_unity_v7.bin and 79_unity_end.bin, Unity bundles
 # made with the system liblz4 (gen_corpus.py: make_unity), so it also covers
-# the lz4 1.10.0 and 1.7.5 copies (lz4legacy) that -mlz4/-mlz4hc fall back to.
+# the lz4 1.12.0, 1.10.0 and 1.7.5 copies (lz4legacy) that -mlz4/-mlz4hc fall back to.
 # "-mlzma" exercises the new raw-LZMA1 codec (PrecompLZMA.pas, statically-linked LZMA
 # SDK) on 63_lzma_alone.bin (stdlib 'lzma', always available -- no optional-tool
 # caveat). Covers both header variants: known uncompressed size, and the
@@ -109,6 +109,10 @@ if [ $LINUX = 1 ] && command -v gcc >/dev/null 2>&1; then
   if [ ! -f "$REF_LZ4" ] && [ -d "$CS/lz4/lib" ]; then
     ( cd "$CS/lz4/lib" && gcc -shared -fPIC -O2 -Wl,-Bsymbolic lz4.c lz4hc.c lz4frame.c xxhash.c \
         -o "$WORK/liblz4.so" ) && REF_LZ4="$WORK/liblz4.so"
+  fi
+  if [ -d "$CS/lz4-112/lib" ]; then
+    ( cd "$CS/lz4-112/lib" && gcc -shared -fPIC -O2 -Wl,-Bsymbolic lz4.c lz4hc.c lz4frame.c xxhash.c \
+        -o "$WORK/liblz4-112.so" ) && export LZ4_112_LIB="$WORK/liblz4-112.so"
   fi
   if [ ! -f "$REF_ZSTD" ] && [ -d "$CS/zstd-lib/lib" ]; then
     ( cd "$CS/zstd-lib/lib" && gcc -shared -fPIC -O2 -Wl,-Bsymbolic -DZSTD_DISABLE_ASM -DZSTD_MULTITHREAD -pthread \
@@ -206,6 +210,10 @@ CODEC_EXPECT="
 64_jpeg2000.bin|-mpja|2
 25_libdeflate.bin|-mlibdeflate|4
 26_lzip.bin|-mlzip|4
+"
+# 86, 87: lz4 1.12.0's lz4hc and lz4f (0.9.9ar)
+[ -f "$CORPUS/86_unity_112.bin" ] && CODEC_EXPECT="${CODEC_EXPECT}86_unity_112.bin|-munity|9
+87_lz4f_112.bin|-mlz4f|2
 "
 [ -f libpoa.so ] && CODEC_EXPECT="${CODEC_EXPECT}80_fsb.bin|-mfsb|3
 81_flac_files.bin|-mpoa|4

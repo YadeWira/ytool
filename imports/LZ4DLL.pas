@@ -3,6 +3,7 @@ unit LZ4DLL;
 interface
 
 uses
+  lz4legacy,
   WinArgs, // ParamStr keeps accents and ñ on Windows (0.9.9n)
   InitCode,
   Utils, LibImport,
@@ -185,7 +186,7 @@ var
 // is already linked into ytool for its own use (lz4lib); -mlz4/-mlz4hc/-mlz4f
 // used a liblz4 next to ytool, or the distro's. Now that one unless -lz4<path>
 // asks for a library. Untyped externals: only their addresses are taken.
-procedure b_LZ4_decompress_safe; cdecl; external name 'LZ4_decompress_safe';
+// 0.9.9ar: the decoders are 1.12.0's (lz4legacy), for its fixes.
 procedure b_LZ4_decompress_fast; cdecl; external name 'LZ4_decompress_fast';
 procedure b_LZ4_compress_default; cdecl; external name 'LZ4_compress_default';
 procedure b_LZ4_compress_fast; cdecl; external name 'LZ4_compress_fast';
@@ -193,10 +194,6 @@ procedure b_LZ4_compress_HC; cdecl; external name 'LZ4_compress_HC';
 procedure b_LZ4_compressHC2; cdecl; external name 'LZ4_compressHC2';
 procedure b_LZ4F_compressFrame; cdecl; external name 'LZ4F_compressFrame';
 procedure b_LZ4F_compressFrameBound; cdecl; external name 'LZ4F_compressFrameBound';
-procedure b_LZ4F_createDecompressionContext; cdecl; external name 'LZ4F_createDecompressionContext';
-procedure b_LZ4F_freeDecompressionContext; cdecl; external name 'LZ4F_freeDecompressionContext';
-procedure b_LZ4F_decompress; cdecl; external name 'LZ4F_decompress';
-procedure b_LZ4F_getFrameInfo; cdecl; external name 'LZ4F_getFrameInfo';
 procedure b_LZ4_createStreamDecode; cdecl; external name 'LZ4_createStreamDecode';
 procedure b_LZ4_freeStreamDecode; cdecl; external name 'LZ4_freeStreamDecode';
 procedure b_LZ4_decompress_safe_continue; cdecl; external name 'LZ4_decompress_safe_continue';
@@ -211,7 +208,7 @@ procedure b_LZ4_compress_HC_continue; cdecl; external name 'LZ4_compress_HC_cont
 
 procedure InitBuiltin;
 begin
-  @LZ4_decompress_safe := @b_LZ4_decompress_safe;
+  @LZ4_decompress_safe := @ytool_lz4v112_decompress_safe;
   @LZ4_decompress_fast := @b_LZ4_decompress_fast;
   @LZ4_compress_default := @b_LZ4_compress_default;
   @LZ4_compress_fast := @b_LZ4_compress_fast;
@@ -219,10 +216,10 @@ begin
   @LZ4_compressHC2 := @b_LZ4_compressHC2;
   @LZ4F_compressFrame := @b_LZ4F_compressFrame;
   @LZ4F_compressFrameBound := @b_LZ4F_compressFrameBound;
-  @LZ4F_createDecompressionContext := @b_LZ4F_createDecompressionContext;
-  @LZ4F_freeDecompressionContext := @b_LZ4F_freeDecompressionContext;
-  @LZ4F_decompress := @b_LZ4F_decompress;
-  @LZ4F_getFrameInfo := @b_LZ4F_getFrameInfo;
+  @LZ4F_createDecompressionContext := @ytool_lz4v112_createDecompressionContext;
+  @LZ4F_freeDecompressionContext := @ytool_lz4v112_freeDecompressionContext;
+  @LZ4F_decompress := @ytool_lz4v112_decompress;
+  @LZ4F_getFrameInfo := @ytool_lz4v112_getFrameInfo;
   @LZ4_createStreamDecode := @b_LZ4_createStreamDecode;
   @LZ4_freeStreamDecode := @b_LZ4_freeStreamDecode;
   @LZ4_decompress_safe_continue := @b_LZ4_decompress_safe_continue;

@@ -13,7 +13,7 @@ found, and no grant of rights should be read into the silence.
 
 | Component | Where | Author | Terms |
 |---|---|---|---|
-| lz4 (`lib/`) | built by `contrib/build-native-*.sh` and `build-plugins-*.sh` from github.com/lz4/lz4 (1.11.1; also 1.10.0 and 1.7.5, `build_lz4_legacy` in `contrib/pin-repo.sh`) | Yann Collet | BSD 2-Clause |
+| lz4 (`lib/`) | built by `contrib/build-native-*.sh` and `build-plugins-*.sh` from github.com/lz4/lz4 (1.11.1; also 1.12.0, 1.10.0 and 1.7.5, `build_lz4_legacy` in `contrib/pin-repo.sh`) | Yann Collet | BSD 2-Clause |
 | Zstandard | idem, github.com/facebook/zstd: v1.5.2 objects for ytool's own use; v1.6.0 for `-mzstd`, built in since 0.9.9g with every symbol prefixed `z16_` (`contrib/pin-repo.sh` build_zstd16; until 0.9.9f the shipped `libzstd`) | Facebook, Inc. (now Meta) | BSD 3-Clause (dual GPL-2.0; used under BSD) |
 | xxHash | idem, github.com/Cyan4973/xxHash | Yann Collet | BSD 2-Clause |
 | LZMA SDK | `contrib/LZMADelphi/` | Igor Pavlov | Public domain |
@@ -40,7 +40,7 @@ found, and no grant of rights should be read into the silence.
 | PMPA (`libpmpa`, released binary) | github.com/YadeWira/PMPA 0.9.5, downloaded and SHA-256 checked (`contrib/pin-repo.sh` fetch_pmpa); `-mpmpa` since 0.9.9v (`imports/PMPADLL.pas`). Carried inside the full build like PPA; next to ytool-plugins as `libpmpa.so` / `pmpa.dll`. Its licences and those of what it carries go in each package as `pmpa-LICENSES.txt` | Yade E. Bravo (YadeWira) | MIT. It carries PJA and PPA (MIT), libdeflate (MIT), zlib-ng (zlib licence) and zopfli (Apache 2.0) |
 | preflate | `contrib/preflate/`, github.com/deus-libri/preflate. Since 0.9.9g the full build carries this same library inside the binary, compressed (resource, `contrib/build-embedded.sh`, `common/EmbeddedLib.pas`), and loads it from memory when used | Dirk Steinke | Apache 2.0 (its NOTICE/licence travel with ytool's THIRD_PARTY) |
 | brunsli | github.com/google/brunsli. Carried inside the full build the same way as preflate (0.9.9g) | Google LLC | MIT |
-| plzo (LZO 2.10 rewritten) | github.com/YadeWira/plzo, v0.2.1 (commit 63c6c67), its Pascal units vendored in `contrib/plzo/` (`contrib/fetch-plzo-unit.sh`); built into ytool since 0.9.9g for `-mlzo1x`, `-mlzo1c`, `-mlzo2a` (`imports/LZODLL.pas`). Written from black-box observation of LZO 2.10, byte-exact with it for every function ytool calls | YadeWira (plzo) | MIT |
+| plzo (LZO 2.10 rewritten) | github.com/YadeWira/plzo, v0.3.0 (commit 98dc29f), its Pascal units vendored in `contrib/plzo/` (`contrib/fetch-plzo-unit.sh`); built into ytool since 0.9.9g for `-mlzo1x`, `-mlzo1c`, `-mlzo2a` (`imports/LZODLL.pas`). Written from black-box observation of LZO 2.10, byte-exact with it for every function ytool calls | YadeWira (plzo) | MIT |
 | LZO | oberhumer.com, lzo-2.10 | Markus F.X.J. Oberhumer | **GPL 2.0**. **Not shipped since 0.9.9g** (plzo replaces it); 0.9.9f and earlier shipped its library next to ytool. `-lzo<library>` still loads a user's own LZO library instead of plzo |
 
 ## In ytool-gui

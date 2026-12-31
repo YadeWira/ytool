@@ -6,7 +6,7 @@
 #   zstd v1.5.2 (must match ZSTD_VERSION_STRING in ZSTDLib.pas)
 #   lz4  $LZ4_REF (v1.11.1)
 #   xxHash $XXHASH_REF (v0.8.4)
-#   LZMA SDK 26.06 (Igor Pavlov, public domain) via fetch-lzma-sdk.sh, from the
+#   LZMA SDK 26.07 (Igor Pavlov, public domain) via fetch-lzma-sdk.sh, from the
 #   7-Zip GitHub release; a .7z archive, so 7z/7za/p7zip must be installed
 #
 # Key notes:
@@ -86,7 +86,7 @@ LZ4INC="$CSRC/lz4/lib"
 if [ "$ARCH" = x86 ]; then lz4_lib32 "$CSRC/lz4" "$CSRC/lz4-lib32" || exit 1; LZ4INC="$CSRC/lz4-lib32"; fi
 gcc $M -c -O2 -fPIC -I "$LZ4INC" \
   -o LZ4Delphi/lz4delphi.linux.$ARCH.o "$CSRC/lz4delphi_lin.c"
-# lz4 1.10.0's fast mode and 1.7.5's lz4hc, tried after 1.11.1 (pin-repo.sh)
+# lz4 1.12.0 (lz4hc 9-10 and the decoders), 1.10.0 and 1.7.5, tried after 1.11.1 (pin-repo.sh)
 # shellcheck disable=SC2086
 build_lz4_legacy gcc objcopy LZ4Delphi linux.$ARCH "$([ "$ARCH" = x86 ] && echo 1 || echo 0)" $M -fPIC || exit 1
 
