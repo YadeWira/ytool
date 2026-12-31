@@ -83,7 +83,7 @@ summary. Redirected to a file or a pipe they print only the summary, as plain te
 | deflate (zlib, raw) | `zlib`, `libdeflate`, `preflate` | zlib 1.4, [libdeflate](https://github.com/ebiggers/libdeflate) 1.27, preflate |
 | PNG | `png` | zlib + preflate (with `-d1` and `-mzlib` or `-mpreflate`) |
 | PNG, APNG, MNG, JNG | `ppa` | [PPA](https://github.com/YadeWira/PPA) 0.9.4 (inside the full build, next to ytool-plugins): models the pixels, half the size of `-mpng`; slow, about 0.8 MB/s a thread; `-mppa:l1` to `l5` |
-| JPEG, JPEG-LS, JPEG 2000 | `pja` | [PJA](https://github.com/YadeWira/PJA) 0.9.25 |
+| JPEG, JPEG-LS, JPEG 2000 | `pja` | [PJA](https://github.com/YadeWira/PJA) 0.9.26 |
 | JPEG | `brunsli` | brunsli |
 | LZ4 frames / raw blocks | `lz4f` / `lz4`, `lz4hc` | lz4 1.11.1, then 1.12.0 (since 0.9.9ar: levels 9-10 of `lz4hc` and `lz4f`), 1.10.0 (since 0.9.9ap its lz4hc too, which Unity 2022 uses) and 1.7.5's lz4hc for data other versions wrote (raw blocks need their size: `-mlz4:s64kb`) |
 | Unity asset bundles (UnityFS) | `unity` | the lz4/lz4hc blocks, found by the bundle's table (lzma blocks are left as they are) |
@@ -93,8 +93,8 @@ summary. Redirected to a file or a pipe they print only the summary, as plain te
 | lzip (`.lz`, plzip, tarlz) | `lzip` | [lzlib](https://www.nongnu.org/lzip/lzlib.html) 1.16 (rebuilds lzip 1.22-1.26) |
 | WAV | `flac`, `wavpack` | libFLAC 1.5, WavPack 5.9 |
 | MPEG audio (MP3, MP2, MP1), with their tags and covers | `pmpa` | [PMPA](https://github.com/YadeWira/PMPA) 0.9.5 (inside the full build, next to ytool-plugins): about 17% smaller, the size of the `pmpa` program alone; about 0.5 MB/s a thread compressing, 1 MB/s decoding |
-| FMOD sound banks (FSB5: Vorbis; IMA ADPCM since 0.9.9ao; PCM, the sound of a WAV, since 0.9.9ap) | `fsb` | PCM through libFLAC, fast; the others through [POA](https://github.com/YadeWira/POA) 0.8.1 (inside the full build, next to ytool-plugins); slow: about 300 KB/s a core compressing and 600 KB/s decoding |
-| `.flac` and Ogg files (`.ogg`, `.opus`, `.spx`, `.ogv`; Ogg since 0.9.9ao), with their tags and covers | `poa` | POA 0.8.1: `.flac` about 9% smaller (24 real files, POA's figures), Ogg Vorbis 10 to 27% at normal quality; slow. A file longer than what ytool has read (16 to 32 MB with the default `-c16mb`) is taken up to there: give a larger `-c` |
+| FMOD sound banks (FSB5: Vorbis; IMA ADPCM since 0.9.9ao; PCM, the sound of a WAV, since 0.9.9ap) | `fsb` | PCM through libFLAC, fast; the others through [POA](https://github.com/YadeWira/POA) 0.8.2 (inside the full build, next to ytool-plugins); slow: about 300 KB/s a core compressing and 600 KB/s decoding |
+| `.flac` and Ogg files (`.ogg`, `.opus`, `.spx`, `.ogv`; Ogg since 0.9.9ao), with their tags and covers | `poa` | POA 0.8.2: `.flac` about 9% smaller (24 real files, POA's figures), Ogg Vorbis 10 to 27% at normal quality; slow. A file longer than what ytool has read (16 to 32 MB with the default `-c16mb`) is taken up to there: give a larger `-c` |
 | Oodle | `kraken`, `mermaid`, … | proprietary: bring your own, next to ytool (`oo2core_9_win64.dll` on Windows, `liboo2corelinux64.so.9` or `liboo2core.so.9` on Linux x64) or with `-oodle<path>` |
 | duplicates | `-dd` | in memory; `-srep[:m#:…]` uses srep, not included ¹; `-osrep[:m#:…]` uses OSREP, included ² |
 | final stage | `-l#` | fast-lzma2 1.2.1 ([ultra-fast-lzma2](https://github.com/YadeWira/ultra-fast-lzma2)) |

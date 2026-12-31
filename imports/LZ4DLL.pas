@@ -52,7 +52,8 @@ type
     compressionLevel: Integer;
     autoFlush: Cardinal;
     favorDecSpeed: Cardinal;
-    reserved: packed array [0 .. 2] of Cardinal;
+    nbWorkers: Cardinal; // since 1.11; before, reserved: 0, and not read
+    reserved: packed array [0 .. 1] of Cardinal;
   end;
 
   PLZ4F_preferences_t = ^LZ4F_preferences_t;

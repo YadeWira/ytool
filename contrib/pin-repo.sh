@@ -163,8 +163,9 @@ size_t ytool_lz4v112_getFrameInfo(LZ4F_dctx *c, LZ4F_frameInfo_t *i, const void 
 { return LZ4F_getFrameInfo(c, i, s, sn); }
 C112
     elif [ $v = 110 ]; then
+      # and its frames (0.9.9as): what the lz4 program of 1.7.5 to 1.10.0 writes
       sym=ytool_lz4v110_compress_fast; sym2=ytool_lz4v110_compress_HC
-      printf '#include "lz4.c"\n#include "lz4hc.c"\nint %s(const char *s, char *d, int n, int cap, int acc)\n{ return LZ4_compress_fast(s, d, n, cap, acc); }\nint %s(const char *s, char *d, int n, int cap, int lvl)\n{ return LZ4_compress_HC(s, d, n, cap, lvl); }\n' "$sym" "$sym2" > "$CSRC/lz4v$v.c"; syms="$sym $sym2"
+      printf '#include "lz4.c"\n#include "lz4hc.c"\n#include "lz4frame.c"\n#include "xxhash.c"\nsize_t ytool_lz4v110_compressFrame(void *d, size_t cap, const void *s, size_t n, const LZ4F_preferences_t *p)\n{ return LZ4F_compressFrame(d, cap, s, n, p); }\nint %s(const char *s, char *d, int n, int cap, int acc)\n{ return LZ4_compress_fast(s, d, n, cap, acc); }\nint %s(const char *s, char *d, int n, int cap, int lvl)\n{ return LZ4_compress_HC(s, d, n, cap, lvl); }\n' "$sym" "$sym2" > "$CSRC/lz4v$v.c"; syms="$sym $sym2 ytool_lz4v110_compressFrame"
     else
       sym=ytool_lz4v175_compress_HC; syms=$sym
       printf '#include "lz4hc.c"\nint %s(const char *s, char *d, int n, int cap, int lvl)\n{ return LZ4_compress_HC(s, d, n, cap, lvl); }\n' "$sym" > "$CSRC/lz4v$v.c"
@@ -448,14 +449,14 @@ fetch_zpaqstd() {
 # release, SHA-256 checked. Its licences (POA's and those of what it carries:
 # PPA, PJA, libopus BSD, libdeflate MIT, zopfli Apache 2.0) go into one
 # file, poa-LICENSES.txt. platform: linux-x64 linux-x86 windows-x64 windows-x86.
-POA_VER="0.8.1"
+POA_VER="0.8.2"
 fetch_poa() {
   local plat="$1" dest="$2" lic="$3" sha pp ext
   case "$plat" in
-    linux-x64)   pp=linux-x86_64; ext=tar.gz; sha=497ff49022e7e9840452df037cfdb31fabb1196ddd7afa5cc395d563002b0a2c ;;
-    linux-x86)   pp=linux-x86;    ext=tar.gz; sha=507f669c5e06c97994d8521f62ceca5c921e6e68402e808b16f42d53c85f8da3 ;;
-    windows-x64) pp=windows-x64;  ext=zip;    sha=b9f8903d06456828abf54c1f46dc81a72379c3b262879b6495f21148221d113e ;;
-    windows-x86) pp=windows-x86;  ext=zip;    sha=a61372de9c2b4a19cd58fa78484e2576d89c4d56f4ab0de6f91b6ce61cccf653 ;;
+    linux-x64)   pp=linux-x86_64; ext=tar.gz; sha=4b0155ff6a725a947159c3b8b5e1fadf60ba7d795da7b6029544e4e0da4cba0f ;;
+    linux-x86)   pp=linux-x86;    ext=tar.gz; sha=0a45b8688570ca57d07996365bbcb9c0cf490e8210e70e98a07688aaad709572 ;;
+    windows-x64) pp=windows-x64;  ext=zip;    sha=baeb2a8979fbd9d6a01375d7611ce17fe192509817f15426ecc333cd1c6d9821 ;;
+    windows-x86) pp=windows-x86;  ext=zip;    sha=cc8b8bcbbba26a6b0d965b7c7a36b3d8d5dc9ea7de0f7e2695c876704e94327c ;;
     *) echo "   (POA: unknown platform $plat)"; return 1 ;;
   esac
   local name="poa-${POA_VER}-lib-$pp" asset d="$CSRC/poa-lib-$plat"

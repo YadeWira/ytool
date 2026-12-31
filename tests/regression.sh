@@ -114,6 +114,10 @@ if [ $LINUX = 1 ] && command -v gcc >/dev/null 2>&1; then
     ( cd "$CS/lz4-112/lib" && gcc -shared -fPIC -O2 -Wl,-Bsymbolic lz4.c lz4hc.c lz4frame.c xxhash.c \
         -o "$WORK/liblz4-112.so" ) && export LZ4_112_LIB="$WORK/liblz4-112.so"
   fi
+  if [ -d "$CS/lz4-110/lib" ]; then
+    ( cd "$CS/lz4-110/lib" && gcc -shared -fPIC -O2 -Wl,-Bsymbolic lz4.c lz4hc.c lz4frame.c xxhash.c \
+        -o "$WORK/liblz4-110.so" ) && export LZ4_110_LIB="$WORK/liblz4-110.so"
+  fi
   if [ ! -f "$REF_ZSTD" ] && [ -d "$CS/zstd-lib/lib" ]; then
     ( cd "$CS/zstd-lib/lib" && gcc -shared -fPIC -O2 -Wl,-Bsymbolic -DZSTD_DISABLE_ASM -DZSTD_MULTITHREAD -pthread \
         -I. -Icommon common/*.c compress/*.c decompress/*.c -o "$WORK/libzstd.so" ) && REF_ZSTD="$WORK/libzstd.so"
@@ -214,6 +218,9 @@ CODEC_EXPECT="
 # 86, 87: lz4 1.12.0's lz4hc and lz4f (0.9.9ar)
 [ -f "$CORPUS/86_unity_112.bin" ] && CODEC_EXPECT="${CODEC_EXPECT}86_unity_112.bin|-munity|9
 87_lz4f_112.bin|-mlz4f|2
+"
+# 88: frames of lz4 1.10.0, and cut into jobs by 1.11.1 and 1.12.0 (0.9.9as)
+[ -f "$CORPUS/88_lz4f_other.bin" ] && CODEC_EXPECT="${CODEC_EXPECT}88_lz4f_other.bin|-mlz4f|6
 "
 [ -f libpoa.so ] && CODEC_EXPECT="${CODEC_EXPECT}80_fsb.bin|-mfsb|3
 81_flac_files.bin|-mpoa|4
@@ -1693,7 +1700,9 @@ PY
       r=$(cat "$f.rc")
       case $r in 0) "$XTOOL" decode "$f" - 2>/dev/null | cmp -s - "$NS/lm.bin" || echo "$m$*-otros-bytes" ;;
         1) { grep -q "E[A-Za-z]*: " "$f.log" && ! grep -q "Access violation" "$f.log" && [ ! -e "$f" ]; } || echo "$m$*-mensaje" ;;
-        127) ;; *) echo "$m$*-codigo-$r" ;; esac
+        # as in decode above: a library of ytool-plugins may not start in a
+        # window of 0.1 MB (203, 216, 217), where --version fails too
+        127) ;; *) ( ulimit -v $((m*1024)); "$XTOOL" --version > /dev/null 2>&1 ) && echo "$m$*-codigo-$r" ;; esac
     }
     ( lmp 130 -l5 -t1; lmp 145 -l5 -t1; lmp 30 -d1 -t1 ) > "$NS/lm.p1" & ( lmp 400 -l5 -t8; lmp 600 -l5 -t8 ) > "$NS/lm.p2" &
     ( lmp 90 -d1 -dd -t8; lmp 155 -d1 -dd -t8; lmp 185 -d1 -dd -t8 ) > "$NS/lm.p3" & wait

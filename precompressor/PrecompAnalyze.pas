@@ -1176,9 +1176,21 @@ begin
             Base.OutSize - Base.OutSize div 100) then
           begin
             Trials[AllIdx[I]].Gain := Final[0].OutSize - Final[I + 1].OutSize;
+            // 0.9.9as: in the table above it only loses: said why it is used
+            // (the sizes are with the codecs that pay alone, if any)
+            WriteLine(UIYellow('  with -osrep it pays: ') + Format('%s, %s%s ' +
+              'instead of %s (%s, both with %s-osrep -l9)%s', [Trials[AllIdx[I]
+              ].Name, About, UISize(Final[I + 1].OutSize),
+              UISize(Final[0].OutSize), Pct(Final[I + 1].OutSize,
+              Final[0].OutSize), IfThen(Final[0].Method <> '', '-m' +
+              Final[0].Method + ' ', ''), IfThen(IsSlow(Trials[AllIdx[I]],
+              Base) and (Trials[AllIdx[I]].Gain < Base.OutSize div 20),
+              '; slow: only in max', '')]));
             Insert(AllIdx[I], HidIdx, Length(HidIdx));
           end;
       AllIdx := BestIdx + HidIdx;
+      if Length(HidIdx) > 0 then
+        WriteLine('');
     end;
 
     // 0.9.9ap: no codec pays: -osrep alone may, on an input tried whole

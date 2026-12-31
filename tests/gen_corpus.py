@@ -181,8 +181,9 @@ def make_lz4f_fast(seed):
                               compression_level=1, block_size=4)
 
 
-def _lz4f_compress_with(path, data, level, block_size_id, content_checksum):
-    """LZ4F_compressFrame from a given shared library (ctypes)."""
+def _lz4f_compress_with(path, data, level, block_size_id, content_checksum, jobs=0):
+    """LZ4F_compressFrame from a given shared library (ctypes). jobs: nbWorkers
+    (lz4 1.11+: the frame is cut into jobs, as the lz4 program does)."""
     import ctypes
 
     class FrameInfo(ctypes.Structure):
@@ -211,7 +212,8 @@ def _lz4f_compress_with(path, data, level, block_size_id, content_checksum):
     p.frameInfo.blockSizeID = block_size_id
     p.frameInfo.contentChecksumFlag = content_checksum
     p.compressionLevel = level
-    cap = lz.LZ4F_compressFrameBound(len(data), ctypes.byref(p))
+    p.reserved[0] = jobs
+    cap = lz.LZ4F_compressFrameBound(len(data), ctypes.byref(p)) + 65536
     out = ctypes.create_string_buffer(cap)
     n = lz.LZ4F_compressFrame(out, cap, data, len(data), ctypes.byref(p))
     if lz.LZ4F_isError(n):
@@ -846,6 +848,17 @@ def main():
     else:
         print('aviso: no hay lz4 1.12.0 (LZ4_112_LIB), se omiten 86 y 87',
               file=sys.stderr)
+
+    # frames of other lz4 (0.9.9as): 1.10.0's levels 1, 2, 10 and 12, and the
+    # ones cut into jobs of 1.11.1 and 1.12.0 (linked blocks, level 1)
+    v110, v111 = os.environ.get('LZ4_110_LIB', ''), os.environ.get('LZ4_LIB', '')
+    if all(x and os.path.isfile(x) for x in (lib, v110, v111)):
+        write(d, '88_lz4f_other.bin', b''.join(
+            _lz4f_compress_with(x, _runs_payload(SEED + 20 + k, 700000), lv, 5, 1, j) + rng_bytes(99, k)
+            for k, (x, lv, j) in enumerate(((v110, 1, 0), (v110, 2, 0), (v110, 10, 0),
+                                            (v110, 12, 0), (v111, 1, 1), (lib, 1, 1)))))
+    else:
+        print('aviso: faltan lz4 1.10.0/1.11.1/1.12.0, se omite 88', file=sys.stderr)
 
     fsb = make_fsb()
     if fsb is not None:

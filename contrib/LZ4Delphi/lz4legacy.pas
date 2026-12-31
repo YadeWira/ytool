@@ -24,10 +24,13 @@ function ytool_lz4v175_compress_HC(src, dst: Pointer; srcSize, dstCapacity,
 
 function ytool_lz4v112_compress_HC(src, dst: Pointer; srcSize, dstCapacity,
   level: Integer): Integer; cdecl; external name 'ytool_lz4v112_compress_HC';
-// Prefs: the LZ4F_preferences_t of LZ4DLL (the same in both versions)
+// Prefs: the LZ4F_preferences_t of LZ4DLL (the same in the three versions)
 function ytool_lz4v112_compressFrame(dst: Pointer; dstCapacity: NativeUInt;
   src: Pointer; srcSize: NativeUInt; Prefs: Pointer): NativeUInt; cdecl;
   external name 'ytool_lz4v112_compressFrame';
+function ytool_lz4v110_compressFrame(dst: Pointer; dstCapacity: NativeUInt;
+  src: Pointer; srcSize: NativeUInt; Prefs: Pointer): NativeUInt; cdecl;
+  external name 'ytool_lz4v110_compressFrame';
 function ytool_lz4v112_decompress_safe(src, dst: Pointer; srcSize,
   dstCapacity: Integer): Integer; cdecl;
   external name 'ytool_lz4v112_decompress_safe';

@@ -612,6 +612,87 @@ begin
   Prefs.autoFlush := GetBits(Option, 8, 1);
 end;
 
+// 0.9.9as: the lz4 that writes a frame, in bits 9..11 of Option (unused by
+// lz4f): 0 = 1.11.1 (or the user's -lz4), LZ4F_V112 (0.9.9ar), LZ4F_V110, and
+// with LZ4F_JOBS cut into jobs, as the lz4 program does since 1.11. Only the
+// fast levels of linked blocks come out otherwise with jobs, and then the same
+// for any number of workers (1 here; without threads lz4 runs them itself).
+const
+  LZ4F_V112 = 1;
+  LZ4F_JOBS = 2;
+  LZ4F_V110 = 4;
+  // more than any LZ4F_compressFrameBound of the three asks over 1.11.1's
+  LZ4F_ROOM = 65536;
+
+function LZ4FrameEncode(Input: Pointer; Size: NativeInt; Buffer: Pointer;
+  Cap: NativeInt; Prefs: LZ4F_preferences_t; Kind: Integer): NativeInt;
+begin
+  Prefs.nbWorkers := Ord(Kind and LZ4F_JOBS <> 0);
+  if Kind and LZ4F_V112 <> 0 then
+    Result := NativeInt(ytool_lz4v112_compressFrame(Buffer, Cap, Input, Size,
+      @Prefs))
+  else if Kind and LZ4F_V110 <> 0 then
+    Result := NativeInt(ytool_lz4v110_compressFrame(Buffer, Cap, Input, Size,
+      @Prefs))
+  else
+    Result := NativeInt(LZ4F_compressFrame(Buffer, Cap, Input, Size, @Prefs));
+end;
+
+// The other lz4 that may have written a frame 1.11.1 does not rebuild at a
+// level, those whose output changed there (measured: 1.10.0 against
+// 1.11.1 against 1.12.0, linked and independent blocks).
+function LZ4FrameKinds(Level: Integer; Linked: Boolean): TArray<Integer>;
+begin
+  Result := nil;
+  if Level in [0 .. 2, 10 .. 12] then
+    Result := [LZ4F_V110];
+  if (Level in [0 .. 2]) and Linked then
+    Result := Result + [LZ4F_JOBS, LZ4F_JOBS or LZ4F_V112];
+  if Level in [9, 10] then
+    Result := [LZ4F_V112] + Result;
+end;
+
+function LZ4FrameKindName(Kind: Integer): String;
+begin
+  Result := '';
+  if Kind and LZ4F_V112 <> 0 then
+    Result := ':v112'
+  else if Kind and LZ4F_V110 <> 0 then
+    Result := ':v110';
+  if Kind and LZ4F_JOBS <> 0 then
+    Result := Result + ':j1';
+end;
+
+// Whether a frame can be of this kind: its first block, made from that block
+// and 64 KB more (with one block alone lz4 changes the mode), is the frame's.
+// Most that are not end here, without the rest.
+function LZ4FrameStarts(Frame: PByte; FrameSize: Integer; Input: Pointer;
+  Size: NativeInt; Buffer: PByte; Cap: NativeInt;
+  const Prefs: LZ4F_preferences_t; Kind: Integer): Boolean;
+var
+  Block, Part, Head, R: NativeInt;
+  C: Cardinal;
+  P: LZ4F_preferences_t;
+begin
+  Result := True;
+  Block := NativeInt(65536) shl (2 * (Ord(Prefs.frameInfo.blockSizeID) - 4));
+  if Size < Block * 2 then
+    exit;
+  Part := Block + 65536;
+  P := Prefs;
+  if P.frameInfo.contentSize <> 0 then
+    P.frameInfo.contentSize := Part;
+  Head := 7 + 8 * Ord(P.frameInfo.contentSize <> 0);
+  R := LZ4FrameEncode(Input, Part, Buffer, Cap, P, Kind);
+  if (R <= Head + 4) or (FrameSize <= Head + 4) then
+    exit;
+  Move((Buffer + Head)^, C, 4);
+  C := C and $7FFFFFFF;
+  Result := (Head + 4 + Int64(C) <= FrameSize) and
+    (Head + 4 + Int64(C) <= R) and CompareMem(Buffer + Head, Frame + Head,
+    4 + C);
+end;
+
 // Raw lz4 at a given acceleration, in one call or in linked blocks of
 // BlockKB KB, as Process and Restore write it.
 function LZ4RawEncode(Instance: Integer; Input: Pointer; Size: Integer;
@@ -714,6 +795,8 @@ var
   Progress: NativeInt;
   A, B: Integer;
   LZ4FT: LZ4F_preferences_t;
+  Kind: Integer;
+  Remake: Boolean;
 begin
   Result := False;
   X := GetBits(StreamInfo^.Option, 0, 3);
@@ -722,7 +805,7 @@ begin
   if X = LZ4F_CODEC then
   begin
     LZ4FillFrameInfo(LZ4FT, StreamInfo^.Option, StreamInfo^.NewSize);
-    Y := LZ4F_compressFrameBound(StreamInfo^.NewSize, @LZ4FT);
+    Y := LZ4F_compressFrameBound(StreamInfo^.NewSize, @LZ4FT) + LZ4F_ROOM;
   end
   else
     Y := LZ4F_compressFrameBound(StreamInfo^.NewSize, nil);
@@ -839,7 +922,7 @@ begin
     if not Result then
     begin
       if X = LZ4F_CODEC then
-        SetBits(StreamInfo^.Option, 0, 9, 1);
+        SetBits(StreamInfo^.Option, 0, 9, 3);
       // lz4f keeps its content-checksum flag in bit 28
       if X in [LZ4_CODEC, LZ4HC_CODEC] then
         SetBits(StreamInfo^.Option, 0, 28, 2);
@@ -902,22 +985,31 @@ begin
         // onto other bytes: a .ytp that did not decode (exit 0 on precomp).
         SetBits(StreamInfo^.Option, 1, 28, 1);
       end;
-      // 0.9.9ar: and frames of those levels, marked with bit 9 (unused by
-      // lz4f). A frame that is not rebuilt may get a patch below, against
+      // 0.9.9ar, 0.9.9as: and frames, by the other lz4 of that level (bits
+      // 9..11). A frame that is not rebuilt may get a patch below, against
       // 1.11.1's bytes: only then are they made again
-      if not Result and (X = LZ4F_CODEC) and (I in [9, 10]) then
+      if not Result and (X = LZ4F_CODEC) then
       begin
-        Res2 := ytool_lz4v112_compressFrame(Buffer, Y, NewInput,
-          StreamInfo^.NewSize, @LZ4FT);
-        Result := (Res2 = NativeUInt(StreamInfo^.OldSize)) and
-          CompareMem(OldInput, Buffer, StreamInfo^.OldSize);
-        if Result then
+        Remake := False;
+        for Kind in LZ4FrameKinds(I, GetBits(StreamInfo^.Option, 14, 1) = 0) do
         begin
-          Res1 := Res2;
-          OldVer := '112';
-          SetBits(StreamInfo^.Option, 1, 9, 1);
-        end
-        else if (PATCH_ALL or
+          Remake := True;
+          if not LZ4FrameStarts(OldInput, StreamInfo^.OldSize, NewInput,
+            StreamInfo^.NewSize, Buffer, Y, LZ4FT, Kind) then
+            continue;
+          Res2 := NativeUInt(LZ4FrameEncode(NewInput, StreamInfo^.NewSize,
+            Buffer, Y, LZ4FT, Kind));
+          Result := (Res2 = NativeUInt(StreamInfo^.OldSize)) and
+            CompareMem(OldInput, Buffer, StreamInfo^.OldSize);
+          if Result then
+          begin
+            Res1 := StreamInfo^.OldSize;
+            SetBits(StreamInfo^.Option, Kind, 9, 3);
+            Params := Params + LZ4FrameKindName(Kind);
+            break;
+          end;
+        end;
+        if Remake and not Result and (PATCH_ALL or
           (StreamInfo^.Status >= TStreamStatus.Predicted) or
           (SOList[Instance][X].Count = 1)) and (DIFF_TOLERANCE > 0) then
           Res1 := LZ4F_compressFrame(Buffer, Y, NewInput,
@@ -975,7 +1067,7 @@ begin
   if X = LZ4F_CODEC then
   begin
     LZ4FillFrameInfo(LZ4FT, StreamInfo.Option, StreamInfo.NewSize);
-    Cap := LZ4F_compressFrameBound(StreamInfo.NewSize, @LZ4FT);
+    Cap := LZ4F_compressFrameBound(StreamInfo.NewSize, @LZ4FT) + LZ4F_ROOM;
   end
   else
     Cap := LZ4F_compressFrameBound(StreamInfo.NewSize, nil);
@@ -1068,12 +1160,10 @@ begin
         Params := 'l' + GetBits(StreamInfo.Option, 3, 4).ToString + ':' + 'b' +
           (GetBits(StreamInfo.Option, 15, 13) + 4).ToString + ':' + 'd' +
           GetBits(StreamInfo.Option, 14, 1).ToString;
-        if GetBits(StreamInfo.Option, 9, 1) = 1 then
-          Res1 := ytool_lz4v112_compressFrame(Buffer, Cap, Input,
-            StreamInfo.NewSize, @LZ4FT)
-        else
-          Res1 := LZ4F_compressFrame(Buffer, Cap, Input, StreamInfo.NewSize,
-            @LZ4FT);
+        A := GetBits(StreamInfo.Option, 9, 3);
+        Params := Params + LZ4FrameKindName(A);
+        Res1 := LZ4FrameEncode(Input, StreamInfo.NewSize, Buffer, Cap, LZ4FT,
+          A);
       end;
   end;
   Funcs^.LogRestore(LZ4Codecs[GetBits(StreamInfo.Option, 0, 3)], PChar(Params),

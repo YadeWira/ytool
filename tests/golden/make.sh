@@ -56,6 +56,7 @@ fsb_l3|80_fsb.bin|-mfsb -l3
 poa_l3|81_flac_files.bin|-mpoa -l3
 unity_112_l3|86_unity_112.bin|-munity -l3
 lz4f_112_l3|87_lz4f_112.bin|-mlz4f -l3
+lz4f_other_l3|88_lz4f_other.bin|-mlz4f -l3
 '
 made=0; skipped=0
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
