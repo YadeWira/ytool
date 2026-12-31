@@ -114,13 +114,13 @@ fi
 # The library is PJA's released build (FreePascal plus C), downloaded and
 # checked against the SHA-256 in that release's SHA256SUMS; the version is
 # spelled once.
-PJA_VER="0.9.26"
+PJA_VER="0.9.27"
 if [ "$ARCH" = x86 ]; then
   PJA_PLAT="linux-x86"
-  PJA_SHA256="7893a788250dca1f3e73e23dbe0484d56779779aded92ed088840739a63882f0"
+  PJA_SHA256="dadb222043d58c5a2ff3284a264b32452eb3e5d3b9b6802a4acb4afd688145e3"
 else
   PJA_PLAT="linux-x86_64"
-  PJA_SHA256="5f731d31378d4837899642669b59c3f39f73487eaa12831578e567ae7435bd3a"
+  PJA_SHA256="944cec62ab2a0925e84f013f74d0bd2666171aacff22585cbe931c8c040f3453"
 fi
 PJA_ASSET="pja-${PJA_VER}-lib-${PJA_PLAT}.tar.gz"
 echo "==> PJA (libpja.so)"
@@ -199,7 +199,7 @@ if [ -d "$CSRC/brunsli" ] && command -v cmake >/dev/null; then
   ( cd "$CSRC/brunsli" && mkdir -p $BOUT && cd $BOUT && \
     cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
       -DCMAKE_C_FLAGS="$M" -DCMAKE_CXX_FLAGS="$M" .. >/dev/null 2>&1 && \
-    make -j4 >/dev/null 2>&1 )
+    make -j"${JOBS:-4}" >/dev/null 2>&1 )
   A="$CSRC/brunsli/$BOUT/artifacts"; BR="$CSRC/brunsli/$BOUT/_deps/brotli-build"
   "$CXX" $M -shared -fPIC -fvisibility=hidden -std=c++11 -O2 -I "$CSRC/brunsli/c/include" \
     "$ROOT/contrib/brunsli_wrap.cpp" -Wl,--start-group \
@@ -230,7 +230,7 @@ if [ -d "$CSRC/flac" ] && command -v cmake >/dev/null; then
       -DBUILD_SHARED_LIBS=ON -DBUILD_CXXLIBS=OFF -DBUILD_PROGRAMS=OFF \
       -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DBUILD_DOCS=OFF -DWITH_OGG=OFF \
       -DINSTALL_MANPAGES=OFF -DENABLE_MULTITHREADING=OFF .. >/dev/null 2>&1 && \
-    make -j4 FLAC >/dev/null 2>&1 )
+    make -j"${JOBS:-4}" FLAC >/dev/null 2>&1 )
   SO=$(find "$B" -name "libFLAC.so*" -type f | head -1)
   [ -n "$SO" ] && cp "$SO" "$OUT/libFLAC.so" && echo "   OK -> libFLAC.so" || echo "   (FLAC fallo)"
 else
@@ -244,7 +244,7 @@ if [ -d "$CSRC/wavpack" ] && command -v cmake >/dev/null; then
       -DBUILD_SHARED_LIBS=ON -DWAVPACK_BUILD_PROGRAMS=OFF -DBUILD_TESTING=OFF \
       -DWAVPACK_INSTALL_DOCS=OFF -DWAVPACK_ENABLE_THREADS=OFF \
       $( [ "$ARCH" = x86 ] && echo -DWAVPACK_ENABLE_ASM=OFF ) .. >/dev/null 2>&1 && \
-    make -j4 >/dev/null 2>&1 )
+    make -j"${JOBS:-4}" >/dev/null 2>&1 )
   # x86: cmake sees the x86-64 host and assembles pack_x64.S under -m32; the C
   # path instead (an encoder speed matter: decode is lossless either way)
   SO=$(find "$B" -name "libwavpack.so*" -type f | head -1)

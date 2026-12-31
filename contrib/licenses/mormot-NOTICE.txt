@@ -1,0 +1,152 @@
+The Synopse mORMot units linked into ytool are used under the Mozilla Public
+License 1.1 (its text follows this notice). Their source, with what ytool changed in it, is in
+contrib/mORMot of https://github.com/YadeWira/ytool. The notice of the units:
+
+    This file is part of Synopse framework.
+
+    Synopse framework. Copyright (C) 2022 Arnaud Bouchez
+      Synopse Informatique - https://synopse.info
+
+  *** BEGIN LICENSE BLOCK *****
+  Version: MPL 1.1/GPL 2.0/LGPL 2.1
+
+  The contents of this file are subject to the Mozilla Public License Version
+  1.1 (the "License"); you may not use this file except in compliance with
+  the License. You may obtain a copy of the License at
+  http://www.mozilla.org/MPL
+
+  Software distributed under the License is distributed on an "AS IS" basis,
+  WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License
+  for the specific language governing rights and limitations under the License.
+
+  The Original Code is Synopse mORMot framework.
+
+  The Initial Developer of the Original Code is Arnaud Bouchez.
+
+  Portions created by the Initial Developer are Copyright (C) 2022
+  the Initial Developer. All Rights Reserved.
+
+  Contributor(s):
+  - Alfred Glaenzer (alf)
+  - Eric Grange for SHA-3 MMX asm optimization
+  - EvaF
+  - Intel's sha256_sse4.asm under under a three-clause Open Software license
+  - Johan Bontes
+  - souchaud
+  - Project Nayuki (MIT License) for SHA-512 optimized x86 asm
+  - Wolfgang Ehrhardt under zlib license for SHA-3 and AES "pure pascal" code
+  - Maxim Masiutin for the MD5 asm
+
+  Alternatively, the contents of this file may be used under the terms of
+  either the GNU General Public License Version 2 or later (the "GPL"), or
+  the GNU Lesser General Public License Version 2.1 or later (the "LGPL"),
+  in which case the provisions of the GPL or the LGPL are applicable instead
+  of those above. If you wish to allow use of your version of this file only
+  under the terms of either the GPL or the LGPL, and not to allow others to
+  use your version of this file under the terms of the MPL, indicate your
+  decision by deleting the provisions above and replace them with the notice
+  and other provisions required by the GPL or the LGPL. If you do not delete
+  the provisions above, a recipient may use your version of this file under
+  the terms of any one of the MPL, the GPL or the LGPL.
+
+  ***** END LICENSE BLOCK *****
+
+Notices inside SynCrypto.pas
+----------------------------
+
+AES in Pascal:
+{ AES_PASCAL version (c) Wolfgang Ehrhardt under zlib license:
+ Permission is granted to anyone to use this software for any purpose,
+ including commercial applications, and to alter it and redistribute it
+ freely, subject to the following restrictions:
+ 1. The origin of this software must not be misrepresented; you must not
+    claim that you wrote the original software. If you use this software in
+    a product, an acknowledgment in the product documentation would be
+    appreciated but is not required.
+ 2. Altered source versions must be plainly marked as such, and must not be
+    misrepresented as being the original software.
+ 3. This notice may not be removed or altered from any source distribution.
+
+SHA-3:
+{ SHA-3 / Keccak original code (c) Wolfgang Ehrhardt under zlib license:
+ Permission is granted to anyone to use this software for any purpose,
+ including commercial applications, and to alter it and redistribute it
+ freely, subject to the following restrictions:
+ 1. The origin of this software must not be misrepresented; you must not
+    claim that you wrote the original software. If you use this software in
+    a product, an acknowledgment in the product documentation would be
+    appreciated but is not required.
+ 2. Altered source versions must be plainly marked as such, and must not be
+    misrepresented as being the original software.
+ 3. This notice may not be removed or altered from any source distribution. }
+
+SHA-512 for x86:
+  SHA-512 hash in x86 assembly
+  Copyright (c) 2014 Project Nayuki. (MIT License)
+  https://www.nayuki.io/page/fast-sha2-hashes-in-x86-assembly
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy of
+  this software and associated documentation files (the "Software"), to deal in
+  the Software without restriction, including without limitation the rights to
+  use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+  the Software, and to permit persons to whom the Software is furnished to do so,
+  subject to the following conditions:
+  - The above copyright notice and this permission notice shall be included in
+  all copies or substantial portions of the Software.
+  - The Software is provided "as is", without warranty of any kind, express or
+  implied, including but not limited to the warranties of merchantability,
+  fitness for a particular purpose and noninfringement. In no event shall the
+  authors or copyright holders be liable for any claim, damages or other liability,
+  whether in an action of contract, tort or otherwise, arising from, out of or
+  in connection with the Software or the use or other dealings in the Software.
+
+MD5 for x64 (used under the MPL 2.0, https://www.mozilla.org/en-US/MPL/2.0/):
+ MD5_Transform-x64
+ MD5 transform routine optimized for x64 processors
+ Copyright 2018 Ritlabs, SRL
+ The 64-bit version is written by Maxim Masiutin <max@ritlabs.com>
+
+ The main advantage of this 64-bit version is that it loads 64 bytes of hashed
+ message into 8 64-bit registers (RBP, R8, R9, R10, R11, R12, R13, R14) at the
+ beginning, to avoid excessive memory load operations througout the routine.
+
+ MD5_Transform-x64 is released under a dual license, and you may choose to use
+ it under either the Mozilla Public License 2.0 (MPL 2.1, available from
+ https://www.mozilla.org/en-US/MPL/2.0/) or the GNU Lesser General Public
+ License Version 3, dated 29 June 2007 (LGPL 3, available from
+ https://www.gnu.org/licenses/lgpl.html).
+
+ MD5_Transform-x64 is based on Peter Sawatzki's code.
+ Taken from https://github.com/maximmasiutin/MD5_Transform-x64
+
+SHA-256 with SSE4 (Intel's sha256_sse4.asm, "under a three-clause Open Software license"):
+  Original code is released as Copyright (c) 2012, Intel Corporation
+  (SynCrypto.pas does not repeat the clauses of that license)
+
+CRC-32C for x64:
+{ ISCSI CRC 32 Implementation with crc32 and pclmulqdq Instruction
+  Copyright(c) 2011-2015 Intel Corporation All rights reserved.
+
+ Redistribution and use in source and binary forms, with or without
+ modification, are permitted provided that the following conditions are met:
+ * Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+ * Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in
+   the documentation and/or other materials provided with the
+   distribution.
+ * Neither the name of Intel Corporation nor the names of its
+   contributors may be used to endorse or promote products derived
+   from this software without specific prior written permission.
+
+ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+ "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+ LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+ A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+ OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+ SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+ LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICESLOSS OF USE,
+ DATA, OR PROFITSOR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE. }

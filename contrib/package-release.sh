@@ -96,6 +96,7 @@ step "preflight"
 command -v fpc  >/dev/null || die "falta fpc"
 command -v tar  >/dev/null || die "falta tar"
 command -v zip  >/dev/null || die "falta zip"
+command -v python3 >/dev/null || die "falta python3"
 command -v strings >/dev/null || die "falta strings (binutils)"
 [ -n "$WINBIN" ] && { command -v objdump >/dev/null || die "falta objdump (hace falta para revisar imports de las DLL)"; }
 if [ -n "$(git status --porcelain 2>/dev/null | grep -v '^??')" ]; then
@@ -105,23 +106,14 @@ COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo desconocido)"
 ok "commit $COMMIT"
 
 step "build linux"
-bash contrib/build-native-linux.sh  >/dev/null 2>&1 || die "build-native-linux.sh fallo"
-bash contrib/build-plugins-linux.sh >/dev/null 2>&1 || die "build-plugins-linux.sh fallo"
-bash contrib/build-embedded.sh linux.x64 >/dev/null || die "build-embedded.sh fallo"
-mkdir -p .fpcout
-fpc -Mdelphi -Sg -O2 -FU.fpcout -Fucompat -Fucommon -Fuprecompressor -Fuio \
-    -Fuimports -Fusources -Fucontrib/mORMot -Fucontrib/LZ4Delphi -Fucontrib/ZSTD4Delphi \
-    -Fucontrib/XXHASH4Delphi -Fucontrib/ParseExpression -Fucontrib/LZMADelphi -Fucontrib/StaticLibs -Fucontrib/osrep -Fucontrib/plzo \
-    '-Fucontrib/pja/out/$FPCTARGET/u' '-Focontrib/pja/out/$FPCTARGET/c' \
-    -oytool ytool.dpr >/dev/null 2>&1 || die "fpc fallo"
-mkdir -p .fpcout-plugins
-fpc -Mdelphi -Sg -O2 -dYTOOL_PLUGINS -FU.fpcout-plugins -Fucompat -Fucommon -Fuprecompressor -Fuio \
-    -Fuimports -Fusources -Fucontrib/mORMot -Fucontrib/LZ4Delphi -Fucontrib/ZSTD4Delphi \
-    -Fucontrib/XXHASH4Delphi -Fucontrib/ParseExpression -Fucontrib/LZMADelphi -Fucontrib/StaticLibs -Fucontrib/osrep -Fucontrib/plzo \
-    '-Fucontrib/pja/out/$FPCTARGET/u' '-Focontrib/pja/out/$FPCTARGET/c' \
-    -oytool-plugins ytool.dpr >/dev/null 2>&1 || die "fpc fallo (plugins)"
+bash contrib/build-linux.sh ytool ytool-plugins || die "build-linux.sh fallo"
 bash contrib/build-gui.sh >/dev/null || die "build-gui.sh fallo"
 ok "construido (ytool, ytool-plugins y ytool-gui)"
+
+step "licencias: cada componente de THIRD_PARTY.md con su texto"
+# despues de construir: con contrib/.csrc a mano compara cada texto con el de la
+# version fijada (contrib/collect-licenses.py)
+python3 contrib/collect-licenses.py --check || die "faltan licencias"
 
 step "frescura: cada artefacto mas nuevo que la fuente mas nueva"
 NEWEST_SRC="$(find . -name '*.pas' -o -name '*.dpr' 2>/dev/null | grep -v '/\.csrc/' | xargs ls -t 2>/dev/null | head -1)"
@@ -194,6 +186,7 @@ package_linux() { # arch dir [plugins]
     done
   fi
   cp "$RM_LINUX" "$D/README.txt"
+  python3 "$ROOT/contrib/collect-licenses.py" "$D" >/dev/null || die "faltan licencias en el paquete linux $arch"
   chmod +x "$D/ytool"
   ( cd "$STAGE" && tar czf "$OUT/ytool-linux-$arch.tar.gz" "ytool-linux-$arch" ) || die "tar fallo"
   local DEPTH
@@ -391,6 +384,7 @@ for spec in "x64:" "x86:-x86"; do
     cp "$ROOT/${e}${sfx}.exe" "$D/${e}.exe"
   done
   cp "$RM_WIN" "$D/README.txt"
+  python3 "$ROOT/contrib/collect-licenses.py" "$D" >/dev/null || die "faltan licencias en el paquete windows $arch"
   AFAIL=0
   # the full variant has no DLL next to it since 0.9.9g (plzo): an unmatched
   # *.dll stays literal and "could not read the imports" of a missing file

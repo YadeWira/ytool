@@ -86,16 +86,7 @@ echo "== ytool regression =="
 # 1) build (unless NO_BUILD) -------------------------------------------------
 if [ "${NO_BUILD:-0}" != "1" ]; then
   echo "-- building ytool (linux) --"
-  NATIVE_LOG="$(bash contrib/build-native-linux.sh 2>&1)" \
-    || { echo "native build FAILED:"; echo "$NATIVE_LOG"; exit 3; }
-  bash contrib/build-embedded.sh linux.x64 >/dev/null
-  mkdir -p .fpcout
-  FPC_LOG="$(fpc -Mdelphi -Sg -O2 -FU.fpcout -Fucompat -Fucommon -Fuprecompressor -Fuio \
-    -Fuimports -Fusources -Fucontrib/mORMot -Fucontrib/LZ4Delphi -Fucontrib/ZSTD4Delphi \
-    -Fucontrib/XXHASH4Delphi -Fucontrib/ParseExpression -Fucontrib/LZMADelphi -Fucontrib/StaticLibs -Fucontrib/osrep -Fucontrib/plzo \
-    '-Fucontrib/pja/out/$FPCTARGET/u' '-Focontrib/pja/out/$FPCTARGET/c' \
-    -oytool ytool.dpr 2>&1)" \
-    || { echo "fpc compilation FAILED:"; echo "$FPC_LOG"; exit 3; }
+  bash contrib/build-linux.sh --no-plugins || { echo "build FAILED"; exit 3; }
 fi
 [ -x "$XTOOL" ] || { echo "binary does not exist $XTOOL"; exit 3; }
 
@@ -2468,6 +2459,46 @@ PY
   rm -rf "$AU"
   if [ $ok = 1 ]; then echo "-- -p con errores de lectura y escritura, .ytp de ytool 2.x, lectura por delante: ok --"; pass=$((pass+1))
   else echo "-- *** 0.9.9au: comportamiento equivocado *** --"; fail=$((fail+1)); fi
+fi
+
+# 0.9.9au project: LICENSES.txt con el texto de cada componente (los paquetes
+# salian sin LICENSE ni los de WavPack, mORMot o la fuente de la ventana), un
+# componente nuevo sin texto detiene los paquetes, y el README, la suite y los
+# paquetes construyen con el mismo script (al README le faltaba build-embedded.sh)
+if command -v python3 >/dev/null 2>&1; then
+  ok=1; LI="$WORK/lic"; mkdir -p "$LI/out"
+  for f in zpaqstd-LICENSE zpaqstd-THIRD-PARTY-LICENSES poa-LICENSES ppa-LICENSES; do echo x > "$LI/out/$f.txt"; done
+  # falta pmpa-LICENSES.txt: se niega y lo nombra
+  python3 contrib/collect-licenses.py "$LI/out" > "$LI/l" 2>&1; r=$?
+  { [ $r = 1 ] && [ ! -e "$LI/out/LICENSES.txt" ] && grep "pmpa-LICENSES.txt is missing" "$LI/l" >/dev/null; } || { ok=0; echo "   sin pmpa-LICENSES.txt: $r, $(tail -n 1 "$LI/l")"; }
+  echo x > "$LI/out/pmpa-LICENSES.txt"
+  python3 contrib/collect-licenses.py "$LI/out" > "$LI/l" 2>&1 || { ok=0; echo "   collect-licenses.py: $(tail -n 3 "$LI/l")"; }
+  for t in Razor12911 "David Bryant" "Arnaud Bouchez" "MOZILLA PUBLIC LICENSE" "Egbert van Nes" "UBUNTU FONT LICENCE" "Dirk Steinke\|Apache License" \
+           "Xiph.Org Foundation" "Eric Biggers" "Antonio Diaz Diaz" "Brotli Authors" "Free Pascal Run-Time" "GCC RUNTIME LIBRARY EXCEPTION" "text: none. github.com/YWtheGod"; do
+    grep "$t" "$LI/out/LICENSES.txt" >/dev/null 2>&1 || { ok=0; echo "   LICENSES.txt sin '$t'"; }
+  done
+  { cmp -s LICENSE "$LI/out/LICENSE" && cmp -s THIRD_PARTY.md "$LI/out/THIRD_PARTY.md"; } || { ok=0; echo "   LICENSE o THIRD_PARTY.md no se copian"; }
+  # un componente en THIRD_PARTY.md sin su linea en COMPONENTS, y un texto que falta
+  mkdir -p "$LI/t/contrib" "$LI/t/gui/fonts"
+  for d in licenses ParseExpression osrep plzo; do mkdir "$LI/t/contrib/$d"; done
+  cp contrib/collect-licenses.py "$LI/t/contrib/"; cp contrib/licenses/* "$LI/t/contrib/licenses/"
+  for f in LICENSE THIRD_PARTY.md contrib/ParseExpression/readme.txt contrib/osrep/LICENSE contrib/plzo/LICENSE gui/fonts/UFL.txt; do cp "$f" "$LI/t/$f"; done
+  python3 "$LI/t/contrib/collect-licenses.py" --check > "$LI/l" 2>&1 || { ok=0; echo "   la copia: $(tail -n 2 "$LI/l")"; }
+  printf '\n| Component | Where |\n|---|---|\n| newlib 1.0 (x) | here |\n' >> "$LI/t/THIRD_PARTY.md"
+  mv "$LI/t/contrib/licenses/wavpack.txt" "$LI/t/w.txt"
+  python3 "$LI/t/contrib/collect-licenses.py" --check > "$LI/l" 2>&1; r=$?
+  { [ $r = 1 ] && grep "newlib is in THIRD_PARTY.md but not" "$LI/l" >/dev/null && grep "cannot read contrib/licenses/wavpack.txt" "$LI/l" >/dev/null; } || { ok=0; echo "   componente sin texto: $r, $(tail -n 2 "$LI/l")"; }
+  [ "$(grep -c 'collect-licenses.py" "$D"' contrib/package-release.sh)" = 2 ] || { ok=0; echo "   package-release.sh no pone las licencias en los paquetes"; }
+  for f in contrib/package-release.sh README.md; do grep 'bash contrib/build-linux.sh' $f >/dev/null || { ok=0; echo "   $f no construye con build-linux.sh"; }; done
+  # lo que falta para construir se dice todo junto y al principio
+  if [ $LINUX = 1 ]; then
+    mkdir "$LI/bin"; for p in bash dirname; do ln -s "$(command -v $p)" "$LI/bin/$p"; done
+    PATH="$LI/bin" bash contrib/build-linux.sh > "$LI/l" 2>&1; r=$?
+    { [ $r = 1 ] && grep "not here: fpc fpcres gcc .* zstd objcopy 7z$" "$LI/l" >/dev/null; } || { ok=0; echo "   build-linux.sh sin programas: $r, $(head -n 1 "$LI/l")"; }
+  fi
+  rm -rf "$LI"
+  if [ $ok = 1 ]; then echo "-- licencias de los paquetes y build-linux.sh: ok --"; pass=$((pass+1))
+  else echo "-- *** licencias o build-linux.sh: comportamiento equivocado *** --"; fail=$((fail+1)); fi
 fi
 
 echo "-- resumen: $pass OK, $fail FAIL ($err por exit code != 0, $dead por codec muerto) --"

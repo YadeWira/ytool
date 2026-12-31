@@ -8,8 +8,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # README.md's list (contrib/build-linux.sh says what is missing)
       - name: Install FPC + build deps
-        run: sudo apt-get update && sudo apt-get install -y fpc gcc
+        run: sudo apt-get update && sudo apt-get install -y fpc gcc g++ make cmake git curl unzip python3 zstd p7zip-full
 
       # tests/regression.sh builds the native lz4/zstd/xxhash objects (contrib/
       # build-native-linux.sh), compiles ytool with FPC, generates a synthetic

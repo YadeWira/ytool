@@ -345,7 +345,7 @@ _build_cmake_static() {
   local tcarg=(); [ "$tc" != "-" ] && tcarg=(-DCMAKE_TOOLCHAIN_FILE="$tc")
   ( cd "$b" && cmake "${tcarg[@]}" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS="$cflags" \
       -DBUILD_SHARED_LIBS=OFF "$@" "$src" >"$b/cmake.log" 2>&1 && \
-    make -j4 $target >"$b/make.log" 2>&1 ) || { echo "   ($name: cmake/make fallo, $b)"; return 1; }
+    make -j"${JOBS:-4}" $target >"$b/make.log" 2>&1 ) || { echo "   ($name: cmake/make fallo, $b)"; return 1; }
   local a; a="$(find "$b" -name "$lib" | head -1)"
   [ -n "$a" ] || { echo "   ($name: no hay $lib)"; return 1; }
   mkdir -p "$b/objs"; ( cd "$b/objs" && ar x "$a" ) || return 1
@@ -451,14 +451,14 @@ fetch_zpaqstd() {
 # release, SHA-256 checked. Its licences (POA's and those of what it carries:
 # PPA, PJA, libopus BSD, libdeflate MIT, zopfli Apache 2.0) go into one
 # file, poa-LICENSES.txt. platform: linux-x64 linux-x86 windows-x64 windows-x86.
-POA_VER="0.8.2"
+POA_VER="0.8.3"
 fetch_poa() {
   local plat="$1" dest="$2" lic="$3" sha pp ext
   case "$plat" in
-    linux-x64)   pp=linux-x86_64; ext=tar.gz; sha=4b0155ff6a725a947159c3b8b5e1fadf60ba7d795da7b6029544e4e0da4cba0f ;;
-    linux-x86)   pp=linux-x86;    ext=tar.gz; sha=0a45b8688570ca57d07996365bbcb9c0cf490e8210e70e98a07688aaad709572 ;;
-    windows-x64) pp=windows-x64;  ext=zip;    sha=baeb2a8979fbd9d6a01375d7611ce17fe192509817f15426ecc333cd1c6d9821 ;;
-    windows-x86) pp=windows-x86;  ext=zip;    sha=cc8b8bcbbba26a6b0d965b7c7a36b3d8d5dc9ea7de0f7e2695c876704e94327c ;;
+    linux-x64)   pp=linux-x86_64; ext=tar.gz; sha=bb21f1109ad9a6b91df3c3e5ad0a4644c2df6b5488f63ce5e136a8dc2126db01 ;;
+    linux-x86)   pp=linux-x86;    ext=tar.gz; sha=320fa6f7d6137134cb6c411f35c9ed99fcad7da72cb550a44fb444bbcbd123ad ;;
+    windows-x64) pp=windows-x64;  ext=zip;    sha=56466e3142b2a82a23d16e5fb6d096c6edac250f31e1f9771c39d533e011a750 ;;
+    windows-x86) pp=windows-x86;  ext=zip;    sha=64cdd62eb2532a3a0f9317ab1b72156903991754524abbc9205e8d411b9fdeaa ;;
     *) echo "   (POA: unknown platform $plat)"; return 1 ;;
   esac
   local name="poa-${POA_VER}-lib-$pp" asset d="$CSRC/poa-lib-$plat"

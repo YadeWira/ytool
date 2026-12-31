@@ -1,0 +1,21 @@
+name: README build
+
+# The steps of README.md's "Building", as they are written, in a clean clone
+# (tests/readme-build.sh). Apart from ci.yml because it builds every codec
+# (minutes, and downloads): only when what it checks changes, or by hand.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - README.md
+      - contrib/**
+      - tests/readme-build.sh
+      - .github/workflows/readme.yml
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update
+      - run: bash tests/readme-build.sh "$RUNNER_TEMP/readme"
