@@ -1022,6 +1022,15 @@ if [ -x "$XTOOL" ] && [ "$(uname -s)" = Linux ] && command -v gcc >/dev/null; th
     "$XTOOL" decode "$P3/r2.ytp" "$P3/r2.out" > /dev/null 2>&1
     ok=0; [ "$(p3_streams "$P3/r2.log")" = "Streams: 0 / 6" ] && cmp -s "$Z" "$P3/r2.out" && ok=1
     p3_check "reassign -rzlib=lzo1x (0 / 6, nada perdido)" $ok
+    # 0.9.9au: 'none' tomaba streams comprimidos y el .ytp no se abria (precomp
+    # salia con 0). Nada que rehacer: se quedan como estan.
+    # (24_zlib_mixed.bin: tiene streams que zlib no rehace)
+    for r in -rnone -rzlib=none; do
+      ok=1
+      "$XTOOL" precomp -mzlib $r -t1 "$CORPUS/24_zlib_mixed.bin" "$P3/r3.ytp" > "$P3/r3.log" 2>&1 &&
+        "$XTOOL" decode "$P3/r3.ytp" "$P3/r3.out" > /dev/null 2>&1 && cmp -s "$P3/r3.out" "$CORPUS/24_zlib_mixed.bin" || ok=0
+      p3_check "reassign $r (vuelve igual)" $ok
+    done
 
     # -cfgzlib:st<n> (0.9.9): la estrategia de deflate. 24_zlib_mixed.bin tiene
     # un stream Huffman-only: con st2, 0.9.9 procesa solo ese (1 / 8). La

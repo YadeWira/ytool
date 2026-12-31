@@ -2053,7 +2053,12 @@ end;
 function DummyProcess(Instance, Depth: Integer; OldInput, NewInput: Pointer;
   StreamInfo: PStrInfo2; Output: _PrecompOutput; Funcs: PPrecompFuncs): Boolean;
 begin
-  Result := StreamInfo.OldSize > 0;
+  // 0.9.9au: only what is the same unpacked: Restore gives back the bytes as
+  // they are. -rnone took compressed streams too, and their .ytp did not
+  // decode (exit code 0 in precomp)
+  Result := (StreamInfo.OldSize > 0) and
+    (StreamInfo.NewSize = StreamInfo.OldSize) and
+    CompareMem(OldInput, NewInput, StreamInfo.OldSize);
 end;
 
 function DummyRestore(Instance, Depth: Integer; Input, InputExt: Pointer;
