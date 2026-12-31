@@ -1,1 +1,14 @@
+blocks_d1_osrep_zsp|made/blocks.bin|-mzlib+png -c4mb -t1 -d1 -osrep -zsp2|Streams: 76 / 76
+blocks_db_l3|21_zlib_many.bin|-mzlib -db4kb -t1 -l3|Streams: 200 / 200
+blocks_l3|made/blocks.bin|-mzlib+png -c4mb -t1 -l3|Streams: 20 / 20
+depth1_l3|90_nested.bin|-mzlib -d1 -l3|Streams: 24 / 24
+folder_d1_osrep_zsp|made/tree|-mzlib+png -d1 -osrep -zsp2|Streams: 51 / 51
+folder_l3|made/tree|-mzlib+png -l3|Streams: 14 / 14
 lz4f_other_l3|88_lz4f_other.bin|-mlz4f -l3|Streams: 6 / 6
+osrep_m3_l3|92_near_dups.bin|-mzlib -osrep:m3 -l3|Streams: 0 / 0
+osrep_m6_l3|92_near_dups.bin|-mzlib -osrep:m6 -l3|Streams: 0 / 0
+osrep_m7_l3|92_near_dups.bin|-mzlib -osrep:m7 -l3|Streams: 0 / 0
+plugin_l3|91_xorblk.bin|-bd@SDK@ -mxorblk -l3|Streams: 5 / 5
+zsp2|90_nested.bin|-mzlib -zsp2|Streams: 6 / 6
+zsp_ma_lzma|90_nested.bin|-mzlib -zsp:ma:lzma:5|Streams: 6 / 6
+zsp_ma_zstd|90_nested.bin|-mzlib -zsp:ma:zstd:19|Streams: 6 / 6

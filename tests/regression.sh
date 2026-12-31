@@ -1612,16 +1612,33 @@ fi
 # byte (docs/ROADMAP-2.0.0.md, punto 4: la 2.0.0 cambia el formato y sigue
 # leyendo los 0.9.9x). OSREP va dentro desde 0.9.9f; con
 # ALLOW_MISSING_CODECS=1, un codec que falta salta su archivo en vez de fallar.
+# Un original made/<nombre> (una carpeta, con sus vacias, o un archivo grande) lo
+# hace gen_inputs.py; una carpeta se compara entera. Con @SDK@ en las opciones, el
+# plugin de contrib/plugin-sdk: sin gcc para este ytool, ese archivo se salta.
 if [ -x "$XTOOL" ] && [ -d "$ROOT/tests/golden" ]; then
-  GD="$WORK/golden"; mkdir -p "$GD"; gok=0; gbad=0; gskip=0
+  GD="$WORK/golden"; mkdir -p "$GD/sdk"; gok=0; gbad=0; gskip=0
+  python3 "$ROOT/tests/golden/gen_inputs.py" made "$ROOT/tests/golden/inputs" "$GD" ||
+    { gbad=1; echo "-- *** golden: gen_inputs.py fallo *** --"; }
+  gsdk=0
+  if [ $LINUX = 1 ]; then
+    gm=""; file -L "$XTOOL" | grep -q "32-bit" && gm=-m32
+    gcc $gm -O2 -shared -fPIC -o "$GD/sdk/xorblk.so" "$ROOT/contrib/plugin-sdk/example/xorblk.c" 2>/dev/null && gsdk=1
+  fi
   for man in "$ROOT"/tests/golden/*/MANIFEST; do
     [ -f "$man" ] || continue
     gv="$(basename "$(dirname "$man")")"
     while IFS='|' read -r gname gfile gopts gst; do
       [ -n "$gname" ] || continue
       gy="$(dirname "$man")/$gname.ytp"; gi="$ROOT/tests/golden/inputs/$gfile"
-      rm -f "$GD/o.out"
-      if ( cd "$GD" && "$XABS" decode "$gy" o.out > log 2>&1 ) && cmp -s "$gi" "$GD/o.out"; then
+      case "$gfile" in made/*) gi="$GD/$gfile" ;; esac
+      gcmp="cmp -s"; [ -d "$gi" ] && gcmp="diff -r"
+      gbd=()
+      case "$gopts" in *@SDK@*)
+        [ $gsdk = 1 ] || { gskip=$((gskip+1)); echo "   golden $gv/$gname: saltado, sin gcc para el plugin"; continue; }
+        gbd=("-bd$GD/sdk") ;;
+      esac
+      rm -rf "$GD/o.out"
+      if ( cd "$GD" && "$XABS" decode ${gbd[@]+"${gbd[@]}"} "$gy" o.out > log 2>&1 < /dev/null ) && $gcmp "$gi" "$GD/o.out" > /dev/null 2>&1; then
         gok=$((gok+1))
       elif [ "$ALLOW_MISSING_CODECS" = "1" ]; then
         gskip=$((gskip+1))

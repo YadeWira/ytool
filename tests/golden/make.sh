@@ -14,12 +14,21 @@
 # and compares it with its original: a release must keep decoding what earlier
 # releases wrote (docs/ROADMAP-2.0.0.md, point 4). A case a version cannot make
 # (a codec it did not have yet) is skipped and said so.
+#
+# The input of a case can also be made/<name>, a folder or a big file that
+# gen_inputs.py builds from inputs/ here and in the suite, and @SDK@ in its options
+# is a folder with the library plugin of contrib/plugin-sdk, built with gcc.
+# A case is kept only if the release decodes it with -t1, with -t4 and from a pipe.
+# If <dir> has ytool.exe and no ytool, it is run with Wine (no display needed; use a
+# WINEPREFIX of your own) and <version> should say so: 0.9.9as-windows.
+# Making only some [cases] keeps the other lines of the MANIFEST.
 set -u
-VER="$1"; BIN="$(cd "$2" && pwd)/ytool"; CORPUS="$(cd "$3" && pwd)"
+VER="$1"; DIR="$(cd "$2" && pwd)"; BIN="$DIR/ytool"; CORPUS="$(cd "$3" && pwd)"; WINE=""
+[ -x "$BIN" ] || { [ -f "$BIN.exe" ] && command -v wine >/dev/null && BIN="$BIN.exe" && WINE=wine && export WINEDEBUG=-all; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="$HERE/$VER"; IN="$HERE/inputs"
 mkdir -p "$OUT" "$IN"
-[ -x "$BIN" ] || { echo "no ytool at $BIN"; exit 2; }
+[ -f "$BIN" ] || { echo "no ytool at $BIN"; exit 2; }
 
 # case name | input file | options
 CASES='
@@ -57,22 +66,71 @@ poa_l3|81_flac_files.bin|-mpoa -l3
 unity_112_l3|86_unity_112.bin|-munity -l3
 lz4f_112_l3|87_lz4f_112.bin|-mlz4f -l3
 lz4f_other_l3|88_lz4f_other.bin|-mlz4f -l3
+folder_l3|made/tree|-mzlib+png -l3
+folder_d1_osrep_zsp|made/tree|-mzlib+png -d1 -osrep -zsp2
+depth1_l3|90_nested.bin|-mzlib -d1 -l3
+zsp2|90_nested.bin|-mzlib -zsp2
+zsp_ma_zstd|90_nested.bin|-mzlib -zsp:ma:zstd:19
+zsp_ma_lzma|90_nested.bin|-mzlib -zsp:ma:lzma:5
+osrep_m3_l3|92_near_dups.bin|-mzlib -osrep:m3 -l3
+osrep_m6_l3|92_near_dups.bin|-mzlib -osrep:m6 -l3
+osrep_m7_l3|92_near_dups.bin|-mzlib -osrep:m7 -l3
+blocks_l3|made/blocks.bin|-mzlib+png -c4mb -t1 -l3
+blocks_d1_osrep_zsp|made/blocks.bin|-mzlib+png -c4mb -t1 -d1 -osrep -zsp2
+blocks_db_l3|21_zlib_many.bin|-mzlib -db4kb -t1 -l3
+plugin_l3|91_xorblk.bin|-bd@SDK@ -mxorblk -l3
 '
 made=0; skipped=0
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
+: > "$W/manifest"
+for f in 90_nested.bin 91_xorblk.bin 92_near_dups.bin; do
+  [ -f "$IN/$f" ] && continue
+  mkdir -p "$W/new"; [ -f "$W/new/$f" ] || python3 "$HERE/gen_inputs.py" corpus "$W/new" || exit 2
+  cp "$W/new/$f" "$IN/$f"
+done
+{ [ -f "$IN/22_raw_deflate.bin" ] || cp "$CORPUS/22_raw_deflate.bin" "$IN/"; } &&
+{ [ -f "$IN/61_png_min.bin" ] || cp "$CORPUS/61_png_min.bin" "$IN/"; } &&
+python3 "$HERE/gen_inputs.py" made "$IN" "$W" || exit 2
+SDK=""
+if [ -z "$WINE" ]; then
+  m=""; file -L "$BIN" | grep -q "32-bit" && m=-m32
+  mkdir "$W/sdk" && gcc $m -O2 -shared -fPIC -o "$W/sdk/xorblk.so" "$HERE/../../contrib/plugin-sdk/example/xorblk.c" 2>/dev/null && SDK="$W/sdk"
+fi
+
+run() { $WINE "$BIN" "$@"; }
+# same <original> <decoded>: a file, or a folder with its empty folders
+same() { if [ -d "$1" ]; then diff -r "$1" "$2" >/dev/null 2>&1; else cmp -s "$1" "$2"; fi; }
+
 while IFS='|' read -r name file opts; do
   [ -n "$name" ] || continue
   [ -z "${4:-}" ] || grep -qE "^($4)" <<< "$name" || continue
-  src="$CORPUS/$file"
-  [ -f "$src" ] || { echo "   skip $name: $file not in the corpus"; skipped=$((skipped+1)); continue; }
-  [ -f "$IN/$file" ] || cp "$src" "$IN/$file"
-  cmp -s "$src" "$IN/$file" || { echo "   skip $name: $file differs from inputs/$file"; skipped=$((skipped+1)); continue; }
-  rm -f "$W/o.ytp" "$W/o.out"
+  case "$file" in
+    made/*) src="$W/$file" ;;
+    9[0-2]_*) src="$IN/$file" ;;
+    *)
+      src="$CORPUS/$file"
+      [ -f "$src" ] || { echo "   skip $name: $file not in the corpus"; skipped=$((skipped+1)); continue; }
+      [ -f "$IN/$file" ] || cp "$src" "$IN/$file"
+      cmp -s "$src" "$IN/$file" || { echo "   skip $name: $file differs from inputs/$file"; skipped=$((skipped+1)); continue; }
+      src="$IN/$file" ;;
+  esac
+  ropts="$opts"; bd=""
+  case "$opts" in *@SDK@*)
+    [ -n "$SDK" ] || { echo "   skip $name: no plugin for this ytool"; skipped=$((skipped+1)); continue; }
+    ropts="${opts//@SDK@/$SDK}"; bd="-bd$SDK" ;;
+  esac
+  rm -rf "$W/o.ytp" "$W/o.out"
   # shellcheck disable=SC2086
-  ( cd "$W" && "$BIN" precomp $opts "$IN/$file" o.ytp > log 2>&1 ) || { echo "   skip $name: $VER cannot ($(tail -1 "$W/log"))"; skipped=$((skipped+1)); continue; }
+  ( cd "$W" && run precomp $ropts "$src" o.ytp > log 2>&1 < /dev/null ) || { echo "   skip $name: $VER cannot ($(tail -1 "$W/log"))"; skipped=$((skipped+1)); continue; }
   # the release itself has to decode it, or it is not a reference
-  ( cd "$W" && "$BIN" decode o.ytp o.out > /dev/null 2>&1 ) && cmp -s "$IN/$file" "$W/o.out" \
-    || { echo "   skip $name: $VER does not decode its own file"; skipped=$((skipped+1)); continue; }
+  bad=""
+  for how in -t1 -t4 pipe; do
+    rm -rf "$W/o.out"
+    # shellcheck disable=SC2086
+    if [ $how = pipe ]; then ( cd "$W" && run decode $bd - o.out < o.ytp > /dev/null 2>&1 )
+    else ( cd "$W" && run decode $bd $how o.ytp o.out > /dev/null 2>&1 < /dev/null ); fi && same "$src" "$W/o.out" || bad="$bad $how"
+  done
+  [ -z "$bad" ] || { echo "   skip $name: $VER does not decode its own file ($bad )"; skipped=$((skipped+1)); continue; }
   # a codec the release lacked processes nothing: say it (the file is still kept,
   # it is a valid file of that version)
   st=$(tr '\r' '\n' < "$W/log" | grep -oE "Streams: [0-9]+ / [0-9]+" | tail -1)
@@ -80,5 +138,7 @@ while IFS='|' read -r name file opts; do
   echo "$name|$file|$opts|$st" >> "$W/manifest"
   made=$((made+1))
 done <<< "$CASES"
-sort "$W/manifest" > "$OUT/MANIFEST"
+# the lines of the cases not made now stay
+[ -f "$OUT/MANIFEST" ] && awk -F'|' 'NR==FNR { n[$1]; next } !($1 in n)' "$W/manifest" "$OUT/MANIFEST" > "$W/kept"
+cat "$W/manifest" "$W/kept" 2>/dev/null | LC_ALL=C sort > "$W/all" && cp "$W/all" "$OUT/MANIFEST"
 echo "$VER: $made files, $skipped skipped -> $OUT"
