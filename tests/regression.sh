@@ -2453,6 +2453,202 @@ PY
   else echo "-- *** 0.9.9au: comportamiento equivocado *** --"; fail=$((fail+1)); fi
 fi
 
+# 0.9.9au core: argumentos de más de 255 bytes, .ytp sin nombre a una carpeta,
+# URL que fallan, bloques que faltan, .ytp a medias, plugins que faltan, .xtl
+# rotos, el temporal de una .xtl que lee lejos
+if [ -x "$XTOOL" ]; then
+  AC="$(mktemp -d "$WORK/ac.XXXX")"; ok=1
+  acbad(){ ok=0; echo "   $1: $r, $(tail -n 1 "$AC/l" | cut -c1-300)"; }
+  python3 - "$AC" <<'PY'
+import os,random,struct,sys,zlib,lzma
+D=sys.argv[1]+'/'; R=random.Random(3); C=1<<20
+z=b''.join(zlib.compress(b'%d hola que tal '%i*900,6)+R.randbytes(900) for i in range(12))
+open(D+'a.bin','wb').write(z)
+open(D+'m.bin','wb').write(R.randbytes(20*C))
+open(D+'t.txt','wb').write(b'hola mundo esto es texto de prueba\n')
+open(D+'f.dir','wb').write(struct.pack('<H',5)+b'x.txt'+struct.pack('<q',4)+b'hola')
+open(D+'f.cut','wb').write(struct.pack('<H',5)+b'x.txt'+struct.pack('<q',9)+b'hola')
+open(D+'l.bin','wb').write(lzma.compress(z,lzma.FORMAT_ALONE,preset=6))
+PY
+  if [ $LINUX = 1 ]; then
+    # rutas de más de 255 bytes: se escribía otro archivo, con el nombre cortado
+    n=$(printf 'n%.0s' $(seq 120)); LD="$AC/$n/$n/$n"; mkdir -p "$LD"; cp "$AC/a.bin" "$LD/a.bin"
+    "$XTOOL" precomp -mzlib "$LD/a.bin" "$LD/salida.ytp" > "$AC/l" 2>&1; r=$?
+    { [ $r = 0 ] && [ -s "$LD/salida.ytp" ] && [ "$(find "$AC/$n" -type f | wc -l)" = 2 ]; } || acbad "ruta de más de 255 bytes"
+    "$XTOOL" decode "$LD/salida.ytp" "$LD/vuelta.bin" > "$AC/l" 2>&1; r=$?
+    cmp -s "$AC/a.bin" "$LD/vuelta.bin" || acbad "decode con ruta de más de 255 bytes"
+  fi
+  # de la entrada estándar no hay nombre: a una carpeta es un error, y breve
+  mkdir "$AC/d" "$AC/d2"
+  for f in t.txt a.bin f.cut m.bin; do
+    "$XTOOL" precomp -mzlib - "$AC/s.ytp" < "$AC/$f" >/dev/null 2>&1
+    for t in 1 4; do
+      "$XTOOL" decode -t$t "$AC/s.ytp" "$AC/d" > "$AC/l" 2>&1; r=$?
+      { [ $r = 1 ] && grep "does not carry a file name" "$AC/l" >/dev/null && [ "$(wc -c < "$AC/l")" -lt 2000 ] && [ -z "$(ls -A "$AC/d")" ]; } || acbad "$f sin nombre a una carpeta, -t$t"
+    done
+    "$XTOOL" decode "$AC/s.ytp" "$AC/o" >/dev/null 2>&1; cmp -s "$AC/$f" "$AC/o" || acbad "$f sin nombre a un archivo"
+  done
+  # (los datos de una carpeta, como en un .ytp anterior a la 0.9.9i, sí)
+  "$XTOOL" precomp -mzlib - "$AC/s.ytp" < "$AC/f.dir" >/dev/null 2>&1
+  "$XTOOL" decode "$AC/s.ytp" "$AC/d2" > "$AC/l" 2>&1; r=$?
+  { [ $r = 0 ] && [ "$(cat "$AC/d2/x.txt" 2>/dev/null)" = hola ]; } || acbad "carpeta sin marca de carpeta"
+  # un error no toca el archivo que había
+  head -c 30000 "$AC/a.bin" > "$AC/x"; "$XTOOL" precomp -mzlib "$AC/x" "$AC/x.ytp" >/dev/null 2>&1
+  python3 -c 'import sys; d=open(sys.argv[1],"rb").read(); open(sys.argv[1],"wb").write(d[:len(d)//2])' "$AC/x.ytp"
+  echo antes > "$AC/o"; "$XTOOL" decode "$AC/x.ytp" "$AC/o" > "$AC/l" 2>&1; r=$?
+  { [ $r = 1 ] && [ "$(cat "$AC/o" 2>/dev/null)" = antes ]; } || acbad "un .ytp a medias borró el archivo que había"
+  # a medias, vacío, sin la última parte: qué archivo y qué le pasa
+  "$XTOOL" precomp -mzlib "$AC/m.bin" "$AC/m.ytp" >/dev/null 2>&1
+  "$XTOOL" precomp -mzlib -l3 "$AC/a.bin" "$AC/l3.ytp" >/dev/null 2>&1
+  : > "$AC/vacio.ytp"
+  for x in m l3; do for k in 1 5 9; do for t in 1 4; do
+    [ -s "$AC/$x.ytp" ] || continue
+    head -c $(($(wc -c < "$AC/$x.ytp")*k/10)) "$AC/$x.ytp" > "$AC/cut.ytp"
+    "$XTOOL" decode -t$t "$AC/cut.ytp" "$AC/o2" > "$AC/l" 2>&1; r=$?
+    { [ $r = 1 ] && [ ! -e "$AC/o2" ] && grep "cut.ytp ends too early" "$AC/l" >/dev/null; } || acbad "$x.ytp cortado al ${k}0%, -t$t"
+  done; done; done
+  for c in decode info; do
+    for k in 3 12 40; do
+      head -c $k "$AC/m.ytp" > "$AC/cut.ytp"
+      if [ $c = decode ]; then "$XTOOL" decode "$AC/cut.ytp" "$AC/o2" > "$AC/l" 2>&1; r=$?; else "$XTOOL" info "$AC/cut.ytp" > "$AC/l" 2>&1; r=$?; fi
+      { [ $r = 1 ] && grep "cut.ytp ends too early" "$AC/l" >/dev/null; } || acbad "$c de $k bytes"
+    done
+    if [ $c = decode ]; then "$XTOOL" decode "$AC/vacio.ytp" "$AC/o2" > "$AC/l" 2>&1; r=$?; else "$XTOOL" info "$AC/vacio.ytp" > "$AC/l" 2>&1; r=$?; fi
+    { [ $r = 1 ] && grep "vacio.ytp is empty" "$AC/l" >/dev/null; } || acbad "$c de un archivo vacío"
+  done
+  "$XTOOL" precomp -mzlib -chunk8mb "$AC/m.bin" "$AC/p.ytp" >/dev/null 2>&1; rm -f "$AC/p.ytp.003"
+  "$XTOOL" decode "$AC/p.ytp" "$AC/o2" > "$AC/l" 2>&1; r=$?
+  { [ $r = 1 ] && grep "p.ytp ends too early.*last part" "$AC/l" >/dev/null; } || acbad "sin la última parte de -chunk"
+  # un bloque que falta o que está dos veces; y la opción de lzma fuera de la lista
+  "$XTOOL" precomp -mzlib -c4mb -t1 "$AC/m.bin" "$AC/b.ytp" >/dev/null 2>&1
+  "$XTOOL" precomp -mlzma "$AC/l.bin" "$AC/lz.ytp" >/dev/null 2>&1
+  python3 - "$AC" <<'PY' || { ok=0; echo "   no se leen los bloques del .ytp"; }
+import struct,sys
+D=sys.argv[1]+'/'
+d=open(D+'b.ytp','rb').read(); p=q=d.find(b'ytool:size')+10+4+16+4+1+4; B=[]
+while True:
+    n,=struct.unpack('<i',d[q:q+4])
+    if n<0: break
+    assert n==0
+    s=q; q+=12; L,=struct.unpack('<I',d[q:q+4]); q+=4+L+8+4; B.append(d[s:q])
+assert len(B)>2
+open(D+'b-.ytp','wb').write(d[:p]+b''.join(B[:1]+B[2:])+d[q:])
+open(D+'b+.ytp','wb').write(d[:p]+b''.join(B[:1]+B)+d[q:])
+d=bytearray(open(D+'lz.ytp','rb').read()); p=d.find(b'ytool:size')+10+4+16+4+1+4
+n,=struct.unpack('<i',d[p:p+4]); assert n==1
+o=p+12+14; v,=struct.unpack('<I',d[o:o+4]); d[o:o+4]=struct.pack('<I',v|0x700)
+open(D+'lz.ytp','wb').write(d)
+PY
+  for x in b- b+; do for t in 1 4; do
+    rm -f "$AC/o2"; "$XTOOL" decode -t$t "$AC/$x.ytp" "$AC/o2" > "$AC/l" 2>&1; r=$?
+    { [ $r = 1 ] && [ -e "$AC/o2" ] && grep "$x.ytp: .* missing or repeated" "$AC/l" >/dev/null; } || acbad "un bloque de menos o de más ($x), -t$t"
+  done; done
+  rm -f "$AC/o2"; "$XTOOL" decode "$AC/lz.ytp" "$AC/o2" > "$AC/l" 2>&1; r=$?
+  { [ $r = 1 ] && [ ! -e "$AC/o2" ] && grep "method 'lzma'" "$AC/l" >/dev/null; } || acbad "nivel de lzma fuera de la lista"
+  # una .xtl cortada: un aviso con su nombre, y lo demás sigue
+  mkdir "$AC/pl"; printf 'XTD1' > "$AC/pl/ok.xtl"
+  python3 -c 'import struct,sys
+r=struct.pack("<iiIiiIi",1,2,3,1,9,9,4)+b"zlib"+struct.pack("<iqiii",1,0,50,90,0)
+D=sys.argv[1]+"/pl/"; m=struct.pack("<i",0x31445458)
+open(D+"ok.xtl","wb").write(m+r); open(D+"rota.xtl","wb").write(m+r+r[:20])
+open(D+"rota2.xtl","wb").write(m+r[:12]+struct.pack("<i",-5)+r[16:])' "$AC"
+  "$XTOOL" precomp -mzlib "$AC/a.bin" "$AC/a.ytp" >/dev/null 2>&1; rm -f "$AC/o2"
+  "$XTOOL" decode "-bd$AC/pl" "$AC/a.ytp" "$AC/o2" > "$AC/l" 2>&1; r=$?
+  { [ $r = 0 ] && cmp -s "$AC/a.bin" "$AC/o2" && grep "rota.xtl is not used" "$AC/l" >/dev/null && grep "rota2.xtl is not used" "$AC/l" >/dev/null && ! grep "ok.xtl is not used" "$AC/l" >/dev/null; } || acbad "decode con una .xtl rota al lado"
+  "$XTOOL" precomp "-bd$AC/pl" -mok "$AC/a.bin" "$AC/a2.ytp" > "$AC/l" 2>&1; r=$?; [ $r = 0 ] || acbad "la .xtl buena junto a las rotas"
+  # el plugin que falta, por su nombre
+  if [ $LINUX = 1 ]; then
+    mkdir "$AC/ps"
+    if gcc -O2 -shared -fPIC -o "$AC/ps/xorblk.so" contrib/plugin-sdk/example/xorblk.c 2>/dev/null; then
+      python3 -c 'import random,struct,sys
+R=random.Random(5); o=b""
+for i in range(5):
+    p=b"plugin %d "%i*300; o+=R.randbytes(77)+b"XBK1"+struct.pack("<I",len(p))+bytes(x^0x5A for x in p)
+open(sys.argv[1],"wb").write(o)' "$AC/xb.bin"
+      "$XTOOL" precomp "-bd$AC/ps" -mxorblk "$AC/xb.bin" "$AC/xb.ytp" > "$AC/l" 2>&1
+      if grep -E "Streams: [1-9]" "$AC/l" >/dev/null; then
+        for t in 1 4; do
+          "$XTOOL" decode -t$t "$AC/xb.ytp" "$AC/o3" > "$AC/l" 2>&1; r=$?
+          { [ $r = 1 ] && [ ! -e "$AC/o3" ] && grep "needs the plugin xorblk" "$AC/l" >/dev/null; } || acbad "decode sin el plugin .so, -t$t"
+        done
+      else echo "   (plugin .so saltado: $(tail -n 1 "$AC/l"))"; fi
+    fi
+    mkdir "$AC/pe"
+    printf '[Stream1]\nName=toy\nCodec=toyx\nBigEndian=0\nSignature=0x31594F54\nStructure=Signature(4),CSize(4),DSize(4),Stream\nCompressedSize=CSize\nDecompressedSize=DSize\n' > "$AC/pe/toy.ini"
+    printf '#!/bin/sh\nexec python3 -c "import sys,zlib; d=sys.stdin.buffer.read(); sys.stdout.buffer.write(zlib.decompress(d) if sys.argv[1]==\\"d\\" else zlib.compress(d,6))" "$1"\n' > "$AC/pe/tx"; chmod +x "$AC/pe/tx"
+    printf '[toyx]\nEncode=tx d <stdin> <stdout>\nDecode=tx c <stdin> <stdout>\n' > "$AC/pe/$(basename "$XTOOL").ini"
+    python3 -c 'import struct,sys,zlib
+o=b""
+for i in range(3):
+    r=b"%d hola "%i*2000; c=zlib.compress(r,6); o+=b"TOY1"+struct.pack("<ii",len(c),len(r))+c
+open(sys.argv[1],"wb").write(o)' "$AC/toy.bin"
+    "$XTOOL" precomp "-bd$AC/pe" -mtoy "$AC/toy.bin" "$AC/toy.ytp" > "$AC/l" 2>&1
+    grep "3 / 3" "$AC/l" >/dev/null || acbad "precomp con el plugin de un programa"
+    for t in 1 4; do
+      "$XTOOL" decode -t$t "$AC/toy.ytp" "$AC/o3" > "$AC/l" 2>&1; r=$?
+      { [ $r = 1 ] && [ ! -e "$AC/o3" ] && grep "needs the plugin toyx" "$AC/l" >/dev/null; } || acbad "decode sin el plugin de un programa, -t$t"
+    done
+    # una URL que falla no es un archivo vacío
+    python3 -c 'import http.server,sys,os,threading
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(s,*a): pass
+    def do_HEAD(s): s.do_GET()
+    def do_GET(s):
+        d=open(sys.argv[1],"rb").read(); n=len(d); r=s.headers.get("Range")
+        if s.path=="/no": s.send_response(404); s.send_header("Content-Length","0"); s.end_headers(); return
+        if s.path=="/cae" and r and not r.startswith("bytes=0-"): s.send_response(503); s.send_header("Content-Length","0"); s.end_headers(); return
+        if s.path=="/sin": s.send_response(200); s.end_headers(); return
+        if r: a,b=map(int,r[6:].split("-")); d=d[a:b+1]
+        s.send_response(206 if r else 200); s.send_header("Content-Length",str(len(d))); s.end_headers()
+        if s.command=="GET": s.wfile.write(d)
+h=http.server.ThreadingHTTPServer(("127.0.0.1",0),H); print(h.server_port,flush=True); threading.Timer(120,lambda: os._exit(0)).start(); h.serve_forever()' "$AC/m.bin" > "$AC/port" 2>/dev/null & HP=$!
+    for i in $(seq 100); do [ -s "$AC/port" ] && break; sleep 0.1; done
+    U="http://127.0.0.1:$(cat "$AC/port")"
+    for u in "$U/no" "$U/cae" "$U/sin" "http://127.0.0.1:1/g.pak"; do
+      "$XTOOL" precomp -mzlib "$u" "$AC/u.ytp" > "$AC/l" 2>&1; r=$?
+      { [ $r = 1 ] && [ ! -e "$AC/u.ytp" ] && grep "cannot download $u" "$AC/l" >/dev/null; } || acbad "$u"
+    done
+    "$XTOOL" precomp -mzlib "$U/si" "$AC/u.ytp" > "$AC/l" 2>&1 && "$XTOOL" decode "$AC/u.ytp" "$AC/uo" > "$AC/l" 2>&1; r=$?
+    cmp -s "$AC/m.bin" "$AC/uo" || acbad "una URL que va bien"
+    kill $HP 2>/dev/null; wait $HP 2>/dev/null
+    # el temporal de una .xtl que lee 9 MB por delante, con los archivos limitados
+    # a 60 MB (el .ytp va a una tubería): crecía hasta el tamaño de la entrada
+    mkdir "$AC/px"
+    python3 - "$AC" <<'PY'
+import os,random,struct,sys,zlib
+D=sys.argv[1]+'/'; R=random.Random(9); C=1<<20; M=65536; N=120
+d=bytearray(R.randbytes(8*C)*(N//8)); at=[b*C+C-200000 for b in range(1,N-12)]; z=[]
+for i,p in enumerate(at):
+    raw=(b'%d hello '%i)*3000+R.randbytes(9000); c=zlib.compress(raw,6); d[p:p+len(c)]=c; z.append((len(c),len(raw)))
+open(D+'far.bin','wb').write(d)
+with open(D+'px/far.xtl','wb') as f:
+    f.write(struct.pack('<i',0x31445458))
+    for p,(a,b) in zip(at,z):
+        q=bytes(d[p:p+M])
+        f.write(q[:4]+q[-4:]+struct.pack('<IiiIi',zlib.crc32(q),1,9*C,zlib.crc32(memoryview(d)[p:p+9*C]),4)+b'zlib'+struct.pack('<iqiii',1,0,a,b,0))
+PY
+    for t in "-t1 -c1mb" "-t3 -c4mb"; do
+      ( cd "$AC" && ulimit -c 0 && ulimit -f 61440 && exec "$XABS" precomp "-bd$AC/px" -mfar $t far.bin - ) 2> "$AC/l" | cat > "$AC/far.ytp"
+      r=${PIPESTATUS[0]}; "$XTOOL" decode "-bd$AC/px" "$AC/far.ytp" "$AC/far.out" >/dev/null 2>&1
+      { [ $r = 0 ] && grep "107 / 107" "$AC/l" >/dev/null && cmp -s "$AC/far.bin" "$AC/far.out"; } || acbad "temporal de una .xtl, $t"
+    done
+    # la entrada crece mientras se lee: el .ytp dice el tamaño que tiene
+    head -c 60000000 /dev/urandom > "$AC/crece"; s=
+    for i in 1 2 3 4 5; do
+      "$XTOOL" precomp -mzlib+lz4+lzo1x -t1 "$AC/crece" "$AC/c.ytp" > "$AC/l" 2>&1 & CP=$!
+      while kill -0 $CP 2>/dev/null; do [ -s "$AC/c.ytp" ] && { echo "un poco mas" >> "$AC/crece"; break; }; sleep 0.02; done
+      wait $CP; r=$?; grep "input changed" "$AC/l" >/dev/null && { s=1; break; }
+    done
+    if [ -n "$s" ]; then
+      "$XTOOL" decode "$AC/c.ytp" "$AC/co" > "$AC/l" 2>&1; r=$?
+      { [ $r = 0 ] && cmp -s "$AC/crece" "$AC/co" && "$XTOOL" info "$AC/c.ytp" 2>/dev/null | grep "^size=$(wc -c < "$AC/crece")$" >/dev/null; } || acbad "una entrada que crece mientras se lee"
+    else echo "   (la entrada que crece: saltado, no se llegó a tiempo)"; fi
+  fi
+  rm -rf "$AC"
+  if [ $ok = 1 ]; then echo "-- 0.9.9au core: rutas largas, sin nombre, URL, .ytp incompletos, plugins y .xtl: ok --"; pass=$((pass+1))
+  else echo "-- *** 0.9.9au core: comportamiento equivocado *** --"; fail=$((fail+1)); fi
+fi
+
 echo "-- resumen: $pass OK, $fail FAIL ($err por exit code != 0, $dead por codec muerto) --"
 [ "$dead" -gt 0 ] && echo "AVISO: $dead caso(s) fueron reversibles pero el codec no proceso NINGUN stream (guardo literal)."
 [ "$err" -gt 0 ] && echo "AVISO: $err caso(s) abortaron; eso NO es un fallo de reversibilidad. Artefactos en $FAILDIR/"

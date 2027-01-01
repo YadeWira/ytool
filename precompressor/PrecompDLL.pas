@@ -15,6 +15,9 @@ uses
 var
   Codec: TPrecompressor;
 
+// whether the plugin a stream's Option names (by its number) is loaded
+function HasPlugin(Option: Integer): Boolean;
+
 implementation
 
 uses
@@ -94,6 +97,11 @@ var
   CodecAdd: TArray<_PrecompAdd>;
 
   CodecDLL: TArray<TDLLStruct>;
+
+function HasPlugin(Option: Integer): Boolean;
+begin
+  Result := LongRec(Option).Hi < Length(CodecDLL);
+end;
 
 procedure AddStream(Instance: Integer; Info: LStrInfo1; Codec: PChar;
   Reserved: Pointer)cdecl;
@@ -285,6 +293,9 @@ var
   SI: TStrInfo3;
 begin
   Result := False;
+  // 0.9.9au: without the plugin, or a damaged number: it was an access violation
+  if not HasPlugin(StreamInfo.Option) then
+    exit;
   SI.OldSize := StreamInfo.OldSize;
   SI.NewSize := StreamInfo.NewSize;
   SI.ExtSize := StreamInfo.ExtSize;

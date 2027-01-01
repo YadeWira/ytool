@@ -270,12 +270,17 @@ type
     FPosition, FSize: Int64;
     FNames: TStringList;
     FName: String;
+    FEntries: Integer;
     procedure MakeFolder(const Dir: String);
     procedure CheckWindowsName(const FileName: String);
   public
     constructor Create(const APath: String);
     destructor Destroy; override;
     function Write(const Buffer; Count: LongInt): LongInt; override;
+    // everything was written: an error if it ends in the middle of a file
+    procedure Finish;
+    // files and folders begun
+    property Entries: Integer read FEntries;
   end;
 
   TDownloadStream = class(TStream)
@@ -522,6 +527,7 @@ type
     procedure LoadEx;
   private
     procedure DoLoadEx;
+    function TempRead(Count: Integer): Integer;
   public
   end;
 
@@ -2418,6 +2424,7 @@ begin
   FState := TOutState.oNone;
   FPath := IncludeTrailingPathDelimiter(TPath.GetFullPath(APath));
   FStream := nil;
+  FEntries := 0;
   FNames := TStringList.Create;
   FNames.CaseSensitive := False;
   FNames.Sorted := True;
@@ -2433,6 +2440,23 @@ begin
   FStream := nil;
   FNames.Free;
   inherited Destroy;
+end;
+
+// A name from folder data, for a message: damaged data has anything in it, and
+// up to 32 KB of it went to the terminal as it was (0.9.9au)
+function ShownName(const Name: String): String;
+var
+  I: Integer;
+  Ascii: Boolean;
+begin
+  Result := Copy(Name, 1, 200);
+  Ascii := not IsValidUTF8WithoutControlChars(RawUTF8(Name));
+  for I := 1 to Length(Result) do
+    if (Result[I] < ' ') or (Result[I] = #127) or
+      (Ascii and (Result[I] > #127)) then
+      Result[I] := '?';
+  if Length(Name) > Length(Result) then
+    Result := Result + '...';
 end;
 
 // 0.9.9f: a name from folder data, made safe to write under the output
@@ -2452,18 +2476,20 @@ begin
   Result := StringReplace(StringReplace(Name, '\', '/', [rfReplaceAll]),
     '/', PathDelim, [rfReplaceAll]);
   if (Result = '') or (Result[1] = PathDelim) then
-    raise EWriteError.CreateFmt('folder data: unsafe file name "%s"', [Name]);
+    raise EWriteError.CreateFmt('folder data: unsafe file name "%s"',
+      [ShownName(Name)]);
 {$IFDEF MSWINDOWS}
   if Pos(':', Result) > 0 then
     raise EWriteError.CreateFmt('folder data: "%s" cannot be written on ' +
-      'Windows (a ":" in a file name)', [Name]);
+      'Windows (a ":" in a file name)', [ShownName(Name)]);
 {$ENDIF}
   Parts := DecodeStr(ExcludeTrailingPathDelimiter(Result), PathDelim);
   for I := 0 to High(Parts) do
   begin
     P := Parts[I];
     if (P = '..') or (P = '') then
-      raise EWriteError.CreateFmt('folder data: unsafe file name "%s"', [Name]);
+      raise EWriteError.CreateFmt('folder data: unsafe file name "%s"',
+        [ShownName(Name)]);
   end;
 end;
 
@@ -2586,13 +2612,14 @@ begin
         LStr := SafeRelativeName(StringOf(FBytes));
         if FSize < 0 then
           raise EWriteError.CreateFmt('folder data: %s has a size of %d ' +
-            '(damaged?)', [LStr, FSize]);
+            '(damaged?)', [ShownName(LStr), FSize]);
+        Inc(FEntries);
         if LStr[Length(LStr)] = PathDelim then
         begin
           // an empty folder (0.9.9k)
           if FSize <> 0 then
             raise EWriteError.CreateFmt('folder data: the folder %s has a ' +
-              'size of %d (damaged?)', [LStr, FSize]);
+              'size of %d (damaged?)', [ShownName(LStr), FSize]);
           MakeFolder(FPath + LStr);
           FState := TOutState.oNone;
           exit(LCount);
@@ -2642,6 +2669,19 @@ begin
     end;
 end;
 
+procedure TDirOutputStream.Finish;
+begin
+  case FState of
+    oNone:
+      ;
+    oData:
+      raise EWriteError.CreateFmt('folder data: it ends in the middle of %s',
+        [FName]);
+  else
+    raise EWriteError.Create('folder data: it ends in the middle of a file name');
+  end;
+end;
+
 constructor TDownloadStream.Create(Url: string);
 begin
   inherited Create;
@@ -2650,13 +2690,19 @@ begin
   FSize := 0;
   FHTTPClient := TFPHTTPClient.Create(nil);
   FHTTPClient.AllowRedirect := True;
+  // 0.9.9au: any failure here (nobody answers, a 404) was a size of 0: precomp
+  // wrote an empty .ytp, exit code 0
   try
     FHTTPClient.HTTPMethod('HEAD', FUrl, nil, [200]);
-    FSize := StrToInt64Def(TFPHTTPClient.GetHeader(FHTTPClient.ResponseHeaders,
-      'Content-Length'), 0);
   except
-    FSize := 0;
+    on E: Exception do
+      raise EFOpenError.CreateFmt('cannot download %s: %s', [FUrl, E.Message]);
   end;
+  FSize := StrToInt64Def(Trim(TFPHTTPClient.GetHeader(
+    FHTTPClient.ResponseHeaders, 'Content-Length')), -1);
+  if FSize < 0 then
+    raise EFOpenError.CreateFmt('cannot download %s: the server does not say ' +
+      'its size', [FUrl]);
   FMemoryStream := TMemoryStream.Create;
   FMemoryStream.Size := FChunkSize;
 end;
@@ -2683,7 +2729,12 @@ begin
     FHTTPClient.RequestHeaders.Clear;
     FHTTPClient.AddHeader('Range', 'bytes=' + IntToStr(FPosition) + '-' +
       IntToStr(FPosition + Result - 1));
-    FHTTPClient.HTTPMethod('GET', FUrl, FMemoryStream, [200, 206]);
+    try
+      FHTTPClient.HTTPMethod('GET', FUrl, FMemoryStream, [200, 206]);
+    except
+      on E: Exception do
+        raise EReadError.CreateFmt('cannot download %s: %s', [FUrl, E.Message]);
+    end;
     // 200: the server does not do ranges and sent the whole file. It was
     // copied into Buffer whatever its size (0.9.9ag)
     if (FHTTPClient.ResponseStatusCode = 200) and ((FPosition > 0) or
@@ -2691,8 +2742,11 @@ begin
       raise EReadError.Create('the server cannot send parts of a file ' +
         '(HTTP ranges): download it first, ' + FUrl);
     Result := Min(FMemoryStream.Size, Result);
-    if Result > 0 then
-      Move(FMemoryStream.Memory^, Buffer, Result);
+    // nothing, before the end: not to be taken for it
+    if Result <= 0 then
+      raise EReadError.CreateFmt('cannot download %s: it stopped after %d of ' +
+        '%d bytes', [FUrl, FPosition, FSize]);
+    Move(FMemoryStream.Memory^, Buffer, Result);
     Inc(FPosition, Result);
   end;
 end;
@@ -4180,11 +4234,13 @@ const
 var
   Buff: array [0 .. BuffSize - 1] of Byte;
   I: Integer;
-  LPos: NativeInt;
-  LMemSize: NativeInt;
+  // Int64: a place in the temporary file, past 2 GB on 32 bits too
+  LPos, LMemSize: Int64;
 begin
   Result := 0;
   LPos := Position;
+  if LPos < 0 then
+    exit;
   LMemSize := 0;
   for I := Index to High(FMemData) do
     Inc(LMemSize, IfThen(I = High(FMemData), ActualSize(I), Size(I)));
@@ -4283,6 +4339,55 @@ begin
   Result := FDone;
 end;
 
+// The next Count bytes of the temporary file, into FBuffer.
+// 0.9.9au: what was read stayed in the file until its end was reached, and with
+// a reader always ahead (a .xtl) it never was: the file grew to the size of the
+// input. What is left goes to its start when it is no more than what was read,
+// so that each byte is copied once at most.
+function TDataStore1.TempRead(Count: Integer): Integer;
+const
+  MinDrop = 16 * 1024 * 1024;
+  CopySize = 1024 * 1024;
+var
+  Buff: PByte;
+  Done, Left: Int64;
+  N: Integer;
+begin
+  FTemp.Position := FTempPos;
+  Result := FTemp.Read(FBuffer[0], Count);
+  // (it was taken for the end of the input)
+  if Result <= 0 then
+    raise EReadError.CreateFmt('cannot read the temporary file %s',
+      [FTempFile]);
+  Inc(FTempPos, Result);
+  Left := FTemp.Size - FTempPos;
+  if Left = 0 then
+  begin
+    FTempPos := 0;
+    FTemp.Size := 0;
+  end
+  else if (FTempPos >= MinDrop) and (FTempPos >= Left) then
+  begin
+    GetMem(Buff, CopySize);
+    try
+      Done := 0;
+      while Done < Left do
+      begin
+        N := Min(CopySize, Left - Done);
+        FTemp.Position := FTempPos + Done;
+        FTemp.ReadBuffer(Buff^, N);
+        FTemp.Position := Done;
+        FTemp.WriteBuffer(Buff^, N);
+        Inc(Done, N);
+      end;
+    finally
+      FreeMem(Buff);
+    end;
+    FTemp.Size := Left;
+    FTempPos := 0;
+  end;
+end;
+
 procedure TDataStore1.Load;
 var
   I: Integer;
@@ -4308,17 +4413,7 @@ begin
     while FMemStm.Position < FMemStm.Size do
     begin
       if Assigned(FTemp) and (FTempPos < FTemp.Size) then
-      begin
-        FTemp.Position := FTempPos;
-        X := FTemp.Read(FBuffer[0], Min(FMemStm.Size - FMemStm.Position,
-          FBufferSize));
-        Inc(FTempPos, X);
-        if FTempPos = FTemp.Size then
-        begin
-          FTempPos := 0;
-          FTemp.Size := 0;
-        end;
-      end
+        X := TempRead(Min(FMemStm.Size - FMemStm.Position, FBufferSize))
       else
         X := FInput.Read(FBuffer[0], Min(FMemStm.Size - FMemStm.Position,
           FBufferSize));
@@ -4340,17 +4435,7 @@ begin
     while FMemStm.Position < FMemStm.Size do
     begin
       if Assigned(FTemp) and (FTempPos < FTemp.Size) then
-      begin
-        FTemp.Position := FTempPos;
-        X := FTemp.Read(FBuffer[0], Min(FMemStm.Size - FMemStm.Position,
-          FBufferSize));
-        Inc(FTempPos, X);
-        if FTempPos = FTemp.Size then
-        begin
-          FTempPos := 0;
-          FTemp.Size := 0;
-        end;
-      end
+        X := TempRead(Min(FMemStm.Size - FMemStm.Position, FBufferSize))
       else
         X := FInput.Read(FBuffer[0], Min(FMemStm.Size - FMemStm.Position,
           FBufferSize));
@@ -4400,16 +4485,7 @@ begin
     while FMemStm.Position < W do
     begin
       if Assigned(FTemp) and (FTempPos < FTemp.Size) then
-      begin
-        FTemp.Position := FTempPos;
-        X := FTemp.Read(FBuffer[0], Min(W - FMemStm.Position, FBufferSize));
-        Inc(FTempPos, X);
-        if FTempPos = FTemp.Size then
-        begin
-          FTempPos := 0;
-          FTemp.Size := 0;
-        end;
-      end
+        X := TempRead(Min(W - FMemStm.Position, FBufferSize))
       else
         X := FInput.Read(FBuffer[0], Min(W - FMemStm.Position, FBufferSize));
       Inc(FTaken, X);
@@ -4431,16 +4507,7 @@ begin
     while FMemStm.Position < W do
     begin
       if Assigned(FTemp) and (FTempPos < FTemp.Size) then
-      begin
-        FTemp.Position := FTempPos;
-        X := FTemp.Read(FBuffer[0], Min(W - FMemStm.Position, FBufferSize));
-        Inc(FTempPos, X);
-        if FTempPos = FTemp.Size then
-        begin
-          FTempPos := 0;
-          FTemp.Size := 0;
-        end;
-      end
+        X := TempRead(Min(W - FMemStm.Position, FBufferSize))
       else
         X := FInput.Read(FBuffer[0], Min(W - FMemStm.Position, FBufferSize));
       Inc(FTaken, X);

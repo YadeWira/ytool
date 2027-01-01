@@ -16,7 +16,8 @@ unit WinArgs;
 // exactly as FPC's setup_arguments (rtl/win/syswin.inc, 3.2.2) splits them:
 // spaces outside quotes separate, a " toggles quoting, "" inside or outside
 // quotes gives nothing, a backslash is an ordinary character. On other
-// systems they are FPC's own (the arguments are already UTF-8 bytes there).
+// systems they are argv's (already UTF-8 bytes there): FPC's own ParamStr gives
+// a ShortString, so a longer one was cut at 255 bytes (0.9.9au).
 //
 // A unit that calls ParamStr or ParamCount needs WinArgs in its uses (after
 // System, which every unit has first): then these are the ones it calls.
@@ -39,9 +40,11 @@ function NoColorArg: Boolean;
 
 implementation
 
-{$IFDEF MSWINDOWS}
 uses
+{$IFDEF MSWINDOWS}
   Windows, SysUtils;
+{$ELSE}
+  BaseUnix;
 {$ENDIF}
 
 var
@@ -160,14 +163,24 @@ var
 procedure Setup;
 var
   I: Integer;
+  S: String;
 begin
   SetLength(Args, 1);
-  Args[0] := System.ParamStr(0);
-  for I := 1 to System.ParamCount do
-    if IsNoColor(System.ParamStr(I)) then
+{$IFDEF LINUX}
+  Args[0] := fpReadLink('/proc/self/exe');
+{$ENDIF}
+  if Args[0] = '' then
+    Args[0] := System.ParamStr(0);
+  // 0.9.9au: from argv, whole. System.ParamStr cut each at 255 bytes: an
+  // output with a longer path was written under another name, exit code 0
+  for I := 1 to argc - 1 do
+  begin
+    S := argv[I];
+    if IsNoColor(S) then
       FNoColor := True
     else
-      Insert(System.ParamStr(I), Args, Length(Args));
+      Insert(S, Args, Length(Args));
+  end;
   Ready := True;
 end;
 

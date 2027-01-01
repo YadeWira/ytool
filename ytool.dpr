@@ -45,6 +45,7 @@ uses
   DirUtils in 'compat\DirUtils.pas',
   WinArgs in 'compat\WinArgs.pas', // ParamStr keeps accents and ñ on Windows (0.9.9n)
   StrUtils,
+  RTLConsts,
   Classes,
   Types,
   Math,
@@ -347,8 +348,9 @@ end;
 // name (DecName), which decides what Path means:
 // - a folder .ytp: Path is the folder to rebuild it in, made if missing;
 // - a file .ytp and Path an existing folder: the file goes in it, under the
-//   name it had (0.9.9i; earlier .ytp files do not carry it, and an existing
-//   folder is taken as a folder .ytp, as before);
+//   name it had (0.9.9i). One that carries no name is from stdin, or a folder
+//   of an earlier ytool: it is taken as a folder .ytp, as before, and what is
+//   in it has to be one (0.9.9au: it wrote no file and ended with 0);
 // - otherwise Path is the file to write.
 // An error before the first byte leaves Path as it was.
 type
@@ -356,9 +358,12 @@ type
   private
     FPath, FFile: string;
     FReal: TStream;
+    FGuess: Boolean;
     function Real: TStream;
+    procedure NoName(const Msg: string);
   public
-    Complete: Boolean;
+    // all was written (an empty input too: its output is made here)
+    procedure Finish;
     constructor Create(const APath: string);
     destructor Destroy; override;
     function Read(var Buffer; Count: LongInt): LongInt; override;
@@ -399,6 +404,10 @@ begin
     end
     else if DirectoryExists(FPath) then
     begin
+      // it says its size, and not that it is a folder: a file (0.9.9ag on)
+      if PrecompMain.DecSize >= 0 then
+        NoName('');
+      FGuess := True;
       FReal := TDirOutputStream.Create(FPath);
       DecodeMade := FPath;
     end
@@ -417,11 +426,37 @@ begin
   Result := FReal;
 end;
 
+// Msg: an error of TDirOutputStream. One of the data ("folder data: ...") says
+// that it is not a folder's, and goes along: it may be one of an earlier ytool,
+// damaged or with a name refused. Any other (a full disk) is told as it is
+procedure TDeferredOutput.NoName(const Msg: string);
+begin
+  if (Msg = '') or Msg.StartsWith('folder data:') then
+    raise Exception.Create(Format('this .ytp does not carry a file name (was it ' +
+      'made from the standard input?): give a file name as the output, not the ' +
+      'folder %s', [FPath]) + IfThen(Msg <> '', ' (' + Msg + ')', ''));
+end;
+
+procedure TDeferredOutput.Finish;
+begin
+  if not (Real is TDirOutputStream) then
+    exit;
+  try
+    TDirOutputStream(FReal).Finish;
+  except
+    on E: EWriteError do
+    begin
+      if FGuess then
+        NoName(E.Message);
+      raise;
+    end;
+  end;
+  if FGuess and (TDirOutputStream(FReal).Entries = 0) then
+    NoName('');
+end;
+
 destructor TDeferredOutput.Destroy;
 begin
-  // a decode that wrote nothing (an empty input) still makes its output
-  if Complete and (FReal = nil) then
-    Real;
   if FFile <> '' then
     CleanupSetHandle(FFile, 0);
   FReal.Free;
@@ -435,7 +470,71 @@ end;
 
 function TDeferredOutput.Write(const Buffer; Count: LongInt): LongInt;
 begin
-  Result := Real.Write(Buffer, Count);
+  // (Discard leaves an empty buffer to write)
+  if Count <= 0 then
+    exit(0);
+  try
+    Result := Real.Write(Buffer, Count);
+  except
+    on E: EWriteError do
+    begin
+      if FGuess then
+        NoName(E.Message);
+      raise;
+    end;
+  end;
+end;
+
+// 0.9.9au: an incomplete .ytp said only "Stream read error". Raised again with
+// the file's name when that is all the error says and nothing is left to read.
+// To be called in an except block.
+procedure CheckCutShort(Input: TStream; const Name: string; E: Exception);
+var
+  B: Byte;
+  Left: Boolean;
+begin
+  if not (E is EReadError) or (E.Message <> SReadError) then
+    exit;
+  Left := False;
+  try
+    Left := Input.Read(B, 1) > 0;
+  except
+  end;
+  if Left then
+    raise EReadError.CreateFmt('%s is damaged (%s)', [Name, E.Message]);
+  if Input.Size = 0 then
+    raise EReadError.CreateFmt('%s is empty', [Name]);
+  raise EReadError.CreateFmt('%s ends too early: it is incomplete or damaged ' +
+    '(an unfinished download, or its last part missing?)', [Name]);
+end;
+
+function ShownInput(const Name: string): string;
+begin
+  if (Name = '') or (Name = '-') then
+    Result := 'the standard input'
+  else
+    Result := Name;
+end;
+
+// The size precomp wrote in the .ytp, when the input turned out to have another
+// (0.9.9au: decode compares it). False: the output cannot go back (a pipe,
+// -chunk).
+function CorrectSize(Output: TStream; Size: Int64): Boolean;
+var
+  F: TStream;
+begin
+  Result := False;
+  if (PrecompMain.SizePos < 0) or not (Output is TBufferedStream) then
+    exit;
+  F := TBufferedStream(Output).Instance;
+  if not (F is TFileStream) then
+    exit;
+  TBufferedStream(Output).Flush;
+  if F.Seek(PrecompMain.SizePos, soBeginning) <> PrecompMain.SizePos then
+    exit;
+  F.WriteBuffer(Size, Size.Size);
+  F.Seek(0, soEnd);
+  Result := True;
 end;
 
 function TDeferredOutput.Seek(const Offset: Int64; Origin: TSeekOrigin): Int64;
@@ -1021,11 +1120,18 @@ begin
               Got := TDirInputStream(TBufferedStream(Input).Instance).BytesRead
             else if PrecompMain.UIInputStream <> nil then
               Got := PrecompMain.UIInputStream.Position;
+            // 0.9.9au: Got is what was read, by another thread with -p: all of it
+            // has to be in the .ytp
+            if PrecompMain.UIInputKnown and (Got <> PrecompMain.EncodedSize) then
+              raise Exception.CreateFmt('%s: %d bytes were read and only %d ' +
+                'packed: an error of ytool, please report it',
+                [ShownInput(ParamArgSafe(1, 0)), Got, PrecompMain.EncodedSize]);
             if PrecompMain.UIInputKnown and (Got <> PrecompMain.UIInputTotal) then
               WriteLine(Format('warning: the input changed while ytool read ' +
-                'it: %d bytes, not %d. The output has what was read, but ' +
-                'ytool info will say %1:d',
-                [Got, PrecompMain.UIInputTotal]));
+                'it: %d bytes, not %d. The output has what was read',
+                [Got, PrecompMain.UIInputTotal]) + IfThen(CorrectSize(Output,
+                Got), '', Format(', but it says %d: decode will write it and ' +
+                'end with an error', [PrecompMain.UIInputTotal])));
           finally
             Input.Free;
             OutputClosing(Output, ParamArgSafe(1, 1));
@@ -1064,12 +1170,20 @@ begin
           65536);
         try
           SetProgressInput(Input);
+          try
           Input.ReadBuffer(I, I.Size);
           CheckNewer(I);
           if (I <> YTOOL_PRECOMP) and (I <> YTOOL_PRECOMP2) then
             raise Exception.CreateFmt('info: %s was not made by ytool precomp ' +
               '(magic: $%.8x)', [ParamArg[1, 0], I]);
           PrecompMain.PrintInfo(Input);
+          except
+            on E: Exception do
+            begin
+              CheckCutShort(Input, ShownInput(ParamArg[1, 0]), E);
+              raise;
+            end;
+          end;
         finally
           PrecompMain.UIInputStream := nil;
           Input.Free;
@@ -1172,7 +1286,15 @@ begin
           BufferSize);
         SetProgressInput(Input);
         try
-          Input.ReadBuffer(I, I.Size);
+          try
+            Input.ReadBuffer(I, I.Size);
+          except
+            on E: Exception do
+            begin
+              CheckCutShort(Input, ShownInput(ParamArgSafe(1, 0)), E);
+              raise;
+            end;
+          end;
           case I of
             YTOOL_PRECOMP, YTOOL_PRECOMP2:
               begin
@@ -1206,9 +1328,23 @@ begin
                 DecodeMade := '';
                 try
                   try
-                    PrecompMain.Decode(Input, Output, PrecompDec);
-                    if Assigned(Deferred) then
-                      Deferred.Complete := True;
+                    try
+                      PrecompMain.Decode(Input, Output, PrecompDec);
+                      TBufferedStream(Output).Flush;
+                      if Assigned(Deferred) then
+                        Deferred.Finish;
+                      Got := Output.Size;
+                    except
+                      on E: Exception do
+                      begin
+                        // what is left is not written: a file there was would
+                        // be emptied for it, and an error of it hide this one
+                        if Assigned(Deferred) then
+                          TBufferedStream(Output).Discard;
+                        CheckCutShort(Input, ShownInput(ParamArgSafe(1, 0)), E);
+                        raise;
+                      end;
+                    end;
                   finally
                     Output.Free;
                   end;
@@ -1225,6 +1361,21 @@ begin
                   if DecodeMade <> '' then
                     DropOutput(DecodeMade);
                   raise;
+                end;
+                // 0.9.9au: each block is checked, not that they are all there:
+                // without one, or with one twice, it ended with 0. What was
+                // written stays: up to 0.9.9at an input that changed while
+                // precomp read it gave a good .ytp with another size in it
+                if (PrecompMain.DecSize >= 0) and (Got <> PrecompMain.DecSize)
+                then
+                begin
+                  CleanupKeepOutputs;
+                  raise Exception.CreateFmt('%s: %d bytes restored, and it says ' +
+                    '%d: part of it is missing or repeated (or what it was made ' +
+                    'from changed while ytool read it)%s',
+                    [ShownInput(ParamArgSafe(1, 0)), Got, PrecompMain.DecSize,
+                    IfThen(DecodeMade <> '', '; what there was is in ' +
+                    DecodeMade, '')]);
                 end;
               end;
             YTOOL_IODEC:
@@ -1243,6 +1394,10 @@ begin
                   ), False, BufferSize);
                 try
                   IOExecute.Decode(Input, Output, StrArray, ExecuteDec);
+                  // 0.9.9au: into a folder, what is not a folder's data is an error
+                  TBufferedStream(Output).Flush;
+                  if TBufferedStream(Output).Instance is TDirOutputStream then
+                    TDirOutputStream(TBufferedStream(Output).Instance).Finish;
                 finally
                   Output.Free;
                 end;

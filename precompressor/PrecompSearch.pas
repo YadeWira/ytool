@@ -10,7 +10,7 @@ uses
   Windows,
 {$ENDIF}
   SysUtils, Classes, StrUtils,
-  Types, Math, IOUtils;
+  Types, Math, IOUtils, RTLConsts;
 
 const
   YTOOL_DB = $31445458;
@@ -255,8 +255,17 @@ begin
   Result := False;
 end;
 
+// what a .xtl says it has, in records of Size bytes, against what is left of it
+function DBCount(Stream: TStream; Size: Integer): Integer;
+begin
+  Stream.ReadBuffer(Result, Result.Size);
+  if (Result < 0) or (Int64(Result) * Size > Stream.Size - Stream.Position) then
+    raise EReadError.CreateRes(@SReadError);
+end;
+
 var
   I, J, K: Integer;
+  LForced: Boolean;
   S: String;
   Bytes: TBytes;
   FStream: TFileStream;
@@ -270,8 +279,12 @@ SearchList := TDirectory.GetFiles(ExpandPath(PluginsPath, True), '*.xtl',
   TSearchOption.soTopDirectoryOnly);
 for I := Low(SearchList) to High(SearchList) do
 begin
-  FStream := TFileStream.Create(SearchList[I], fmShareDenyNone);
+  J := -1;
+  LForced := FORCEDMETHOD;
+  FStream := nil;
   try
+  try
+    FStream := TFileStream.Create(SearchList[I], fmShareDenyNone);
     if FStream.Size >= 8 then
     begin
       FStream.ReadBuffer(I32, I32.Size);
@@ -296,15 +309,15 @@ begin
           FStream.ReadBuffer(SearchStruct^.SearchInt2,
             SearchStruct^.SearchInt2.Size);
           FStream.ReadBuffer(SearchStruct^.Hash, SearchStruct^.Hash.Size);
-          FStream.ReadBuffer(I32, I32.Size);
+          I32 := DBCount(FStream, SizeOf(THashStruct));
           SetLength(HList, I32);
           FStream.ReadBuffer(HList[0], I32 * SizeOf(THashStruct));
-          FStream.ReadBuffer(I32, I32.Size);
+          I32 := DBCount(FStream, 1);
           SetLength(Bytes, I32);
           FStream.ReadBuffer(Bytes[0], I32);
           SearchStruct^.Codec := StringOf(Bytes);
           Insert(SearchStruct^, CodecSearch[J], Length(CodecSearch[J]));
-          FStream.ReadBuffer(I32, I32.Size);
+          I32 := DBCount(FStream, SizeOf(TEntryStruct));
           K := Pred(Length(CodecSearch[J]));
           SetLength(CodecSearch[J, K].HashList, Length(HList));
           Move(HList[0], CodecSearch[J, K].HashList[0],
@@ -317,6 +330,21 @@ begin
     end;
   finally
     FStream.Free;
+  end;
+  except
+    // 0.9.9au: one cut short, or that cannot be read, stopped every command
+    // (--version too) with an exception that did not say which
+    on E: Exception do
+    begin
+      if J >= 0 then
+      begin
+        SetLength(CodecSearch, J);
+        SetLength(Codec.Names, J);
+      end;
+      FORCEDMETHOD := LForced;
+      WriteLine(Format('warning: %s is not used: it is damaged, incomplete or ' +
+        'cannot be read (%s)', [SearchList[I], E.Message]));
+    end;
   end;
 end;
 Codec.Initialised := False;

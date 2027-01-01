@@ -94,7 +94,8 @@ begin
   WriteLine('  ''ytool decode'' rebuilds input from it byte for byte. input or output');
   WriteLine('  can be - (stdin, stdout). input can be a folder (with its subfolders)');
   WriteLine('  or a pattern in quotes, "Folder/*.pak" (also in subfolders), so that the');
-  WriteLine('  shell does not expand it.');
+  WriteLine('  shell does not expand it, or an http:// address (of a server that can send');
+  WriteLine('  parts of a file).');
 
   HelpSection('Examples');
   WriteLine('  ytool precomp -mzlib+zstd+pja game.pak game.ytp');

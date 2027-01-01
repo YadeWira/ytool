@@ -1072,6 +1072,8 @@ begin
   X := GetBits(StreamInfo.Option, 0, 3);
   if not CodecReady(CodecAvailable, X) then
     exit;
+  if X <> ZSTD_CODEC then
+    exit;
   Buffer := Funcs^.Allocator(Instance, StreamInfo.NewSize);
   Params := 'l' + GetBits(StreamInfo.Option, 3, 5).ToString + ':' + 'f' +
     GetBits(StreamInfo.Option, 8, 1).ToString + ':' + 'b' +

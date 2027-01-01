@@ -141,6 +141,9 @@ var
   Res: Integer;
 begin
   Result := False;
+  // a damaged .ytp: more than there is
+  if StreamInfo.OldSize > StreamInfo.NewSize then
+    exit;
   X := GetBits(StreamInfo.Option, 0, 3);
   Res := 0;
   if not Funcs^.GetResource(StreamInfo.Resource, nil, @Res) then
