@@ -3,6 +3,9 @@ unit IOCommon;
 interface
 
 uses
+{$IFDEF MSWINDOWS}
+  Windows,
+{$ENDIF}
   Utils, Cleanup, DirUtils,
 {$IFDEF UNIX}
   BaseUnix,
@@ -60,11 +63,14 @@ procedure CheckMapPath(const Cmd, Path: String; const Reads: array of String;
 // Adds Data to the file, or makes it with Magic at its start. On an error the
 // file is left as it was.
 procedure AppendToMap(const Path: String; Magic: Integer; Data: TMemoryStream);
+// what the map at Path has, if it is there
+function LoadMap(const Cmd, Path: String): TArray<TMapFile>;
 // Adds to the map what it does not have yet, and says it.
 procedure WriteMap(const Cmd, Path: String; const Files: TArray<TMapFile>);
 function NewEntry(const Name: String; Position: Int64;
   Size: Integer): TEntryStruct1;
 function IsCompared(const Entry: TEntryStruct1): Boolean;
+function IsDoubtful(const Entry: TEntryStruct1): Boolean;
 // a name from a map, under Dir and not out of it
 function MapPath(const Dir, Name: String): String;
 // the folder the names in a map are relative to
@@ -106,6 +112,13 @@ begin
   Result := (Length(Entry.Filename) < ComparedAt) and
     CompareMem(PByte(@Entry.Filename) + ComparedAt, @ComparedMark,
     SizeOf(ComparedMark));
+end;
+
+// Until 0.9.9at only the first -c bytes of a file (16 MB, or 4 at least) were
+// compared before it was put in the map
+function IsDoubtful(const Entry: TEntryStruct1): Boolean;
+begin
+  Result := (Entry.Size >= 4 * 1024 * 1024) and not IsCompared(Entry);
 end;
 
 function MapPath(const Dir, Name: String): String;
@@ -256,6 +269,11 @@ begin
 {$IFDEF UNIX}
       if (fpgeterrno = ESysEIO) or (fpgeterrno = ESysENOSPC) or
         (fpgeterrno = ESysEDQUOT) then
+{$ELSE}
+      if (GetLastOSError <> ERROR_INVALID_FUNCTION) and
+        (GetLastOSError <> ERROR_INVALID_HANDLE) and
+        (GetLastOSError <> ERROR_NOT_SUPPORTED) and
+        (GetLastOSError <> ERROR_INVALID_PARAMETER) then
 {$ENDIF}
         raise EWriteError.CreateFmt('cannot write %s: %s',
           [Path, SysErrorMessage(GetLastOSError)]);
@@ -269,12 +287,32 @@ begin
   end;
 end;
 
+function LoadMap(const Cmd, Path: String): TArray<TMapFile>;
+var
+  F: TFileStream;
+begin
+  SetLength(Result, 0);
+  if not FileExists(Path) or (FileSize(Path) <= 0) then
+    exit;
+  F := TInputFile.Create(Path, fmShareDenyNone);
+  try
+    F.Position := SizeOf(Integer);
+    try
+      Result := ReadMap(F);
+    except
+      on E: Exception do
+        raise Exception.CreateFmt('%s: %s: %s', [Cmd, Path, E.Message]);
+    end;
+  finally
+    F.Free;
+  end;
+end;
+
 procedure WriteMap(const Cmd, Path: String; const Files: TArray<TMapFile>);
 var
   Had: TStringList;
   Old: TArray<TMapFile>;
   Data: TMemoryStream;
-  F: TFileStream;
   LBytes: TBytes;
   New: TArray<TEntryStruct1>;
   I, J, N, Added, Total: Integer;
@@ -283,30 +321,20 @@ var
   begin
     Result := Big + '|' + E.Filename + '|' + IntToStr(E.Position) + '|' +
       IntToStr(E.Size);
+    // one that only an older version saw does not stand for a compared one:
+    // decode would go on warning
+    if IsDoubtful(E) then
+      Result := Result + '|?';
   end;
 
 begin
   Had := TStringList.Create;
   Data := TMemoryStream.Create;
   try
-    if FileExists(Path) and (FileSize(Path) > 0) then
-    begin
-      F := TInputFile.Create(Path, fmShareDenyNone);
-      try
-        F.Position := SizeOf(Integer);
-        try
-          Old := ReadMap(F);
-        except
-          on E: Exception do
-            raise Exception.CreateFmt('%s: %s: %s', [Cmd, Path, E.Message]);
-        end;
-      finally
-        F.Free;
-      end;
-      for I := 0 to High(Old) do
-        for J := 0 to High(Old[I].Entries) do
-          Had.Add(Key(Old[I].Name, Old[I].Entries[J]));
-    end;
+    Old := LoadMap(Cmd, Path);
+    for I := 0 to High(Old) do
+      for J := 0 to High(Old[I].Entries) do
+        Had.Add(Key(Old[I].Name, Old[I].Entries[J]));
     Had.CaseSensitive := True;
     Had.Sorted := True;
     Added := 0;

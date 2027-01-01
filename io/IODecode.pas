@@ -84,6 +84,13 @@ begin
   end;
 end;
 
+// "folder/*.z", as erase and the others take it: its folder is what counts
+function IsPattern(const Path: String): Boolean;
+begin
+  Result := ((Pos('*', Path) > 0) or (Pos('?', Path) > 0)) and
+    DirectoryExists(BaseDirOf(Path));
+end;
+
 // The big file a map entry is for. A map names its big files; given a file
 // (not a folder), that file is the one, whatever its name: "keep the
 // original" works on "x (modified).bin" with the map Erase wrote for x.bin
@@ -95,7 +102,7 @@ var
   I: Integer;
 begin
   Result := '';
-  if DirectoryExists(Path) then
+  if DirectoryExists(Path) or (not FileExists(Path) and IsPattern(Path)) then
     exit;
   // 0.9.9au: a mistyped name was ignored, and the file the map names in that
   // folder was changed
@@ -139,11 +146,47 @@ begin
   end;
 end;
 
-// Until 0.9.9at only the first -c bytes of a file (16 MB, or 4 at least) were
-// compared before it was put in the map
-function IsDoubtful(const Entry: TEntryStruct1): Boolean;
+function PlaceKey(const Big: String; const Entry: TEntryStruct1): String;
 begin
-  Result := (Entry.Size >= 4 * 1024 * 1024) and not IsCompared(Entry);
+  Result := Big + '|' + IntToStr(Entry.Position) + '|' + Entry.Filename;
+end;
+
+// Leaves out what an older version put in the map when this one has compared
+// it since and added it again
+procedure DropDoubtful(var Map: TArray<TMapFile>);
+var
+  I, J, N, Size: Integer;
+  Compared: TDictionary<String, Integer>;
+begin
+  Compared := TDictionary<String, Integer>.Create;
+  try
+    for I := 0 to High(Map) do
+      for J := 0 to High(Map[I].Entries) do
+        with Map[I] do
+          if IsCompared(Entries[J]) then
+          begin
+            if not Compared.TryGetValue(PlaceKey(Name, Entries[J]), Size) then
+              Size := 0;
+            Compared.AddOrSetValue(PlaceKey(Name, Entries[J]),
+              Max(Size, Entries[J].Size));
+          end;
+    for I := 0 to High(Map) do
+      with Map[I] do
+      begin
+        N := 0;
+        for J := 0 to High(Entries) do
+          if not (IsDoubtful(Entries[J]) and
+            Compared.TryGetValue(PlaceKey(Name, Entries[J]), Size) and
+            (Size >= Entries[J].Size)) then
+          begin
+            Entries[N] := Entries[J];
+            Inc(N);
+          end;
+        SetLength(Entries, N);
+      end;
+  finally
+    Compared.Free;
+  end;
 end;
 
 procedure Decode(Input1: TStream; Input2, Output: String;
@@ -151,15 +194,19 @@ procedure Decode(Input1: TStream; Input2, Output: String;
 const
   MaxShown = 20;
 var
-  I, J, N, Bad: Integer;
+  I, J, N, Bad, Total: Integer;
   LFilename, BaseDir, Why, First: String;
   LSize: Int64;
   FS1, FS2: TFileStream;
   Map: TArray<TMapFile>;
   Target: TArray<String>;
+  Exact: TDictionary<String, Boolean>;
+  Skip: TArray<TArray<Boolean>>;
 begin
   Map := ReadMap(Input1);
-  if not FileExists(Input2) and not DirectoryExists(Input2) then
+  DropDoubtful(Map);
+  if not FileExists(Input2) and not DirectoryExists(Input2) and
+    not IsPattern(Input2) then
     raise Exception.CreateFmt('%s not found', [Input2]);
   BaseDir := BaseDirOf(Input2);
   Target := MapTargets(Map, Output);
@@ -167,10 +214,34 @@ begin
   // passed over without a word, and its place stayed blank with exit code 0
   Bad := 0;
   First := '';
+  // Two replaces on one map, v1 to v2 to v3, list a place twice, with the size
+  // of each old file: the one of the file given is put back, the other is not
+  // missing
+  SetLength(Skip, Length(Map));
+  Exact := TDictionary<String, Boolean>.Create;
+  try
+    for I := 0 to High(Map) do
+      for J := 0 to High(Map[I].Entries) do
+        if FileSize(MapPath(BaseDir, Map[I].Entries[J].Filename)) =
+          Map[I].Entries[J].Size then
+          Exact.AddOrSetValue(PlaceKey(Target[I], Map[I].Entries[J]), True);
+    for I := 0 to High(Map) do
+    begin
+      SetLength(Skip[I], Length(Map[I].Entries));
+      for J := 0 to High(Map[I].Entries) do
+        Skip[I][J] := (FileSize(MapPath(BaseDir, Map[I].Entries[J].Filename)) <>
+          Map[I].Entries[J].Size) and
+          Exact.ContainsKey(PlaceKey(Target[I], Map[I].Entries[J]));
+    end;
+  finally
+    Exact.Free;
+  end;
   for I := 0 to High(Map) do
     for J := 0 to High(Map[I].Entries) do
       with Map[I].Entries[J] do
       begin
+        if Skip[I][J] then
+          continue;
         LFilename := MapPath(BaseDir, Filename);
         LSize := FileSize(LFilename);
         Why := '';
@@ -195,6 +266,7 @@ begin
   if Bad > 0 then
     raise Exception.CreateFmt('%d of the files the map lists cannot be put ' +
       'back (%s): nothing was written', [Bad, First]);
+  Total := 0;
   for I := 0 to High(Map) do
   begin
     N := 0;
@@ -203,6 +275,8 @@ begin
       for J := 0 to High(Map[I].Entries) do
         with Map[I].Entries[J] do
         begin
+          if Skip[I][J] then
+            continue;
           FS2 := TInputFile.Create(MapPath(BaseDir, Filename), fmShareDenyNone);
           try
             FS1.Position := Position;
@@ -221,8 +295,12 @@ begin
     finally
       FS1.Free;
     end;
-    WriteLine(Format('decode: %d places restored in %s', [N, Target[I]]));
+    if N > 0 then
+      WriteLine(Format('decode: %d places restored in %s', [N, Target[I]]));
+    Inc(Total, N);
   end;
+  if Total = 0 then
+    WriteLine('decode: the map lists no places: nothing was written');
 end;
 
 procedure Extract(Input1: TStream; Input2, Output: String;
@@ -236,6 +314,7 @@ var
   Done: Boolean;
 begin
   Map := ReadMap(Input1);
+  DropDoubtful(Map);
   Source := MapTargets(Map, Input2);
   // A folder that did not exist used to send every file to its parent.
   if not FileExists(Output) and not DirectoryExists(Output) and

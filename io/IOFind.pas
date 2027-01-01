@@ -107,6 +107,7 @@ begin
       for I := 0 to High(Found) do
         if Length(Found[I]) > 0 then
         begin
+          CheckMapState('find', Output, Scanner, LList, nil, Map);
           WriteMap('find', Output, Map);
           break;
         end;

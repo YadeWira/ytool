@@ -37,8 +37,9 @@ begin
   WriteLine('  Like find, and then fills each match in original with zeros, ' + UIYellow('in place') + ':');
   WriteLine('  work on a copy. The size does not change. With map, decode puts the');
   WriteLine('  streams back: ytool decode map streams original. Keep streams and map');
-  WriteLine('  until then. A map that is there is added to. Files under 256 bytes are');
-  WriteLine('  not looked for, nor is anything in an original under 64 KB.');
+  WriteLine('  until then. A map that is there is added to, if it is of this same');
+  WriteLine('  original. Files under 256 bytes are not looked for, nor is anything in');
+  WriteLine('  an original under 64 KB.');
   HelpSection('Examples');
   WriteLine('  ytool erase streams game.pak game.map');
   WriteLine('  ytool decode game.map streams game.pak');
@@ -122,7 +123,10 @@ begin
     if not Any then
       exit;
     if Output <> '' then
-      WriteMap('erase', Output, Map)
+    begin
+      CheckMapState('erase', Output, Scanner, LList, nil, Map);
+      WriteMap('erase', Output, Map);
+    end
     else
       WriteLine('note: no map given: decode will not be able to put them back');
     FillChar(Buffer, SizeOf(Buffer), 0);

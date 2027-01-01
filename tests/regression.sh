@@ -2497,6 +2497,14 @@ w('far.map',mp('g.bin',ent('f0.z',199000,3000)))
 w('old.map',mp('same.bin',ent('big',70000,20*M))); w('old1.map',mp('g.bin',*[ent('f%d.z'%i,5000+i*20000,len(b)) for i,b in enumerate(f)]))
 w('oldrep.map',mp('same.bin',ent('big',70000,16*M)))
 w('ex.bin',R.randbytes(9*M))
+# otra version del mismo juego, y v1 -> v2 -> v3 con v2 mas corto
+for d in ('v1','v2','v3','half','rest','halfnew','restnew','dup','dd'): os.makedirs(D+d)
+w('upd.bin',g[:500]+R.randbytes(777)+g[500:])
+for i in (0,1): w('v1/f%d.z'%i,f[i]); w('v2/f%d.z'%i,R.randbytes(len(f[i])-100)); w('v3/f%d.z'%i,R.randbytes(len(f[i])-100))
+for i,b in enumerate(f):
+    d='half' if i<3 else 'rest'; w(d+'/f%d.z'%i,b); w(d+'new/f%d.z'%i,R.randbytes(len(b)))
+w('dup/f0.z',f[5][:3000])                     # el nombre de otro
+c=bytearray(g); c[5000:8000]=bytes(3000); w('cutoff.bin',c)   # erase cortado tras el primero
 PY
   same() { cmp -s "$1" "$2" || no "$3: distintos"; }
   differ() { cmp -s "$1" "$2" && no "$3: iguales"; true; }
@@ -2563,6 +2571,31 @@ PY
   t 1 "decode needs the map" decode "$TO/e.map" "$TO/st"; t 1 "decode needs the map" decode "$TO/e.map"
   t 1 "is not the file of this map" decode "$TO/far.map" "$TO/st" "$TO/e"; same "$TO/e" "$TO/e0" "decode en un archivo mas corto"
   t 0 "6 places restored" decode "$TO/e.map" "$TO/st" "$TO/e"; same "$TO/e" "$TO/g.bin" "erase y decode"
+  # dos replace en un mapa: cada uno apunta el largo del que habia
+  cp "$TO/g.bin" "$TO/c"; n="$TO/ch.map"
+  t 0 "2 places written" replace -t2 "$TO/v1" "$TO/v2" "$TO/c" "$n"; cp "$TO/c" "$TO/c2"; t 0 "2 places written" replace -t2 "$TO/v2" "$TO/v3" "$TO/c" "$n"
+  cp "$TO/c" "$TO/c3"; t 0 "2 places restored" decode "$n" "$TO/v1" "$TO/c"; same "$TO/c" "$TO/g.bin" "dos replace y decode con v1"
+  t 0 "2 places restored" decode "$n" "$TO/v2" "$TO/c3"; same "$TO/c3" "$TO/c2" "dos replace y decode con v2"
+  # un mapa de otra version del original no se mezcla con esta
+  cp "$TO/g.bin" "$TO/u"; t 0 "6 places blanked" erase -t2 "$TO/st" "$TO/u" "$TO/u1.map"; cp "$TO/u1.map" "$TO/u2.map"; cp "$TO/upd.bin" "$TO/u"
+  t 1 "is of another version of u" erase -t2 "$TO/st" "$TO/u" "$TO/u2.map"; t 1 "is of another version of u" replace -t2 "$TO/st" "$TO/new" "$TO/u" "$TO/u2.map"
+  same "$TO/u" "$TO/upd.bin" "erase con el mapa de otra version"; same "$TO/u1.map" "$TO/u2.map" "erase con el mapa de otra version"
+  t 0 "is of another version of u" find -t2 "$TO/st" "$TO/u" "$TO/u2.map"
+  cp "$TO/g.bin" "$TO/u"; t 0 "1 places blanked" erase -t2 "$TO/one" "$TO/u" "$TO/u3.map"; cp "$TO/u" "$TO/u0"
+  t 1 "is of another version of u" erase -t2 "$TO/dup" "$TO/u" "$TO/u3.map"; same "$TO/u" "$TO/u0" "erase de otro archivo del mismo nombre"
+  # a uno de este si: lo que faltaba, un erase cortado, otra carpeta
+  t 0 "5 places blanked" erase -t2 "$TO/st" "$TO/u" "$TO/u3.map"; t 0 "places restored" decode "$TO/u3.map" "$TO/st" "$TO/u"; same "$TO/u" "$TO/g.bin" "dos erase y decode"
+  cp "$TO/cutoff.bin" "$TO/u"; t 0 "5 places blanked" erase -t2 "$TO/st" "$TO/u" "$TO/u3.map"; t 0 "places restored" decode "$TO/u3.map" "$TO/st" "$TO/u"; same "$TO/u" "$TO/g.bin" "erase cortado y seguido"
+  t 0 "3 places written" replace -t2 "$TO/half" "$TO/halfnew" "$TO/u" "$TO/u4.map"; t 0 "already had 3 places" replace -t2 "$TO/rest" "$TO/restnew" "$TO/u" "$TO/u4.map"
+  t 0 "places restored" decode "$TO/u4.map" "$TO/st" "$TO/u"; same "$TO/u" "$TO/g.bin" "replace de dos carpetas y decode"
+  # decode con los mismos nombres que erase
+  t 0 "6 places blanked" erase -t2 "$TO/st/*.z" "$TO/u" "$TO/u5.map"; t 0 "6 places restored" decode "$TO/u5.map" "$TO/st/*.z" "$TO/u"; same "$TO/u" "$TO/g.bin" "decode con un patron"
+  t 1 "not found" decode "$TO/u5.map" "$TO/nofolder/*.z" "$TO/u"
+  t 0 "6 files written" extract "$TO/u5.map" "$TO/u*" "$TO/x5"; diff -r "$TO/st" "$TO/x5" >/dev/null || no "extract con un patron"
+  # a una entrada de una version anterior se le quita la duda al compararla
+  cp "$TO/same.bin" "$TO/dd/same.bin"; cp "$TO/old.map" "$TO/dd.map"
+  t 0 "1 places blanked" erase -t2 "$TO/big" "$TO/dd/same.bin" "$TO/dd.map"; t 0 "1 places restored" decode "$TO/dd.map" "$TO/big" "$TO/dd"
+  grep "0.9.9at or older" "$TO/l" >/dev/null && no "aviso de mapa viejo en lo ya comparado"; same "$TO/dd/same.bin" "$TO/same.bin" "erase con un mapa viejo y decode"
   # 4, 5: extract
   mkdir -p "$TO/deep/x"
   t 1 "cannot be used" extract "$TO/up.map" "$TO/g.bin" "$TO/deep/x/out"; [ ! -e "$TO/deep/ESC.txt" ] || no "extract fuera de la carpeta"

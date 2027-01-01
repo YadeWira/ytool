@@ -38,9 +38,9 @@ begin
   WriteLine('  Finds each file of the old folder in original and writes over it, ' + UIYellow('in place') + ',');
   WriteLine('  the file with the same name in the new folder (up to the shorter of the');
   WriteLine('  two). Work on a copy. With map, decode puts the old ones back:');
-  WriteLine('  ytool decode map old original. A map that is there is added to. Files');
-  WriteLine('  under 256 bytes are not looked for, nor is anything in an original');
-  WriteLine('  under 64 KB.');
+  WriteLine('  ytool decode map old original. A map that is there is added to, if it');
+  WriteLine('  is of this same original. Files under 256 bytes are not looked for, nor');
+  WriteLine('  is anything in an original under 64 KB.');
   HelpSection('Examples');
   WriteLine('  ytool replace old new game.pak game.map');
   HelpSection('Options');
@@ -85,7 +85,7 @@ var
   I, J, N: Integer;
   Any: Boolean;
   BaseDir1, BaseDir2: String;
-  LList: TArray<String>;
+  LList, NewFiles: TArray<String>;
   Found: TArray<TArray<TFound>>;
   Map: TArray<TMapFile>;
   New: TArray<TNewFile>;
@@ -182,7 +182,16 @@ begin
       raise Exception.CreateFmt('replace: %s has none of the files found: ' +
         'nothing was changed', [Input2]);
     if Output <> '' then
+    begin
+      SetLength(NewFiles, Length(New));
+      for I := 0 to High(New) do
+        if FileExists(Input2) then
+          NewFiles[I] := Input2
+        else
+          NewFiles[I] := BaseDir1 + Scanner.Names[I];
+      CheckMapState('replace', Output, Scanner, LList, NewFiles, Map);
       WriteMap('replace', Output, Map);
+    end;
     for I := Low(LList) to High(LList) do
       if Length(Found[I]) > 0 then
       begin

@@ -20,6 +20,8 @@ function ForceDirectories(const Dir: String): Boolean;
 function IsLink(const Dir: String): Boolean;
 { True if both are there and are one folder, by whatever links }
 function SameFolder(const A, B: String): Boolean;
+{ The same for two names of one file, by whatever links: SameFolder for lists }
+function FileKey(const Path: String): String;
 
 implementation
 
@@ -98,35 +100,43 @@ function GetFinalPathNameByHandleW(H: THandle; Path: PWideChar;
   Size, Flags: DWORD): DWORD; stdcall;
   external 'kernel32.dll' name 'GetFinalPathNameByHandleW';
 
+// The real path of what Dir leads to, '' if it cannot be opened
+function Final(const Dir: String): UnicodeString;
+var
+  H: THandle;
+  N: DWORD;
+begin
+  Result := '';
+  H := CreateFileW(PWideChar(UnicodeString(Dir)), 0, FILE_SHARE_READ or
+    FILE_SHARE_WRITE or FILE_SHARE_DELETE, nil, OPEN_EXISTING,
+    FILE_FLAG_BACKUP_SEMANTICS, 0);
+  if H = INVALID_HANDLE_VALUE then
+    exit;
+  SetLength(Result, 32768);
+  N := GetFinalPathNameByHandleW(H, PWideChar(Result), Length(Result), 0);
+  if N >= DWORD(Length(Result)) then
+    N := 0;
+  SetLength(Result, N);
+  CloseHandle(H);
+end;
+
 // By the real path of each. The numbers that tell files apart are no use
 // here: under Wine two disks may have the same ones, and one mounted inside
 // the other was left out as a loop
 function SameFolder(const A, B: String): Boolean;
-
-  function Final(const Dir: String): UnicodeString;
-  var
-    H: THandle;
-    N: DWORD;
-  begin
-    Result := '';
-    H := CreateFileW(PWideChar(UnicodeString(Dir)), 0, FILE_SHARE_READ or
-      FILE_SHARE_WRITE or FILE_SHARE_DELETE, nil, OPEN_EXISTING,
-      FILE_FLAG_BACKUP_SEMANTICS, 0);
-    if H = INVALID_HANDLE_VALUE then
-      exit;
-    SetLength(Result, 32768);
-    N := GetFinalPathNameByHandleW(H, PWideChar(Result), Length(Result), 0);
-    if N >= DWORD(Length(Result)) then
-      N := 0;
-    SetLength(Result, N);
-    CloseHandle(H);
-  end;
 
 var
   X: UnicodeString;
 begin
   X := Final(A);
   Result := (X <> '') and (X = Final(B));
+end;
+
+function FileKey(const Path: String): String;
+begin
+  Result := String(Final(Path));
+  if Result = '' then
+    Result := AnsiLowerCase(Path);
 end;
 
 {$ELSE}
@@ -155,6 +165,16 @@ var
 begin
   Result := (FpStat(A, X) = 0) and (FpStat(B, Y) = 0) and
     (X.st_dev = Y.st_dev) and (X.st_ino = Y.st_ino);
+end;
+
+function FileKey(const Path: String): String;
+var
+  St: Stat;
+begin
+  if FpStat(Path, St) = 0 then
+    Result := IntToStr(St.st_dev) + ':' + IntToStr(St.st_ino)
+  else
+    Result := Path;
 end;
 
 {$ENDIF}
