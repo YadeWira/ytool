@@ -679,7 +679,7 @@ PYEOF
   else echo "-- *** analyze: falla$awhy *** --"; tail -n 14 "$WORK"/an_t[1-5].log | sed 's/^/   /'; fail=$((fail+1)); fi
   rm -f "$WORK/an_deep.bin" "$WORK/an_plain.bin" "$WORK/an_samp.bin"
 fi
-# 0.9.9an: -l# no acababa nunca (fast-lzma2 1.2.1, contrib/patch_flzma2.py) si
+# 0.9.9an: -l# no acababa nunca (fast-lzma2 1.2.1; arreglado en la 1.2.2) si
 # un patron de 2 bytes repetido empezaba justo donde empieza un bloque suyo:
 # con -l1, en 1 MB y luego cada 896 KB, con reinicio cada 4. El patron va en 40
 # fronteras con desfase 0 a 39, para que en alguna caiga justo aunque cambie la

@@ -268,21 +268,18 @@ prefix_globals() {
 }
 
 # build_flzma2 <outdir> <tag> <cc> <nm> <objcopy> <ld|-> <asm: none|sysv|ms> [cflags...]
-# fast-lzma2 1.2.1 (the -l# final stage; shipped as libfast-lzma2 until
+# fast-lzma2 1.2.2 (the -l# final stage; shipped as libfast-lzma2 until
 # 0.9.9f) for linking into ytool, every global prefixed yfl2_ (its xxhash.c
 # would meet xxHash's own names). One object per source: two of them include
 # radix_engine.h, so they do not build as one unit. With an ld, they are
 # merged into <outdir>/flzma2.<tag>.o; without ("-", mingw: ld -r breaks
 # relocations there) each stays <outdir>/flzma2_<name>.<tag>.o. asm: the
 # x86-64 LZMA decoder of its Makefile (sysv or ms calling convention).
-FLZMA2_REF="99ae5d53cf7191366b79e32458986b8ad766fec8"   # fast-lzma2-v1.2.1
+FLZMA2_REF="8221713e77efbc2b034406beb0a10b5c3e3b4d1a"   # fast-lzma2-v1.2.2
 build_flzma2() {
   local outdir="$1" tag="$2" cc="$3" nm="$4" objcopy="$5" ld="$6" asm="$7"; shift 7
   pin_repo https://github.com/YadeWira/ultra-fast-lzma2 "$CSRC/ultra-fast-lzma2" "$FLZMA2_REF" || return 1
-  local src tmp; tmp="$(mktemp -d)"
-  # a copy, with the fix of an endless loop (0.9.9an)
-  src="$tmp/src"; cp -r "$CSRC/ultra-fast-lzma2/fast-lzma2" "$src" || return 1
-  python3 "$(dirname "${BASH_SOURCE[0]}")/patch_flzma2.py" "$src" || { rm -rf "$tmp"; return 1; }
+  local src="$CSRC/ultra-fast-lzma2/fast-lzma2" tmp; tmp="$(mktemp -d)"
   local opt="" f objs=()
   case "$asm" in
     sysv) "$cc" -c -DMS_x64_CALL=0 "$src/lzma_dec_x86_64.S" -o "$tmp/lzma_dec_x86_64.o" || return 1
