@@ -407,6 +407,50 @@ def make_fsb():
     return b'RIFF\0\0\0\0FEV FMT ' + rng_bytes(100, SEED) + fsb + rng_bytes(77, SEED + 1)
 
 
+def make_fsb_short():
+    """Short Vorbis sounds for -mfsb (0.9.9au), each in an FSB5 bank of its
+    own as Unity's .resource files have them, of a setup header that POA does
+    not know by its CRC32 (issue #7). Made up packets: a few of random bytes,
+    repeated. They end in every way a sound can: no zeros after it, one byte,
+    a bank moved by 16 zeros; then a PCM bank between two groups, another
+    CRC32 which nobody knows, a sound too long for a group, and a bank with
+    several sounds."""
+    import random
+    r = random.Random(SEED ^ 0x7E57)
+
+    def packets(size, pad):
+        base = [bytes([r.randrange(128) * 2]) + bytes(r.randrange(256) for _ in range(r.randrange(30, 80)))
+                for _ in range(6)]
+        out = b''
+        while len(out) < size:
+            x = r.choice(base)
+            out += struct.pack('<H', len(x)) + x
+        x = bytes([2]) + bytes(r.randrange(256) for _ in range(39 + (-len(out) - 42 - pad) % 32))
+        out += struct.pack('<H', len(x)) + x
+        assert (len(out) + pad) % 32 == 0
+        return out + b'\0' * pad
+
+    def bank(sounds, crc=0x6A5436BF, mode=15):
+        shdr, data = b'', b''
+        for x in sounds:
+            v = 1 | (6 << 1) | ((len(data) // 32) << 7) | (1000 << 34)
+            if mode == 15:
+                shdr += struct.pack('<QIII', v, (8 << 1) | (11 << 25), crc, 0)
+            else:
+                shdr += struct.pack('<Q', v & ~1)
+            data += x
+        return (b'FSB5' + struct.pack('<6I', 1, len(sounds), len(shdr), 0, len(data), mode) +
+                b'\0' * 32 + shdr + data)
+
+    wave = b''.join(struct.pack('<h', int(9000 * ((k % 50) / 25.0 - 1))) for k in range(8192))
+    return (rng_bytes(50, SEED ^ 0xA0) +
+            b''.join(bank([packets(4000 + 900 * k, pad)]) for k, pad in enumerate((0, 1, 2, 31, 17, 0))) +
+            b'\0' * 16 + bank([packets(5000, 5)]) + bank([wave], mode=2) +
+            bank([packets(3000, 3)]) + bank([packets(3000, 0)]) +
+            bank([packets(4000, 9)], crc=0x12345678) + bank([packets(70000, 4)]) +
+            bank([packets(2500, k) for k in (0, 1, 30, 12)]) + rng_bytes(70, SEED ^ 0xA1))
+
+
 def _runs_payload(seed, n=131072):
     """Runs and short noise: what lz4hc 1.12.0 compresses otherwise than 1.11.1
     at levels 9 and 10 (on _discriminating_payload both write the same bytes)."""
@@ -876,6 +920,7 @@ def main():
 
     write(d, '83_fsb_ima.bin', make_fsb_ima())
     write(d, '84_fsb_pcm.bin', make_fsb_pcm())
+    write(d, '89_fsb_short.bin', make_fsb_short())
 
     og = make_ogg_files()
     if og is not None:

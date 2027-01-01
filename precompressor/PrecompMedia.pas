@@ -5,7 +5,7 @@ unit PrecompMedia;
 interface
 
 uses
-  BrunsliDLL, FLACDLL, PJADLL, PMPADLL, POADLL, PPADLL, WavPackDLL,
+  BrunsliDLL, FLACDLL, PJADLL, PMPADLL, POADLL, PPADLL, VorbisSetups, WavPackDLL,
   Utils,
   PrecompUtils,
   SysUtils, Classes, Math;
@@ -912,7 +912,8 @@ end;
 // -mfsb (0.9.9r): FMOD's FSB5 banks (inside .bank files and alone), Vorbis
 // (mode 15) and, since 0.9.9ao, IMA ADPCM (mode 7: at the end). For Vorbis, each sound is its Vorbis packets, each after its size
 // (u16), then zeros up to the next sound; its setup header is not there,
-// only its CRC32, which POA knows from libvorbis. Each sound is a stream of
+// only its CRC32, which POA knows from libvorbis or, since 0.9.9au, ytool
+// gives it (VorbisSetups). Each sound, or group of short ones, is a stream of
 // its own (ytool runs streams in parallel; a 361 MB bank of music in one
 // stream would take one thread for an hour): the channels and the rate go
 // in the stream's option (bits 3-10 and 11-30), the CRC32 in its resource.
@@ -949,6 +950,20 @@ const
   FSB_PCM_PIECE = 1 shl 20;
   FSB_FLAC_LEVEL = 8;
   FSB_FLAC_RATE = 44100;
+  // 0.9.9au: short Vorbis sounds that follow each other, of the same setup,
+  // channels and rate, go to POA as one: each .poa starts with an empty model
+  // and carries the setup if POA does not know it (2.1 KB), which a short
+  // sound never pays. The stream goes from the first sound to the end of the
+  // last one, with what is between them (zeros, the header of the next bank:
+  // Unity gives each sound a bank of its own). Bit 31 of its option is set,
+  // and it becomes [u32 FSB_GROUP_MARK][u32 size of the .poa][u32 sounds]
+  // [for each, u32 packets, u32 bytes after them][the .poa][those bytes]. An
+  // older ytool takes the mark as a .poa larger than the stream: an error.
+  FSB_GROUP_BIT = 31;
+  FSB_GROUP_MARK = $FFFFFFFF;
+  FSB_GROUP_SOUND = 64 * 1024; // a longer sound goes alone
+  FSB_GROUP_MAX = 192 * 1024; // ytool's threads take a stream each
+  FSB_GROUP_GAP = 4096; // between two sounds of a group
 
 // 0.9.9s: the length of a PNG, APNG or JNG (to IEND) or MNG (to MEND: an MNG
 // has an IEND in each of its images) at B, by walking its chunks: 4 bytes of
@@ -1146,8 +1161,63 @@ begin
     Result := P + Pad + R;
 end;
 
-function FsbScan(Instance: Integer; Input: PByte; Pos, SizeEx: NativeInt;
-  Add: _PrecompAdd; Funcs: PPrecompFuncs): NativeInt;
+type
+  // the sounds waiting to be one stream; Table: [u32 count], then the start
+  // (from the first one's) and the length of each
+  TFsbGroup = record
+    Start, Stop: Int64;
+    Ch, Rate, Crc: Cardinal;
+    Table: TArray<Cardinal>;
+  end;
+
+procedure FsbAdd(Instance: Integer; Position: Int64; Size: Integer;
+  Ch, Rate, Crc: Cardinal; NewSize: Integer; Add: _PrecompAdd;
+  Funcs: PPrecompFuncs);
+var
+  SI: _StrInfo1;
+begin
+  FillChar(SI, SizeOf(SI), 0);
+  SI.Position := Position;
+  SI.OldSize := Size;
+  SI.NewSize := NewSize;
+  SI.Resource := Integer(Crc);
+  SI.Option := 0;
+  SetBits(SI.Option, FSB_CODEC, 0, 3);
+  SetBits(SI.Option, Ch, 3, 8);
+  SetBits(SI.Option, Rate, 11, 20);
+  if NewSize <> Size then
+    SI.Option := SI.Option or Integer(Cardinal(1) shl FSB_GROUP_BIT);
+  SI.Status := TStreamStatus.None;
+  Funcs^.LogScan1(MediaCodecs[FSB_CODEC], SI.Position, SI.OldSize, -1);
+  Add(Instance, @SI, nil, nil);
+end;
+
+procedure FsbFlush(Instance: Integer; Input: PByte; var G: TFsbGroup;
+  Output: _PrecompOutput; Add: _PrecompAdd; Funcs: PPrecompFuncs);
+var
+  T: Integer;
+begin
+  if Length(G.Table) = 0 then
+    exit;
+  if G.Table[0] = 1 then
+    FsbAdd(Instance, G.Start, G.Stop - G.Start, G.Ch, G.Rate, G.Crc,
+      G.Stop - G.Start, Add, Funcs)
+  else
+  begin
+    // the table for Process, and the sounds: it writes over both
+    T := Length(G.Table) * SizeOf(Cardinal);
+    Output(Instance, @G.Table[0], T);
+    Output(Instance, Input + G.Start, G.Stop - G.Start);
+    FsbAdd(Instance, G.Start, G.Stop - G.Start, G.Ch, G.Rate, G.Crc,
+      T + G.Stop - G.Start, Add, Funcs);
+  end;
+  SetLength(G.Table, 0);
+end;
+
+// one bank; its length, or 0 if it is not one
+function FsbBank(Instance: Integer; Input: PByte; Pos, SizeEx: NativeInt;
+  var G: TFsbGroup; Output: _PrecompOutput; Add: _PrecompAdd;
+  Funcs: PPrecompFuncs): NativeInt;
 type
   TSnd = record
     Off: Int64;
@@ -1255,7 +1325,13 @@ begin
       Next := DS;
     Len := Next - Snd[I].Off;
     if (Len < 16) or (Len > Integer.MaxValue div 2) then
+    begin
+      FsbFlush(Instance, Input, G, Output, Add, Funcs);
       continue;
+    end;
+    if (Mode <> FSB_MODE_VORBIS) or (Len >= FSB_GROUP_SOUND) or
+      not Snd[I].HasCrc or (Data0 + Next > SizeEx) then
+      FsbFlush(Instance, Input, G, Output, Add, Funcs);
     Piece := Len;
     if Pcm then
     begin
@@ -1276,26 +1352,65 @@ begin
       not InRange(Snd[I].Rate, FSB_MODE_PCM24 + 1, $FFFFF) then
       continue;
     Next := Data0 + Snd[I].Off;
+    if (Mode = FSB_MODE_VORBIS) and (Len < FSB_GROUP_SOUND) and
+      (Next + Len <= SizeEx) then
+    begin
+      if (Length(G.Table) > 0) and ((G.Ch <> Snd[I].Ch) or
+        (G.Rate <> Snd[I].Rate) or (G.Crc <> Snd[I].Crc) or
+        (Next - G.Stop > FSB_GROUP_GAP) or
+        (Next + Len - G.Start > FSB_GROUP_MAX)) then
+        FsbFlush(Instance, Input, G, Output, Add, Funcs);
+      if Length(G.Table) = 0 then
+      begin
+        G.Start := Next;
+        G.Ch := Snd[I].Ch;
+        G.Rate := Snd[I].Rate;
+        G.Crc := Snd[I].Crc;
+        SetLength(G.Table, 1);
+        G.Table[0] := 0;
+      end;
+      Inc(G.Table[0]);
+      Insert(Cardinal(Next - G.Start), G.Table, Length(G.Table));
+      Insert(Cardinal(Len), G.Table, Length(G.Table));
+      G.Stop := Next + Len;
+      continue;
+    end;
     while Len > 0 do
     begin
       if Len < 2 * Piece then
         Piece := Len;
-      FillChar(SI, SizeOf(SI), 0);
-      SI.Position := Next;
-      SI.OldSize := Piece;
-      SI.NewSize := Piece;
-      SI.Resource := Integer(Snd[I].Crc);
-      SI.Option := 0;
-      SetBits(SI.Option, FSB_CODEC, 0, 3);
-      SetBits(SI.Option, Snd[I].Ch, 3, 8);
-      SetBits(SI.Option, Snd[I].Rate, 11, 20);
-      SI.Status := TStreamStatus.None;
-      Funcs^.LogScan1(MediaCodecs[FSB_CODEC], SI.Position, SI.OldSize, -1);
-      Add(Instance, @SI, nil, nil);
+      FsbAdd(Instance, Next, Piece, Snd[I].Ch, Snd[I].Rate, Snd[I].Crc, Piece,
+        Add, Funcs);
       Inc(Next, Piece);
       Dec(Len, Piece);
     end;
   end;
+end;
+
+// the bank at Pos and those right after it, as far as Size (the next chunk's
+// scan takes those that start there); the length of all, or 0
+function FsbScan(Instance: Integer; Input: PByte; Pos, Size, SizeEx: NativeInt;
+  Output: _PrecompOutput; Add: _PrecompAdd; Funcs: PPrecompFuncs): NativeInt;
+var
+  G: TFsbGroup;
+  P, L, Z: NativeInt;
+begin
+  SetLength(G.Table, 0);
+  P := Pos;
+  repeat
+    L := FsbBank(Instance, Input, P, SizeEx, G, Output, Add, Funcs);
+    Inc(P, L);
+    // zeros that align the next bank
+    Z := P;
+    while (L > 0) and (Z < SizeEx) and (Z - P < 64) and (Input[Z] = 0) do
+      Inc(Z);
+    if (Z + 4 <= SizeEx) and (Z < Size) and
+      (PCardinal(Input + Z)^ = FSB5_SIGN) then
+      P := Z;
+  until (L = 0) or (P >= Size) or (P - Pos > 1 shl 30) or (P + 4 > SizeEx) or
+    (PCardinal(Input + P)^ <> FSB5_SIGN);
+  FsbFlush(Instance, Input, G, Output, Add, Funcs);
+  Result := P - Pos;
 end;
 
 // the packets of one sound: their sizes, and where the zeros after them
@@ -1545,7 +1660,7 @@ begin
     end;
     if CodecEnabled[FSB_CODEC] and (PCardinal(Input + Pos)^ = FSB5_SIGN) then
     begin
-      Y := FsbScan(Instance, Input, Pos, SizeEx, Add, Funcs);
+      Y := FsbScan(Instance, Input, Pos, Size, SizeEx, Output, Add, Funcs);
       if Y > 0 then
       begin
         Inc(Pos, Y);
@@ -1749,6 +1864,137 @@ begin
   end;
 end;
 
+// 0.9.9au: a group of short sounds (FSB_GROUP_BIT) to NewInput, where its
+// table is; the size of what it becomes, or 0
+function FsbGroupProcess(OldInput, NewInput: PByte; OldSize: Integer;
+  Ch, Rate, Crc: Cardinal; Setup: PByte; SetupSize: Cardinal): Integer;
+var
+  T, Sizes, Part: TArray<Cardinal>;
+  Packets, One, Gaps: TBytes;
+  N, I, Start, Stop, NSizes: Integer;
+  NPk, NGap, TailAt, Head: NativeInt;
+  P: PByte;
+  POut: Pointer;
+  PSize: NativeUInt;
+begin
+  Result := 0;
+  N := PInteger(NewInput)^;
+  if (N < 2) or (N > FSB_GROUP_MAX div 16) then
+    exit;
+  SetLength(T, 2 * N);
+  Move((NewInput + 4)^, T[0], 8 * N);
+  SetLength(Packets, OldSize);
+  SetLength(Gaps, OldSize);
+  SetLength(Sizes, OldSize div 2);
+  NPk := 0;
+  NGap := 0;
+  NSizes := 0;
+  for I := 0 to N - 1 do
+  begin
+    Start := T[2 * I];
+    Stop := OldSize;
+    if I + 1 < N then
+      Stop := T[2 * I + 2];
+    if (Start < 0) or (Stop > OldSize) or (Integer(T[2 * I + 1]) < 16) or
+      (Int64(Start) + T[2 * I + 1] > Stop) or
+      not FsbPackets(OldInput + Start, T[2 * I + 1], Part, One, TailAt) then
+      exit;
+    Move(Part[0], Sizes[NSizes], Length(Part) * 4);
+    Inc(NSizes, Length(Part));
+    Move(One[0], Packets[NPk], Length(One));
+    Inc(NPk, Length(One));
+    Inc(Start, TailAt);
+    Move((OldInput + Start)^, Gaps[NGap], Stop - Start);
+    Inc(NGap, Stop - Start);
+    T[2 * I] := Length(Part);
+    T[2 * I + 1] := Stop - Start;
+  end;
+  POut := nil;
+  PSize := 0;
+  if poa_vorbis_compress(Ch, Rate, Crc, Setup, SetupSize, 0, 0, @Packets[0],
+    @Sizes[0], NSizes, @POut, @PSize, 1) <> POA_OK then
+    exit;
+  try
+    Head := 12 + 8 * N;
+    if Head + Int64(PSize) + NGap >= OldSize then
+      exit;
+    P := NewInput;
+    PCardinal(P)^ := FSB_GROUP_MARK;
+    PCardinal(P + 4)^ := PSize;
+    PCardinal(P + 8)^ := N;
+    Move(T[0], (P + 12)^, 8 * N);
+    Move(POut^, (P + Head)^, PSize);
+    Move(Gaps[0], (P + Head + NativeInt(PSize))^, NGap);
+    Result := Head + NativeInt(PSize) + NGap;
+  finally
+    poa_free(POut);
+  end;
+end;
+
+// the group back into Output (Size bytes); nothing in Input is trusted
+function FsbGroupRestore(Input: PByte; InSize: Integer; Output: PByte;
+  Size: Integer): Boolean;
+var
+  N, I, K, C: Cardinal;
+  Head, Gap, O: Int64;
+  PoaLen: Cardinal;
+  Pk, Src: PByte;
+  PkSize, PkCount: NativeUInt;
+  PkSizes, L: PCardinal;
+begin
+  Result := False;
+  if InSize < 12 then
+    exit;
+  PoaLen := PCardinal(Input + 4)^;
+  N := PCardinal(Input + 8)^;
+  Head := 12 + 8 * Int64(N);
+  Gap := Head + PoaLen;
+  if (PCardinal(Input)^ <> FSB_GROUP_MARK) or (N = 0) or (Gap > InSize) then
+    exit;
+  Pk := nil;
+  PkSizes := nil;
+  if not LibRestored('POA', poa_vorbis_decompress(Input + Head, PoaLen, @Pk,
+    @PkSize, @PkSizes, @PkCount, Size, 1)) then
+    exit;
+  try
+    // all that is written is known to fit before anything is
+    O := Int64(PkSize) + 2 * Int64(PkCount) + InSize - Gap;
+    if O <> Size then
+      exit;
+    O := 0;
+    Src := Pk;
+    L := PkSizes;
+    for I := 0 to N - 1 do
+    begin
+      C := PCardinal(Input + 12 + 8 * NativeInt(I))^;
+      if C > PkCount then
+        exit;
+      Dec(PkCount, C);
+      for K := 1 to C do
+      begin
+        if (L^ = 0) or (L^ > $FFFF) or (L^ > PkSize) then
+          exit;
+        PWord(Output + O)^ := L^;
+        Move(Src^, (Output + O + 2)^, L^);
+        Inc(Src, L^);
+        Dec(PkSize, L^);
+        Inc(O, 2 + L^);
+        Inc(L);
+      end;
+      C := PCardinal(Input + 16 + 8 * NativeInt(I))^;
+      if C > InSize - Gap then
+        exit;
+      Move((Input + Gap)^, (Output + O)^, C);
+      Inc(Gap, C);
+      Inc(O, C);
+    end;
+    Result := O = Size;
+  finally
+    poa_free(Pk);
+    poa_free(PkSizes);
+  end;
+end;
+
 function MediaProcess(Instance, Depth: Integer; OldInput, NewInput: Pointer;
   StreamInfo: PStrInfo2; Output: _PrecompOutput; Funcs: PPrecompFuncs): Boolean;
 var
@@ -1762,6 +2008,8 @@ var
   PjaOut: Pointer;
   PjaSize: NativeUInt;
   PoaT, PoaRes: Integer;
+  Setup: PByte;
+  SetupSize: Cardinal;
   FSizes: TArray<Cardinal>;
   FPackets: TBytes;
   TailAt: NativeInt;
@@ -1901,6 +2149,22 @@ begin
             poa_free(PjaOut);
           end;
       end
+      else if StreamInfo^.Option < 0 then // FSB_GROUP_BIT
+      begin
+        if POADLL.Bind then
+        begin
+          FindVorbisSetup(Cardinal(StreamInfo^.Resource), Setup, SetupSize);
+          Y := FsbGroupProcess(OldInput, NewInput, StreamInfo^.OldSize,
+            GetBits(StreamInfo^.Option, 3, 8),
+            GetBits(StreamInfo^.Option, 11, 20),
+            Cardinal(StreamInfo^.Resource), Setup, SetupSize);
+          if Y > 0 then
+          begin
+            StreamInfo^.NewSize := Y;
+            Result := True;
+          end;
+        end;
+      end
       else if POADLL.Bind and
         FsbPackets(OldInput, StreamInfo^.OldSize, FSizes, FPackets, TailAt) then
       begin
@@ -1914,10 +2178,12 @@ begin
         PoaT := 1;
         if Assigned(SpareThread) and SpareThread() then
           PoaT := 2;
+        // one it knows gives the same .poa this way
+        FindVorbisSetup(Cardinal(StreamInfo^.Resource), Setup, SetupSize);
         try
           PoaRes := poa_vorbis_compress(GetBits(StreamInfo^.Option, 3, 8),
           GetBits(StreamInfo^.Option, 11, 20), Cardinal(StreamInfo^.Resource),
-          nil, 0, 0, 0, @FPackets[0], @FSizes[0], Length(FSizes), @PjaOut,
+          Setup, SetupSize, 0, 0, @FPackets[0], @FSizes[0], Length(FSizes), @PjaOut,
           @PjaSize, PoaT);
         finally
           if PoaT > 1 then
@@ -2143,6 +2409,22 @@ begin
               poa_free(PjaOut);
             end;
           Res := PjaSize;
+          Funcs^.LogRestore(MediaCodecs[X], PChar(Params), StreamInfo.NewSize,
+            Res, -1, Result);
+          exit;
+        end;
+        if StreamInfo.Option < 0 then // FSB_GROUP_BIT
+        begin
+          if not POADLL.Bind or (StreamInfo.OldSize <= 0) then
+            exit;
+          Buffer := Funcs^.Allocator(Instance, StreamInfo.OldSize);
+          Result := FsbGroupRestore(Input, StreamInfo.NewSize, Buffer,
+            StreamInfo.OldSize);
+          if Result then
+          begin
+            Res := StreamInfo.OldSize;
+            Output(Instance, Buffer, Res);
+          end;
           Funcs^.LogRestore(MediaCodecs[X], PChar(Params), StreamInfo.NewSize,
             Res, -1, Result);
           exit;

@@ -218,6 +218,7 @@ CODEC_EXPECT="
 82_ogg_files.bin|-mpoa|6
 83_fsb_ima.bin|-mfsb|2
 84_fsb_pcm.bin|-mfsb|8
+89_fsb_short.bin|-mfsb|5
 "
 # (61_png_min.bin, 1.8 KB, PPA leaves as it is: no smaller)
 [ -f libppa.so ] && CODEC_EXPECT="${CODEC_EXPECT}62_png_photo.bin|-mppa|1
