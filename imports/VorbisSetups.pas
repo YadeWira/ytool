@@ -50,8 +50,7 @@ begin
   Result := False;
   Setup := nil;
   Size := 0;
-  if not Tried then
-    Load;
+  Load;
   if Length(Raw) = 0 then
     exit;
   P := @Raw[0];

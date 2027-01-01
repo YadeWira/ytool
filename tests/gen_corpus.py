@@ -407,14 +407,14 @@ def make_fsb():
     return b'RIFF\0\0\0\0FEV FMT ' + rng_bytes(100, SEED) + fsb + rng_bytes(77, SEED + 1)
 
 
-def make_fsb_short():
+def make_fsb_short(many=False):
     """Short Vorbis sounds for -mfsb (0.9.9au), each in an FSB5 bank of its
     own as Unity's .resource files have them, of a setup header that POA does
     not know by its CRC32 (issue #7). Made up packets: a few of random bytes,
     repeated. They end in every way a sound can: no zeros after it, one byte,
     a bank moved by 16 zeros; then a PCM bank between two groups, another
     CRC32 which nobody knows, a sound too long for a group, and a bank with
-    several sounds."""
+    several sounds. many: one bank of 120, longer than a chunk of 64 KB."""
     import random
     r = random.Random(SEED ^ 0x7E57)
 
@@ -442,6 +442,8 @@ def make_fsb_short():
         return (b'FSB5' + struct.pack('<6I', 1, len(sounds), len(shdr), 0, len(data), mode) +
                 b'\0' * 32 + shdr + data)
 
+    if many:
+        return bank([packets(3000, k % 30) for k in range(120)])
     wave = b''.join(struct.pack('<h', int(9000 * ((k % 50) / 25.0 - 1))) for k in range(8192))
     return (rng_bytes(50, SEED ^ 0xA0) +
             b''.join(bank([packets(4000 + 900 * k, pad)]) for k, pad in enumerate((0, 1, 2, 31, 17, 0))) +
@@ -921,6 +923,7 @@ def main():
     write(d, '83_fsb_ima.bin', make_fsb_ima())
     write(d, '84_fsb_pcm.bin', make_fsb_pcm())
     write(d, '89_fsb_short.bin', make_fsb_short())
+    write(d, '90_fsb_many.bin', make_fsb_short(True))
 
     og = make_ogg_files()
     if og is not None:

@@ -2462,6 +2462,24 @@ PY
   else echo "-- *** 0.9.9au: comportamiento equivocado *** --"; fail=$((fail+1)); fi
 fi
 
+# 0.9.9au fsb: los sonidos cortos de un banco que sigue después del final del
+# trozo van sueltos: la tabla de un grupo no llegaba al trozo siguiente, y
+# quedaban sin comprimir (issue #7)
+if [ -f libpoa.so ] && [ -f "$CORPUS/90_fsb_many.bin" ] && [ -f "$CORPUS/10_random_2m.bin" ]; then
+  FT=$(mktemp -d); fsbad=""
+  # el trozo es de 4 MB: el banco (375 KB) empieza 224 KB antes de su final
+  { cat "$CORPUS/10_random_2m.bin" "$CORPUS/10_random_2m.bin" | head -c 3970000
+    cat "$CORPUS/90_fsb_many.bin" "$CORPUS/10_random_2m.bin"; } > "$FT/i"
+  for fst in 1 3; do
+    "$XTOOL" precomp -mfsb -c1mb -t$fst "$FT/i" "$FT/y" >"$FT/l" 2>&1 &&
+      "$XTOOL" decode -t2 "$FT/y" "$FT/o" >>"$FT/l" 2>&1 && cmp -s "$FT/i" "$FT/o" &&
+      [ $(($(stat -c %s "$FT/i") - $(stat -c %s "$FT/y"))) -gt 180000 ] || fsbad="$fsbad -t$fst"
+  done
+  if [ -z "$fsbad" ]; then echo "-- fsb: sonidos cortos después del final de un trozo: ok --"; pass=$((pass+1))
+  else echo "-- *** fsb: sonidos cortos después del final de un trozo: FAIL con$fsbad *** --"; fail=$((fail+1)); fi
+  rm -rf "$FT"
+fi
+
 # 0.9.9au project: LICENSES.txt con el texto de cada componente (los paquetes
 # salian sin LICENSE ni los de WavPack, mORMot o la fuente de la ventana), un
 # componente nuevo sin texto detiene los paquetes, y el README, la suite y los

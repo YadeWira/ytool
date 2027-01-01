@@ -1171,8 +1171,8 @@ type
   end;
 
 procedure FsbAdd(Instance: Integer; Position: Int64; Size: Integer;
-  Ch, Rate, Crc: Cardinal; NewSize: Integer; Add: _PrecompAdd;
-  Funcs: PPrecompFuncs);
+  Ch, Rate, Crc: Cardinal; Group: Boolean; NewSize: Integer;
+  Add: _PrecompAdd; Funcs: PPrecompFuncs);
 var
   SI: _StrInfo1;
 begin
@@ -1185,14 +1185,15 @@ begin
   SetBits(SI.Option, FSB_CODEC, 0, 3);
   SetBits(SI.Option, Ch, 3, 8);
   SetBits(SI.Option, Rate, 11, 20);
-  if NewSize <> Size then
+  if Group then
     SI.Option := SI.Option or Integer(Cardinal(1) shl FSB_GROUP_BIT);
   SI.Status := TStreamStatus.None;
   Funcs^.LogScan1(MediaCodecs[FSB_CODEC], SI.Position, SI.OldSize, -1);
   Add(Instance, @SI, nil, nil);
 end;
 
-procedure FsbFlush(Instance: Integer; Input: PByte; var G: TFsbGroup;
+procedure FsbFlush(Instance: Integer; Input: PByte; Size: NativeInt;
+  var G: TFsbGroup;
   Output: _PrecompOutput; Add: _PrecompAdd; Funcs: PPrecompFuncs);
 var
   T: Integer;
@@ -1201,6 +1202,11 @@ begin
     exit;
   if G.Table[0] = 1 then
     FsbAdd(Instance, G.Start, G.Stop - G.Start, G.Ch, G.Rate, G.Crc,
+      False, G.Stop - G.Start, Add, Funcs)
+  else if G.Start >= Size then
+    // it waits for the next chunk, and what is output now would not: Scan2
+    // finds the sounds again (they are all of one bank)
+    FsbAdd(Instance, G.Start, G.Stop - G.Start, G.Ch, G.Rate, G.Crc, True,
       G.Stop - G.Start, Add, Funcs)
   else
   begin
@@ -1209,13 +1215,13 @@ begin
     Output(Instance, @G.Table[0], T);
     Output(Instance, Input + G.Start, G.Stop - G.Start);
     FsbAdd(Instance, G.Start, G.Stop - G.Start, G.Ch, G.Rate, G.Crc,
-      T + G.Stop - G.Start, Add, Funcs);
+      True, T + G.Stop - G.Start, Add, Funcs);
   end;
   SetLength(G.Table, 0);
 end;
 
 // one bank; its length, or 0 if it is not one
-function FsbBank(Instance: Integer; Input: PByte; Pos, SizeEx: NativeInt;
+function FsbBank(Instance: Integer; Input: PByte; Pos, Size, SizeEx: NativeInt;
   var G: TFsbGroup; Output: _PrecompOutput; Add: _PrecompAdd;
   Funcs: PPrecompFuncs): NativeInt;
 type
@@ -1326,12 +1332,12 @@ begin
     Len := Next - Snd[I].Off;
     if (Len < 16) or (Len > Integer.MaxValue div 2) then
     begin
-      FsbFlush(Instance, Input, G, Output, Add, Funcs);
+      FsbFlush(Instance, Input, Size, G, Output, Add, Funcs);
       continue;
     end;
     if (Mode <> FSB_MODE_VORBIS) or (Len >= FSB_GROUP_SOUND) or
       not Snd[I].HasCrc or (Data0 + Next > SizeEx) then
-      FsbFlush(Instance, Input, G, Output, Add, Funcs);
+      FsbFlush(Instance, Input, Size, G, Output, Add, Funcs);
     Piece := Len;
     if Pcm then
     begin
@@ -1358,8 +1364,9 @@ begin
       if (Length(G.Table) > 0) and ((G.Ch <> Snd[I].Ch) or
         (G.Rate <> Snd[I].Rate) or (G.Crc <> Snd[I].Crc) or
         (Next - G.Stop > FSB_GROUP_GAP) or
+        ((G.Start < Size) <> (Next < Size)) or
         (Next + Len - G.Start > FSB_GROUP_MAX)) then
-        FsbFlush(Instance, Input, G, Output, Add, Funcs);
+        FsbFlush(Instance, Input, Size, G, Output, Add, Funcs);
       if Length(G.Table) = 0 then
       begin
         G.Start := Next;
@@ -1379,8 +1386,8 @@ begin
     begin
       if Len < 2 * Piece then
         Piece := Len;
-      FsbAdd(Instance, Next, Piece, Snd[I].Ch, Snd[I].Rate, Snd[I].Crc, Piece,
-        Add, Funcs);
+      FsbAdd(Instance, Next, Piece, Snd[I].Ch, Snd[I].Rate, Snd[I].Crc,
+        False, Piece, Add, Funcs);
       Inc(Next, Piece);
       Dec(Len, Piece);
     end;
@@ -1388,17 +1395,17 @@ begin
 end;
 
 // the bank at Pos and those right after it, as far as Size (the next chunk's
-// scan takes those that start there); the length of all, or 0
+// scan takes those that start there); the length of all within Size, or 0
 function FsbScan(Instance: Integer; Input: PByte; Pos, Size, SizeEx: NativeInt;
   Output: _PrecompOutput; Add: _PrecompAdd; Funcs: PPrecompFuncs): NativeInt;
 var
   G: TFsbGroup;
-  P, L, Z: NativeInt;
+  P, L, Z: Int64;
 begin
   SetLength(G.Table, 0);
   P := Pos;
   repeat
-    L := FsbBank(Instance, Input, P, SizeEx, G, Output, Add, Funcs);
+    L := FsbBank(Instance, Input, P, Size, SizeEx, G, Output, Add, Funcs);
     Inc(P, L);
     // zeros that align the next bank
     Z := P;
@@ -1409,8 +1416,8 @@ begin
       P := Z;
   until (L = 0) or (P >= Size) or (P - Pos > 1 shl 30) or (P + 4 > SizeEx) or
     (PCardinal(Input + P)^ <> FSB5_SIGN);
-  FsbFlush(Instance, Input, G, Output, Add, Funcs);
-  Result := P - Pos;
+  FsbFlush(Instance, Input, Size, G, Output, Add, Funcs);
+  Result := Min(P, Int64(Size)) - Pos;
 end;
 
 // the packets of one sound: their sizes, and where the zeros after them
@@ -1441,6 +1448,43 @@ begin
   SetLength(Packets, N);
   TailAt := P;
   Result := Length(Sizes) > 0;
+end;
+
+// the table of a group that FsbFlush left for the next chunk: sounds of one
+// bank, each from a multiple of 32, packets and then zeros. What is between
+// two sounds tells where they are, except one zero that may be the low byte
+// of a packet's size: a size over 2048 is taken for that zero. Were it wrong,
+// POA does not take the packets and the sounds stay as they are.
+function FsbFindTable(Input: PByte; Size: Integer): TArray<Cardinal>;
+var
+  P, Start: Integer;
+  L: Cardinal;
+begin
+  SetLength(Result, 1);
+  Result[0] := 0;
+  P := 0;
+  while P < Size do
+  begin
+    Start := P;
+    while P + 2 <= Size do
+    begin
+      L := PWord(Input + P)^;
+      if (L = 0) or ((P and 31 = 31) and (L and $FF = 0) and (L > 2048)) then
+        break;
+      if P + 2 + Int64(L) > Size then
+        exit(nil);
+      Inc(P, 2 + L);
+    end;
+    while (P < Size) and (Input[P] = 0) do
+      Inc(P);
+    if P < Size then
+      P := P and not 31;
+    if P <= Start then
+      exit(nil);
+    Inc(Result[0]);
+    Insert(Cardinal(Start), Result, Length(Result));
+    Insert(Cardinal(P - Start), Result, Length(Result));
+  end;
 end;
 
 function BrunsliWriter(cd: Pointer; data: Pointer; Size: NativeUInt)
@@ -1799,6 +1843,7 @@ var
   wave_hdr: TWAVE_hdr;
   data_size, hdr_size: Cardinal;
   progressive: Boolean;
+  Table: TArray<Cardinal>;
 begin
   Result := False;
   X := GetBits(StreamInfo^.Option, 0, 3);
@@ -1836,8 +1881,16 @@ begin
           Y := 0;
       end;
     FSB_CODEC:
-      // a sound past FsbScan's chunk: as it is (Process reads it)
-      data_size := Y;
+      begin
+        // a sound past FsbScan's chunk: as it is (Process reads it)
+        data_size := Y;
+        if StreamInfo^.Option < 0 then // FSB_GROUP_BIT: its table before it
+        begin
+          Table := FsbFindTable(Input, Y);
+          if Length(Table) > 0 then
+            Output(Instance, @Table[0], Length(Table) * SizeOf(Cardinal));
+        end;
+      end;
   else
     Y := 0;
   end;
@@ -1857,6 +1910,7 @@ begin
     end
     else
       Output(Instance, Input, Z);
+    Inc(Z, Length(Table) * SizeOf(Cardinal));
     StreamInfo^.NewSize := Z;
     Funcs^.LogScan2(MediaCodecs[GetBits(StreamInfo^.Option, 0, 3)],
       StreamInfo^.OldSize, -1);
@@ -1866,7 +1920,7 @@ end;
 
 // 0.9.9au: a group of short sounds (FSB_GROUP_BIT) to NewInput, where its
 // table is; the size of what it becomes, or 0
-function FsbGroupProcess(OldInput, NewInput: PByte; OldSize: Integer;
+function FsbGroupProcess(OldInput, NewInput: PByte; OldSize, NewSize: Integer;
   Ch, Rate, Crc: Cardinal; Setup: PByte; SetupSize: Cardinal): Integer;
 var
   T, Sizes, Part: TArray<Cardinal>;
@@ -1879,7 +1933,10 @@ var
 begin
   Result := 0;
   N := PInteger(NewInput)^;
-  if (N < 2) or (N > FSB_GROUP_MAX div 16) then
+  // the table, and nothing else, is before the sounds (a walk may find one
+  // sound where the bank says two: nothing between them)
+  if (N < 1) or (N > FSB_GROUP_MAX div 16) or
+    (NewSize <> 4 + 8 * Int64(N) + OldSize) then
     exit;
   SetLength(T, 2 * N);
   Move((NewInput + 4)^, T[0], 8 * N);
@@ -2155,6 +2212,7 @@ begin
         begin
           FindVorbisSetup(Cardinal(StreamInfo^.Resource), Setup, SetupSize);
           Y := FsbGroupProcess(OldInput, NewInput, StreamInfo^.OldSize,
+            StreamInfo^.NewSize,
             GetBits(StreamInfo^.Option, 3, 8),
             GetBits(StreamInfo^.Option, 11, 20),
             Cardinal(StreamInfo^.Resource), Setup, SetupSize);
