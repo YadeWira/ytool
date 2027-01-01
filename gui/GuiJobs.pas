@@ -610,10 +610,14 @@ var
     if N = 0 then Result := P else Result := PartName(P, N);
   end;
 
-  // what cannot be undone is said too, with where it is
+  // what cannot be undone is said too, with where it is. Never over another
+  // one that could not be undone either
   procedure Undo(const A, B: string);
   begin
-    E := MoveOver(A, B);
+    if There(B) then
+      E := B + ': ' + SysErrorMessage({$IFDEF UNIX}ESysEEXIST{$ELSE}183{$ENDIF})
+    else
+      E := MoveOver(A, B);
     if E <> '' then
       Result := Result + '; ' + E + ' (' + A + ')';
   end;
