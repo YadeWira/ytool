@@ -1,0 +1,41 @@
+# What ytool's packages carry, and the text of each one's license.
+# contrib/collect-licenses.py makes LICENSES.txt from this table and stops if a
+# row of THIRD_PARTY.md is not here, or a text is missing. One line each:
+#
+#   name | where it goes | license | texts | where the texts come from | check
+#
+# name: as the row of THIRD_PARTY.md begins, up to " (" or its version number.
+# texts: files of the repository, separated by commas. "NONE": there is no license.
+#   "@x.txt": a file of its own, next to LICENSES.txt (the released libraries).
+# check: for each text, the file it was copied from in contrib/.csrc, what the
+#   build scripts download; if it is there and differs, the copy is old. "-": none.
+ytool | every program | MIT | LICENSE | this repository | -
+lz4 | ytool | BSD 2-Clause | contrib/licenses/lz4.txt, contrib/licenses/lz4-1.7.5.txt | lib/LICENSE of github.com/lz4/lz4: 1.10.0, 1.11.1 and 1.12.0 (the same), and 1.7.5 | lz4/lib/LICENSE, lz4-175/lib/LICENSE
+lz4.pas | ytool | BSD 2-Clause | contrib/licenses/lz4-pascal.txt | the header of sources/lz4.pas | -
+Zstandard | ytool | BSD 3-Clause | contrib/licenses/zstd-1.6.0.txt, contrib/licenses/zstd-1.5.2.txt | LICENSE of github.com/facebook/zstd, 1.6.0 and 1.5.2 | zstd-lib/LICENSE, zstd/LICENSE
+xxHash | ytool | BSD 2-Clause | contrib/licenses/xxhash.txt | LICENSE of github.com/Cyan4973/xxHash 0.8.4 | xxhash/LICENSE
+LZMA SDK | ytool | public domain | contrib/licenses/lzma-sdk.txt | DOC/lzma-sdk.txt of the SDK 26.07, its section LICENSE | -
+mORMot | ytool | MPL 1.1 (of its three: MPL 1.1, GPL 2.0+, LGPL 2.1+) | contrib/licenses/mormot-NOTICE.txt, contrib/licenses/MPL-1.1.txt | the headers of contrib/mORMot/SynCrypto.pas; the MPL from Debian's common-licenses | -
+LZ4Delphi, ZSTD4Delphi, XXHASH4Delphi, LIBC | ytool | none declared | NONE | github.com/YWtheGod: no license in its repositories nor in the files | -
+ParseExpression | ytool | "Freeware with source" | contrib/ParseExpression/readme.txt | its readme.txt, the only statement there is | -
+zlib | ytool | zlib | contrib/licenses/zlib.txt | LICENSE of github.com/madler/zlib 1.4 | zlib/LICENSE
+libdeflate | ytool | MIT | contrib/licenses/libdeflate.txt | COPYING of github.com/ebiggers/libdeflate 1.27 | libdeflate/COPYING
+lzlib | ytool | BSD 2-Clause | contrib/licenses/lzlib.txt | COPYING of lzlib 1.16 | lzlib-1.16/COPYING
+fast-lzma2 | ytool | BSD 3-Clause | contrib/licenses/fast-lzma2.txt | fast-lzma2/LICENSE of github.com/YadeWira/ultra-fast-lzma2 | ultra-fast-lzma2/fast-lzma2/LICENSE
+libFLAC | ytool; libFLAC next to it in the -plugins packages | BSD 3-Clause | contrib/licenses/flac.txt | COPYING.Xiph of github.com/xiph/flac | flac/COPYING.Xiph
+WavPack | ytool; its library next to it in the -plugins packages | BSD 3-Clause | contrib/licenses/wavpack.txt | COPYING of github.com/dbry/WavPack | wavpack/COPYING
+PJA | ytool; its library next to it in the -plugins packages | MIT; its NOTICE has the terms of what it follows | contrib/licenses/pja-LICENSE.txt, contrib/licenses/pja-NOTICE.txt | LICENSE and NOTICE of github.com/YadeWira/PJA 0.9.27 | pja-src/LICENSE, pja-src/NOTICE
+OSREP | ytool | MIT | contrib/osrep/LICENSE | the unit's own LICENSE | -
+plzo | ytool | MIT | contrib/plzo/LICENSE | the units' own LICENSE | -
+preflate | ytool, compressed; its library in the -plugins packages | Apache 2.0 | contrib/licenses/preflate.txt | LICENSE of github.com/deus-libri/preflate; ytool's changes to it: contrib/patch_preflate.py | preflate/LICENSE
+brunsli | ytool, compressed; its library in the -plugins packages | MIT | contrib/licenses/brunsli.txt | LICENSE of github.com/google/brunsli | brunsli/LICENSE
+Brotli | inside the brunsli library | MIT | contrib/licenses/brotli.txt | LICENSE of github.com/google/brotli, at the commit brunsli asks for (4508218) | brunsli/out/_deps/brotli-src/LICENSE
+zpaq-std | ytool, compressed; its library in the -plugins packages | MIT; its codecs: MIT, BSD, ISC, Apache 2.0, public domain, and LGPL 3.0 (bzip3) in the -plugins packages only | @zpaqstd-LICENSE.txt, @zpaqstd-THIRD-PARTY-LICENSES.txt | the release of github.com/YadeWira/zpaq-std | -
+POA | ytool, compressed; its library in the -plugins packages | MIT; BSD, MIT and Apache 2.0 for what it carries | @poa-LICENSES.txt | the release of github.com/YadeWira/POA | -
+PPA | ytool, compressed; its library in the -plugins packages | MIT; MIT and Apache 2.0 for what it carries | @ppa-LICENSES.txt | the release of github.com/YadeWira/PPA | -
+PMPA | ytool, compressed; its library in the -plugins packages | MIT; MIT, zlib and Apache 2.0 for what it carries | @pmpa-LICENSES.txt | the release of github.com/YadeWira/PMPA | -
+Free Pascal run-time library | every program | LGPL 2.1 with an exception for linking | contrib/licenses/fpc-COPYING.FPC.txt, contrib/licenses/LGPL-2.1.txt | rtl/COPYING.FPC and rtl/COPYING.txt of FPC 3.2.2 (COPYING.FPC is the same in 3.2.4) | -
+mingw-w64 runtime | Windows only: ytool.exe and the DLLs | ZPL 2.1, public domain and others, as it says | contrib/licenses/mingw-w64-runtime.txt | COPYING.MinGW-w64-runtime.txt of mingw-w64 12.0.0 | -
+GCC run-time libraries | Windows only: libgcc in ytool.exe and the DLLs, libstdc++ in the preflate and brunsli libraries | GPL 3 with the GCC Runtime Library Exception, which allows this | contrib/licenses/GCC-COPYING.RUNTIME.txt | COPYING.RUNTIME of GCC 14.2.0 | -
+Lazarus LCL and LazUtils | ytool-gui | LGPL 2.0 with an exception for linking | contrib/licenses/lazarus-COPYING.modifiedLGPL.txt, contrib/licenses/LGPL-2.0.txt | COPYING.modifiedLGPL.txt and COPYING.LGPL.txt of Lazarus 4.0 | -
+Ubuntu Mono | ytool-gui | Ubuntu Font Licence 1.0 | gui/fonts/UFL.txt | github.com/google/fonts, ufl/ubuntumono | -

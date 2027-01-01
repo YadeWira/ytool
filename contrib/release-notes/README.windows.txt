@@ -8,17 +8,20 @@ ytool.exe            el programa (precomp, decode, extract, erase, execute, find
                      1.10.0 y 1.7.5 (-mlz4*, -munity), libdeflate 1.27 (-mlibdeflate),
                      lzlib 1.16 (-mlzip), zstd 1.6.0
                      (-mzstd), fast-lzma2 1.2.1 (compresion final, -l#), FLAC (-mflac),
-                     WavPack (-mwavpack), PJA 0.9.26 (JPEG, JPEG-LS, JPEG 2000: -mpja),
+                     WavPack (-mwavpack), PJA 0.9.27 (JPEG, JPEG-LS, JPEG 2000: -mpja),
                      y las DLL de preflate (-mpreflate, -mpng), brunsli (-mbrunsli),
-                     zpaq-std 2.28.0 sin bzip3 (compresion final -zsp), POA 0.8.2
+                     zpaq-std 2.28.0 sin bzip3 (compresion final -zsp), POA 0.8.3
                      (-mfsb: bancos de sonido de FMOD con Vorbis, ADPCM o PCM;
                      -mpoa: archivos .flac y Ogg), PPA 0.9.5
-                     (-mppa: PNG, APNG, MNG y JNG) y PMPA 0.9.5 (-mpmpa: MP3, MP2
+                     (-mppa: PNG, APNG, MNG y JNG) y PMPA 0.9.6 (-mpmpa: MP3, MP2
                      y MP1), comprimidas:
                      al usarlas las escribe en un temporal que borra al salir
 ytool-gui.exe        una ventana para ytool: empaquetar, desempaquetar, analizar y las
                      herramientas; en inglés, español, portugués o ruso
 zpaqstd-*.txt        las licencias de zpaq-std, que va dentro de ytool.exe
+LICENSE              la licencia de ytool (MIT)
+THIRD_PARTY.md       lo que lleva de otros, con su autor y su licencia
+LICENSES.txt         los textos de esas licencias
 poa-LICENSES.txt     las licencias de POA, que va dentro de ytool.exe
 ppa-LICENSES.txt     las licencias de PPA, que va dentro de ytool.exe
 pmpa-LICENSES.txt    las licencias de PMPA, que va dentro de ytool.exe
