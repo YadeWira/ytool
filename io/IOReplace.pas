@@ -39,8 +39,9 @@ begin
   WriteLine('  the file with the same name in the new folder (up to the shorter of the');
   WriteLine('  two). Work on a copy. With map, decode puts the old ones back:');
   WriteLine('  ytool decode map old original. A map that is there is added to, if it');
-  WriteLine('  is of this same original. Files under 256 bytes are not looked for, nor');
-  WriteLine('  is anything in an original under 64 KB.');
+  WriteLine('  is of this same original: several patches can go to one map, but after an');
+  WriteLine('  update give another name (replace can only warn). Files under 256 bytes');
+  WriteLine('  are not looked for, nor is anything in an original under 64 KB.');
   HelpSection('Examples');
   WriteLine('  ytool replace old new game.pak game.map');
   HelpSection('Options');

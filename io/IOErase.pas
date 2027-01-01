@@ -38,8 +38,10 @@ begin
   WriteLine('  work on a copy. The size does not change. With map, decode puts the');
   WriteLine('  streams back: ytool decode map streams original. Keep streams and map');
   WriteLine('  until then. A map that is there is added to, if it is of this same');
-  WriteLine('  original. Files under 256 bytes are not looked for, nor is anything in');
-  WriteLine('  an original under 64 KB.');
+  WriteLine('  original: after an update, give another name. If replace wrote to that');
+  WriteLine('  map before, streams has to have its old files too, or give another name.');
+  WriteLine('  Files under 256 bytes are not looked for, nor is anything in an original');
+  WriteLine('  under 64 KB.');
   HelpSection('Examples');
   WriteLine('  ytool erase streams game.pak game.map');
   WriteLine('  ytool decode game.map streams game.pak');

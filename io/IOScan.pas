@@ -444,6 +444,7 @@ var
   Index: TDictionary<String, Integer>;      // of each name in Scanner
   Places, Moved: TDictionary<String, Boolean>;
   I, J, K, Unknown: Integer;
+  NoFile: Boolean;      // why the last one does not fit: there is no telling
   FStream: TFileStream;
 
   function Place(const E: TEntryStruct1): String;
@@ -474,8 +475,10 @@ var
     N, X: Integer;
     Same, Over: Boolean;
     Listed, NewFile: String;
+    Size: Int64;
     State: TPlaceState;
   begin
+    NoFile := False;
     Same := False;
     Over := False;
     N := FirstAfter(E.Position);
@@ -513,10 +516,26 @@ var
       Result := (State = psFile) and (Cmd <> 'replace')
     else
     begin
-      Result := (State <> psOther) or ((Listed = '') and
-        (E.Position <= FStream.Size - E.Size));
+      // Something else there, and the file nowhere else: an earlier replace
+      // wrote it, or it is another version; the files do not tell which.
+      Result := (State <> psOther) or (E.Position <= FStream.Size - E.Size);
       if (State = psOther) and Result then
-        Inc(Unknown);
+      begin
+        // erase does not go on without the file that decode would need: an
+        // update that dropped it would be spoiled, and a new map costs nothing
+        if Cmd = 'erase' then
+        begin
+          Size := -1;
+          if Listed <> '' then
+            Size := FileSize(Listed);
+          NoFile := (Size <> E.Size) and not ((Size > E.Size) and
+            IsDoubtful(E));
+          Result := not NoFile;
+        end;
+        // (find of one folder and then another on one map is no news)
+        if (Cmd <> 'find') or (Listed <> '') then
+          Inc(Unknown);
+      end;
     end;
   end;
 
@@ -529,16 +548,24 @@ var
         // find changes nothing, and extract takes the last one of a name
         if Cmd = 'find' then
         begin
-          WriteLine(Format('warning: the map %s is of another version of %s ' +
-            'too (%s at %d): do not use it to decode', [Path, Map[I].Name,
+          WriteLine(Format('warning: the map %s does not fit %s as it is now ' +
+            '(%s at %d): it is of another version too, or was changed since: ' +
+            'do not use it to decode', [Path, Map[I].Name,
             F.Entries[N].Filename, F.Entries[N].Position]));
           exit;
         end
+        else if NoFile then
+          raise Exception.CreateFmt('%s: the map %s lists %s (%d bytes) at %d ' +
+            'of %s, and it is not in the folder given, so there is no telling ' +
+            'if the map fits: give another name for the map, or the folder ' +
+            'with all its files. Nothing was changed', [Cmd, Path,
+            F.Entries[N].Filename, F.Entries[N].Size, F.Entries[N].Position,
+            Map[I].Name])
         else
-          raise Exception.CreateFmt('%s: the map %s is of another version of ' +
-            '%s (%s at %d does not fit it): give another name. Nothing was ' +
-            'changed', [Cmd, Path, Map[I].Name, F.Entries[N].Filename,
-            F.Entries[N].Position]);
+          raise Exception.CreateFmt('%s: the map %s does not fit %s as it is ' +
+            'now (%s at %d): it is of another version, or was changed since; ' +
+            'give another name. Nothing was changed', [Cmd, Path, Map[I].Name,
+            F.Entries[N].Filename, F.Entries[N].Position]);
   end;
 
   function IsOf(const F: TMapFile): Boolean;
@@ -584,11 +611,11 @@ begin
         FStream.Free;
       end;
     end;
-    if (Unknown > 0) and (Cmd <> 'find') then
+    if Unknown > 0 then
       WriteLine(Format('warning: the map %s already had %d places with ' +
-        'something else in them now: right if an earlier replace wrote it, but ' +
-        'if the map is of another version, decode will spoil the file',
-        [Path, Unknown]));
+        'something else in them now: right if an earlier replace wrote it. If ' +
+        'not, the map is of another version and decode will spoil the file: ' +
+        'start again from a copy, with another map name', [Path, Unknown]));
   finally
     Index.Free;
     Places.Free;
