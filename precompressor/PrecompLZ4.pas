@@ -1060,6 +1060,11 @@ begin
   X := GetBits(StreamInfo.Option, 0, 3);
   if not CodecReady(CodecAvailable, X) then
     exit;
+  // from the .ytp: no stream is of these, a damaged one says so (0.9.9au). Of
+  // a block size lz4f does not have it gave back an error as the buffer's size
+  if not (X in [LZ4_CODEC, LZ4HC_CODEC, LZ4F_CODEC]) or ((X = LZ4F_CODEC) and
+    (GetBits(StreamInfo.Option, 15, 13) > 3)) then
+    exit;
   Params := '';
   // Una sola capacidad para el buffer y para el dstCapacity que se le pasa a
   // lz4. Antes eran dos llamadas independientes que tenian que coincidir; si

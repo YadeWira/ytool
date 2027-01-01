@@ -52,6 +52,7 @@ type
     FStarted: Boolean;
     function GetStatus: TThreadStatus;
     procedure SetStatus(Value: TThreadStatus);
+    procedure SetEnded(Value: TThreadStatus);
     procedure ClearProcs;
     function HasProc: Boolean;
     procedure RunProc;
@@ -156,6 +157,19 @@ begin
   FLock.Enter;
   try
     FStatus := Value;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+// the work ended. 0.9.9au: a task freed meanwhile stays terminated. It went back
+// to ready, and Destroy waited for it for ever
+procedure TTask.SetEnded(Value: TThreadStatus);
+begin
+  FLock.Enter;
+  try
+    if FStatus <> tsTerminated then
+      FStatus := Value;
   finally
     FLock.Leave;
   end;
@@ -291,7 +305,7 @@ Restart:
         else
           RunProc;
       end;
-      SetStatus(tsReady);
+      SetEnded(tsReady);
     end;
   except
     on E: Exception do
@@ -305,7 +319,7 @@ Restart:
       if GetEnvironmentVariable('YTOOL_TRACE') <> '' then
         FErrorMsg := FErrorMsg + LineEnding + TraceOf(ExceptAddr, ExceptFrameCount,
           ExceptFrames);
-      SetStatus(tsErrored);
+      SetEnded(tsErrored);
     end;
   end;
   if GetStatus <> tsTerminated then

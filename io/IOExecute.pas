@@ -448,6 +448,8 @@ begin
       WriteLine(Format('warning: execute: the program failed on %d of %d ' +
         'chunks, stored as they are', [Failed, ChunkNo]));
   finally
+    // 0.9.9au: after an error the others still run, in the folders deleted here
+    WaitForAll(Tasks);
     for I := Low(Tasks) to High(Tasks) do
     begin
       if DirectoryExists(WorkDir[I]) then
@@ -559,6 +561,8 @@ begin
     end;
     WaitForAll(Tasks);
   finally
+    // 0.9.9au: after an error the others still run, in the folders deleted here
+    WaitForAll(Tasks);
     for I := Low(Tasks) to High(Tasks) do
     begin
       if DirectoryExists(WorkDir[I]) then

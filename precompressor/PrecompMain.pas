@@ -103,6 +103,9 @@ var
   // space before it unpacks (ytool info). -1 = the .ytp does not say.
   InputFiles: Int64 = 0;
   DecSize: Int64 = -1;
+  // precomp: where in its output that size is, to correct it if the input
+  // changed while it was read (0.9.9au)
+  SizePos: Int64 = -1;
   DecFiles: Int64 = -1;
   // srep's stderr during a decode, for the top-level error message: when srep
   // fails mid-stream, ytool's own error is only a read error.
@@ -118,6 +121,10 @@ procedure Parse(ParamArg: TArray<string>; out Options: TEncodeOptions);
 procedure Parse(ParamArg: TArray<string>; out Options: TDecodeOptions);
   overload;
 procedure Encode(Input, Output: TStream; Options: TEncodeOptions);
+// what srep or OSREP says it failed for, '' if it says nothing
+function SrepMessage(Err: TStringStream): String;
+// the bytes of the input that Encode has worked on
+function EncodedSize: Int64;
 procedure Decode(Input, Output: TStream; Options: TDecodeOptions);
 // what the header of a .ytp says, on stdout, "name=value" lines (ytool info).
 // Input is right after the container's magic.
@@ -1751,6 +1758,10 @@ begin
   end;
 end;
 
+var
+  // decode: the methods the .ytp names that this ytool does not have
+  DecMissing: TStringDynArray;
+
 procedure CodecInit(Count: Integer; Method: String; Strict: Boolean = True);
 var
   I, X, Y: Integer;
@@ -1775,8 +1786,11 @@ begin
       if Strict then
         raise Exception.CreateFmt(SPrecompError1, [S])
       else
+      begin
+        Insert(S, DecMissing, Length(DecMissing));
         WriteLine(Format('warning: method ''%s'' is not available; only '
           + 'streams that used it would need it', [S]));
+      end;
     Inc(I);
   end;
   for X := Low(Codecs) to High(Codecs) do
@@ -3360,6 +3374,8 @@ begin
       Output.WriteBuffer(B, B.Size);
       Output.WriteBuffer(Bytes[0], B);
       Output.WriteBuffer(Resources[J].Size, Resources[J].Size.Size);
+      if (Resources[J].Name = RES_SIZE) and (Output is TBufferedStream) then
+        SizePos := TBufferedStream(Output).Size;
       Output.WriteBuffer(Resources[J].Data^, Resources[J].Size);
     end;
     ResCount := Length(Resources);
@@ -4987,6 +5003,45 @@ begin
   end;
 end;
 
+// 0.9.9au: the error of a stream whose plugin is not here ('' if it is). It was
+// an access violation, or "Error in the method '#4'". A program's plugin (<ytool>
+// .ini) is told by the hash of its name; a library's only by its number among
+// those precomp used, so with others here (Failed) it may have been one of them.
+function PluginNeeded(Codec, Option: Integer; Failed: Boolean): String;
+var
+  I: Integer;
+  Bytes: TBytes;
+  S: String;
+begin
+  Result := '';
+  if @Codecs[Codec].Restore = @PrecompEXE.Codec.Restore then
+  begin
+    for I := Low(DecMissing) to High(DecMissing) do
+    begin
+      Bytes := BytesOf(DecMissing[I]);
+      if (Integer(Utils.Hash32(0, @Bytes[0], Length(Bytes))) xor Option) and
+        $7FFFFFFF = 0 then
+      begin
+        S := PrecompEXE.MissingExe.Values[DecMissing[I]];
+        if S <> '' then
+          exit(Format('this file needs the plugin %s, whose program %s is not ' +
+            'there', [DecMissing[I], S]));
+        exit(Format('this file needs the plugin %s: its program and its entry ' +
+          'in ytool.ini, next to ytool or in the folder of -bd<folder>',
+          [DecMissing[I]]));
+      end;
+    end;
+  end
+  else if (@Codecs[Codec].Restore = @PrecompDLL.Codec.Restore) and
+    (DecMissing <> nil) and (Failed or not PrecompDLL.HasPlugin(Option)) then
+  begin
+    for I := Low(DecMissing) to High(DecMissing) do
+      S := S + IfThen(I > 0, ' or ', '') + DecMissing[I];
+    Result := Format('this file needs the plugin %s: put it next to ytool, or ' +
+      'give its folder with -bd<folder>', [S]);
+  end;
+end;
+
 // Stream X of the block Index1, by task Index2. Pos: where it is in the
 // block; not MT, moved to the next one.
 procedure RestoreStream(MT: Boolean; X: Integer; var Pos: Int64;
@@ -4999,6 +5054,7 @@ var
   Ptr1, Ptr2: PByte;
   LOutput: _PrecompOutput;
   VerifyHash: XXH128_hash_t;
+  S: String;
 begin
   with ComVars2[Depth] do
   begin
@@ -5120,10 +5176,16 @@ begin
       raise Exception.CreateFmt('stream #%d needs ''%s'', whose library ' +
         '%s is not next to ytool', [X, Codecs[SH^.Codec].Names[Y],
         CodecMissingLib(Codecs[SH^.Codec].Names[Y])]);
+    S := PluginNeeded(SH^.Codec, SI.Option, False);
+    if S <> '' then
+      raise Exception.Create(S);
     if (Codecs[SH^.Codec].Restore(Index2, Depth, Ptr1, Ptr2, SI, LOutput,
       @PrecompFunctions) = False) then
     begin
       VerifyOn[Index2] := False;
+      S := PluginNeeded(SH^.Codec, SI.Option, True);
+      if S <> '' then
+        raise Exception.Create(S);
       // a codec slot with no names (a retired codec) has nothing at [Y]
       // (an if, not IfThen: IfThen evaluates both)
       if (Length(Codecs[SH^.Codec].Names) > 0) and
@@ -5148,8 +5210,13 @@ begin
       // flips de un byte pasaban sin error.
       if (VerifyHash.low64 <> SH^.Checksum.low64) or
         (VerifyHash.high64 <> SH^.Checksum.high64) then
+      begin
+        S := PluginNeeded(SH^.Codec, SI.Option, True);
+        if S <> '' then
+          raise Exception.Create(S);
         raise Exception.CreateFmt(SPrecompError4,
           [Codecs[SH^.Codec].Names[Y], X, Pos, Depth]);
+      end;
     end;
     // The stream's size is in its header, which the checksum above does not
     // cover: with OldSize damaged, the bytes checked were right but -t>1
@@ -5398,6 +5465,7 @@ begin
   DecShown := 0;
   DecNoMem := False;
   DecFails := nil;
+  DecMissing := nil;
   DecTouched := nil;
   SetLength(DecTouched, Options^.Threads);
   DecLock := TCriticalSection.Create;
@@ -6703,6 +6771,11 @@ begin
     Result := UICyan('[' + Stage + ']') + ' ' + TrimLeft(Result);
 end;
 
+function EncodedSize: Int64;
+begin
+  Result := EncInfo.InSize;
+end;
+
 // Bytes read so far from the input file, for decode, whose own counters are
 // streams, not bytes. 0 when it cannot be read (stdin).
 function InputDone: Int64;
@@ -7474,7 +7547,8 @@ begin
           Wait;
           Done;
           if (LFail <> '') and (ExitCode <> 0) then
-            LFail := Format('the program that unpacks it (%s) failed (exit %d)%s',
+            LFail := IfThen(InputName <> '', InputName + ': ', '') +
+              Format('the program that unpacks it (%s) failed (exit %d)%s',
               [FinalName(Compressed), ExitCode, LastSaid(LErr.FText)])
           else
             LFail := '';

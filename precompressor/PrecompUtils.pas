@@ -2064,8 +2064,10 @@ end;
 function DummyRestore(Instance, Depth: Integer; Input, InputExt: Pointer;
   StreamInfo: _StrInfo3; Output: _PrecompOutput; Funcs: PPrecompFuncs): Boolean;
 begin
-  Output(Instance, Input, StreamInfo.OldSize);
-  Result := True;
+  // a damaged .ytp: more than there is (0.9.9au)
+  Result := StreamInfo.OldSize <= StreamInfo.NewSize;
+  if Result then
+    Output(Instance, Input, StreamInfo.OldSize);
 end;
 
 var

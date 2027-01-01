@@ -329,6 +329,11 @@ var
   Level: Integer;
 begin
   Result := False;
+  // from the .ytp: a damaged one read past the list (0.9.9au), and on 32 bits
+  // a size may wrap in BufSize
+  if (GetBits(StreamInfo.Option, 8, 3) > High(LzmaLevels)) or
+    (StreamInfo.OldSize > MaxInt div 2) then
+    exit;
   DictSize := Cardinal(StreamInfo.Resource);
   KnownSize := GetBits(StreamInfo.Option, 11, 1) = 1;
   LzmaProps(StreamInfo.Option, Lc, Lp, Pb);
