@@ -36,7 +36,9 @@ too, `-osrep`, and `-l10`). On the last two it then tries `-d`, `-c64mb` (up to 
 (`-zsp:ma:lzma:9`, `-zsp46`...), and uses what leaves less. With `-install:2m` it recommends the smallest it finds that
 decodes within that time, estimated for the PC it runs on. It adds `-c` when there are streams or files (WAV, zstd...) longer than the 16 MB `precomp`
 reads at a time, and `-osrep` when there are repeats more than 64 MB apart. It prints the command, size, time and decode time of each, and
-writes nothing. `-full` measures the whole input instead of samples.
+writes nothing. Where the codecs unpack a lot (a tenth of the input or more), it also runs the best ones on the whole input,
+with `-osrep`, and goes by that: 15 minutes at most, with free disk space for it in the temporary folder (`TMP` or `TMPDIR`).
+`-full` measures the whole input instead of samples.
 
 Common options: `-m<codecs>` (joined with `+`), `-t#` threads, `-l#` final LZMA2 compression or
 `-zsp#` final zpaq-std compression (or one of its 28 algorithms: `-zsp:ma:zstd:19`), `-chunk<size>`
@@ -56,7 +58,8 @@ the `ytool` next to it, so it does exactly what the command line does. See [gui/
 
 **Folders**: `ytool precomp -mzlib folder folder.ytp` stores the whole tree (empty folders too) and
 `ytool decode folder.ytp folder` rebuilds it. Links to a folder above, broken links, fifos and devices
-are skipped with a warning; a file that changes while ytool reads it is an error, not a wrong `.ytp`.
+are skipped with a warning; a file that gets shorter while ytool reads it
+is an error, not a wrong `.ytp`; do not change the folder while ytool runs.
 
 **Plugins**: ytool reads plugins from its folder (or `-bd<dir>`): stream `.ini` files, program
 codecs in `ytool.ini`, and libraries (`.dll` on Windows, `.so` on Linux). How to write one, with a
@@ -95,7 +98,7 @@ summary. Redirected to a file or a pipe they print only the summary, as plain te
 | lzip (`.lz`, plzip, tarlz) | `lzip` | [lzlib](https://www.nongnu.org/lzip/lzlib.html) 1.16 (rebuilds lzip 1.22-1.26) |
 | WAV | `flac`, `wavpack` | libFLAC 1.5, WavPack 5.9 |
 | MPEG audio (MP3, MP2, MP1), with their tags and covers | `pmpa` | [PMPA](https://github.com/YadeWira/PMPA) 0.9.6 (inside the full build, next to ytool-plugins): about 17% smaller, the size of the `pmpa` program alone; about 0.5 MB/s a thread compressing, 1 MB/s decoding |
-| FMOD sound banks (FSB5: Vorbis; IMA ADPCM since 0.9.9ao; PCM, the sound of a WAV, since 0.9.9ap; short Vorbis sounds together, and 24 kHz ones, since 0.9.9au) | `fsb` | PCM through libFLAC, fast; the others through [POA](https://github.com/YadeWira/POA) 0.8.3 (inside the full build, next to ytool-plugins); slow: about 300 KB/s a core compressing and 600 KB/s decoding |
+| FMOD sound banks (FSB5: Vorbis; IMA ADPCM since 0.9.9ao; PCM, the sound of a WAV, since 0.9.9ap; short Vorbis sounds together, and 117 more kinds of Vorbis setup header, since 0.9.9au) | `fsb` | PCM through libFLAC, fast; the others through [POA](https://github.com/YadeWira/POA) 0.8.3 (inside the full build, next to ytool-plugins); slow: about 300 KB/s a core compressing and 600 KB/s decoding |
 | `.flac` and Ogg files (`.ogg`, `.opus`, `.spx`, `.ogv`; Ogg since 0.9.9ao), with their tags and covers | `poa` | POA 0.8.3: `.flac` about 9% smaller (24 real files, POA's figures), Ogg Vorbis 10 to 27% at normal quality; slow. A file longer than what ytool has read (16 to 32 MB with the default `-c16mb`) is taken up to there: give a larger `-c` |
 | Oodle | `kraken`, `mermaid`, … | proprietary: bring your own, next to ytool (`oo2core_9_win64.dll` on Windows, `liboo2corelinux64.so.9` or `liboo2core.so.9` on Linux x64) or with `-oodle<path>` |
 | duplicates | `-dd` | in memory; `-srep[:m#:…]` uses srep, not included ¹; `-osrep[:m#:…]` uses OSREP, included ² |
@@ -112,7 +115,6 @@ each one reaches a stable release:
 |---|---|---|
 | [PRA](https://github.com/YadeWira/PRA) | raster images (PNM, BMP, TIFF, PSD, HDR…) | packPNM |
 | [PAIA](https://github.com/YadeWira/PAIA) | animated images (GIF, WebP, FLI/FLC, ANI…) | — |
-| [POA](https://github.com/YadeWira/POA) | Ogg (Vorbis, Opus, FLAC, Speex, Theora) | — |
 | [PDA](https://github.com/YadeWira/PDA) | documents (PDF, Office, OpenDocument, EPUB, CHM…) | — |
 | [PEA](https://github.com/YadeWira/PEA) | executables (x86 and x64 code) | — |
 
