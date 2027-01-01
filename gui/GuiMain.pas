@@ -2316,6 +2316,8 @@ begin
   Result := '';
   for I := 0 to High(JobOuts) do
   begin
+    if (JobOuts[I].Final = JobOutput) and not JobWrote(JobOuts[I]) then
+      JobOutput := '';
     E := JobCommit(JobOuts[I], JobInputs);
     if E = '' then
       continue;

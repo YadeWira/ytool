@@ -247,6 +247,7 @@ begin
   Check((E = '') and (Get('g (modified).pak') = 'pak') and Clean(''), 'the copy of a tool: not in its place ' + E);
   // nothing written: what was there stays
   J := JobFile(D + 'old.bin', False);
+  Check(not JobWrote(J), 'a job that writes nothing: the old output passes for its result');
   E := JobCommit(J, []);
   Check((E = '') and (Get('old.bin') = 'old'), 'a job that writes nothing: the old output is lost');
   {$IFDEF UNIX}

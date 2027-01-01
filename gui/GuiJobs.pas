@@ -65,6 +65,9 @@ function JobFolder(const Final: string): TJobOut;
 function JobCopy(const Source, Final: string): TJobOut;
 // what ytool says, with the final names
 function JobText(const J: TJobOuts; const Line: string): string;
+// False when ytool ended well but wrote nothing (find without matches): an old
+// output that is still there is not its result
+function JobWrote(const J: TJobOut): Boolean;
 // '' or what could not be put in its place: the new files are then left where
 // ytool wrote them, not lost. Inputs: files never to be replaced
 function JobCommit(const J: TJobOut; const Inputs: array of string): string;
@@ -531,6 +534,11 @@ begin
   end;
   if Result = '' then
     RemoveDir(From);
+end;
+
+function JobWrote(const J: TJobOut): Boolean;
+begin
+  Result := J.Keep or OutputThere(J.Path, J.Parts);
 end;
 
 function JobCommit(const J: TJobOut; const Inputs: array of string): string;
