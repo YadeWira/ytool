@@ -680,7 +680,6 @@ PYEOF
   else echo "-- *** analyze: falla$awhy *** --"; tail -n 14 "$WORK"/an_t[1-5].log | sed 's/^/   /'; fail=$((fail+1)); fi
   rm -f "$WORK/an_deep.bin" "$WORK/an_plain.bin" "$WORK/an_samp.bin"
 fi
-# 0.9.9an: -l# no acababa nunca (fast-lzma2 1.2.1; arreglado en la 1.2.2) si
 # 0.9.9au analyze: lo desempacado que se repite lejos no se ve en las muestras
 # (un juego con 485 MB de PNG casi iguales: 607 MB estimados, 370 reales). Con
 # mucho que desempacar prueba toda la entrada con -osrep: 128 streams, los 64
@@ -748,7 +747,7 @@ PYEOF
   else echo "-- *** analyze: falla$awhy *** --"; tail -n 24 "$WORK"/an_u[1-6].log | sed 's/^/   /'; fail=$((fail+1)); fi
   rm -f "$WORK/an_rep.bin" "$WORK/an_png.bin" "$WORK/an_dup.bin"
 fi
-# 0.9.9an: -l# no acababa nunca (fast-lzma2 1.2.1, contrib/patch_flzma2.py) si
+# 0.9.9an: -l# no acababa nunca (fast-lzma2 1.2.1; arreglado en la 1.2.2) si
 # un patron de 2 bytes repetido empezaba justo donde empieza un bloque suyo:
 # con -l1, en 1 MB y luego cada 896 KB, con reinicio cada 4. El patron va en 40
 # fronteras con desfase 0 a 39, para que en alguna caiga justo aunque cambie la
