@@ -145,6 +145,15 @@ begin
   Check(OutputClash(D + 'f' + PathDelim + 'g' + PathDelim + 'x.ytp', D + 'f' + PathDelim + '*.ytp') = clInside, 'output there, of the input pattern');
   Check(OutputClash(D + 'f' + PathDelim + 'g' + PathDelim + 'x.ytp', D + 'f' + PathDelim + '*.bin') = clNone, 'output there, not of the input pattern');
   Check(OutputClash(D + 'f' + PathDelim + 'n.ytp', D + 'f') = clNone, 'new output in the input folder');
+  // parts that -chunk would write over, with no .001 before them
+  Put('q.002', 'input');
+  Put('f' + PathDelim + 'y.ytp.003', 'y');
+  Check(OutputClash(D + 'q', D + 'q.002') = clSame, 'the second part of the output = input');
+  Check(OutputClash(D + 'q', D + 'q.002', False) = clNone, 'q.002 to q, not in parts');
+  Check(OutputClash(D + 'q', D + 'in.bin') = clNone, 'parts of the output there, another input');
+  Check(WhatIsThere(D + 'q', True) = D + 'q.002', 'the second part of the output is there: not asked');
+  Check(not OutputThere(D + 'q', False), 'q.002 passes for q');
+  Check(OutputClash(D + 'f' + PathDelim + 'y.ytp', D + 'f') = clInside, 'a third part there, in the input folder');
   {$IFDEF WINDOWS}
   Check(OutputClash(UpperCase(D + 'in.bin'), D + 'in.bin') = clSame, 'output = input, in capitals');
   {$ELSE}
@@ -161,9 +170,14 @@ end;
 procedure TestJobs;
 var
   J: TJobOut;
+  O: TJobOuts;
   E: string;
   N: Integer;
+  {$IFDEF WINDOWS}
+  F: TFileStream;
+  {$ENDIF}
 begin
+  O := nil;
   // one that fails: what was there stays
   Put('good.ytp', 'good');
   J := JobFile(D + 'good.ytp', True);
@@ -235,6 +249,40 @@ begin
   Check(Run(['precomp', '-mzlib', D + 'in.bin'], J) = 0, 'precomp over parts fails');
   E := JobCommit(J, []);
   Check((E = '') and FileExists(D + 'c.ytp') and not FileExists(D + 'c.ytp.001') and Clean(''), 'one file over parts ' + E);
+  // over a lone part, that was not the job's: a job that fails leaves it, and
+  // one that ends well leaves no part that is not its own
+  Put('n.ytp.002', 'mine');
+  Put('n.ytp.150', 'mine');
+  J := JobFile(D + 'n.ytp', True);
+  Check((J.Path <> J.Final) and (Run(['precomp', '-mzlib', '-chunk20', '-l3', '-zsp2', D + 'in.bin'], J) = 1),
+    '-chunk over a lone part: under its own name');
+  JobDiscard(J);
+  Check((Get('n.ytp.002') = 'mine') and not FileExists(D + 'n.ytp.001') and Clean(''), 'a job that fails: a lone part is lost');
+  J := JobFile(D + 'n.ytp', True);
+  Check(Run(['precomp', '-mzlib', '-chunk20', D + 'in.bin'], J) = 0, 'precomp -chunk over a lone part fails');
+  E := JobCommit(J, []);
+  J := JobFile(D + 'back2', False);
+  Check((E = '') and (Run(['decode', D + 'n.ytp.001'], J) = 0) and (Get('back2') = 'input') and Clean(''),
+    '-chunk over a lone part: does not decode ' + E);
+  // part 3 cannot go in its place: the old set stays whole, and so does the new
+  Put('k.ytp', 'whole');
+  Put('k.ytp.001', 'old');
+  Put('k.ytp.002', 'old');
+  CreateDir(D + 'k.ytp.003');
+  Put('k.ytp.005', 'old');
+  J := JobFile(D + 'k.ytp', True);
+  for N := 1 to 4 do
+    Put(ExtractFileName(PartName(J.Path, N)), 'new');
+  E := JobCommit(J, []);
+  Check((Pos('k.ytp.003', E) > 0) and (Get('k.ytp') = 'whole') and (Get('k.ytp.001') = 'old') and
+    (Get('k.ytp.002') = 'old') and (Get('k.ytp.005') = 'old') and not FileExists(D + 'k.ytp.004'),
+    'parts that cannot be replaced: the old ones are not whole ' + E);
+  Check(JobLeft(J) = PartName(J.Path, 1), 'parts that cannot be replaced: where they are');
+  for N := 1 to 4 do
+    Check(Get(ExtractFileName(PartName(J.Path, N))) = 'new', 'parts that cannot be replaced: one is lost');
+  JobDiscard(J);
+  Check(Clean(''), 'parts that cannot be replaced: something is left');
+  RemoveDir(D + 'k.ytp.003');
   // a copy for a tool: the old copy stays until the end
   Put('g (modified).pak', 'old copy');
   Put('g.pak', 'pak');
@@ -245,6 +293,18 @@ begin
   J := JobCopy(D + 'g.pak', D + 'g (modified).pak');
   E := JobCommit(J, []);
   Check((E = '') and (Get('g (modified).pak') = 'pak') and Clean(''), 'the copy of a tool: not in its place ' + E);
+  // the copy cannot take its place: the old map, of the old copy, stays
+  Put('m.map', 'old map');
+  CreateDir(D + 'm (modified).pak');
+  SetLength(O, 2);
+  O[0] := JobCopy(D + 'g.pak', D + 'm (modified).pak');
+  O[1] := JobFile(D + 'm.map', False);
+  Put(ExtractFileName(O[1].Path), 'new map');
+  Check((JobsCommit(O, [], E) = 0) and (E <> '') and (Get('m.map') = 'old map') and
+    (Get(ExtractFileName(O[1].Path)) = 'new map') and FileExists(JobLeft(O[0])), 'the map goes without its copy ' + E);
+  RemoveDir(D + 'm (modified).pak');
+  Check((JobsCommit(O, [], E) = 2) and (Get('m.map') = 'new map') and (Get('m (modified).pak') = 'pak') and Clean(''),
+    'a copy and its map: not in their place ' + E);
   // nothing written: what was there stays
   J := JobFile(D + 'old.bin', False);
   Check(not JobWrote(J), 'a job that writes nothing: the old output passes for its result');
@@ -254,6 +314,25 @@ begin
   J := JobFile('/dev/null', True);
   JobDiscard(J);
   Check((J.Path = '/dev/null') and FileExists('/dev/null'), '/dev/null');
+  {$ELSE}
+  // an old part open in another program, and one that is read only
+  Put('w.ytp.001', 'old');
+  Put('w.ytp.002', 'old');
+  J := JobFile(D + 'w.ytp', True);
+  Put(ExtractFileName(PartName(J.Path, 1)), 'new');
+  Put(ExtractFileName(PartName(J.Path, 2)), 'new');
+  F := TFileStream.Create(D + 'w.ytp.002', fmOpenRead or fmShareDenyWrite);
+  E := JobCommit(J, []);
+  F.Free;
+  Check((Pos('w.ytp.002', E) > 0) and (Get('w.ytp.001') = 'old') and (Get('w.ytp.002') = 'old') and
+    FileExists(PartName(J.Path, 1)) and FileExists(PartName(J.Path, 2)), 'an old part in use: not whole ' + E);
+  FileSetAttr(D + 'w.ytp.002', faReadOnly);
+  E := JobCommit(J, []);
+  Check((Pos('w.ytp.002', E) > 0) and (Get('w.ytp.001') = 'old') and FileExists(PartName(J.Path, 1)),
+    'an old part that is read only: not whole ' + E);
+  FileSetAttr(D + 'w.ytp.002', faArchive);
+  E := JobCommit(J, []);
+  Check((E = '') and (Get('w.ytp.001') = 'new') and (Get('w.ytp.002') = 'new') and Clean(''), 'parts after that ' + E);
   {$ENDIF}
 end;
 

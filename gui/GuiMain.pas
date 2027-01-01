@@ -171,9 +171,10 @@ type
     function Args(Kind: TJobKind): TStringList;
     procedure RefreshCommand;
     procedure RunJob(Kind: TJobKind; A: TStringList; const OutPath: string; Total: Int64);
-    function PathOk(const OutP: string; const Ins: array of string; SameOnly: Boolean): Boolean;
+    function PathOk(const OutP: string; const Ins: array of string; SameOnly: Boolean;
+      Parts: Boolean = False): Boolean;
     function MayReplace(const OutP: string; Parts: Boolean): Boolean;
-    procedure DiscardOuts;
+    function DiscardOuts: string;
     function CommitOuts: string;
     procedure EndJob(ExitCode: Integer);
     procedure HandleLine(const Line: string);
@@ -2116,7 +2117,7 @@ begin
       MessageDlg(L(sChooseOutput), mtInformation, [mbOK], 0);
       exit;
     end;
-    if not PathOk(OutP, [InP], False) then
+    if not PathOk(OutP, [InP], False, K = jkPack) then
       exit;
   end;
   A := Args(K);
@@ -2168,22 +2169,31 @@ begin
 end;
 
 // False, after saying why, when writing OutP would harm what the job reads
+// (Parts: -chunk may write it in parts)
 function TMainForm.PathOk(const OutP: string; const Ins: array of string;
-  SameOnly: Boolean): Boolean;
+  SameOnly, Parts: Boolean): Boolean;
 var
   I: Integer;
   C: TClash;
+  Shown: string;
 begin
   Result := True;
   for I := 0 to High(Ins) do
   begin
-    C := OutputClash(OutP, Ins[I]);
+    C := OutputClash(OutP, Ins[I], Parts);
     if (C = clNone) or (SameOnly and (C <> clSame)) then
       continue;
+    Shown := OutP;
+    // when it is a part of it that is there
+    if not OutputThere(OutP, False) then
+      if C = clSame then
+        Shown := Ins[I]
+      else
+        Shown := WhatIsThere(OutP, Parts);
     if C = clSame then
-      MessageDlg(Format(L(sSameFile), [OutP]), mtWarning, [mbOK], 0)
+      MessageDlg(Format(L(sSameFile), [Shown]), mtWarning, [mbOK], 0)
     else
-      MessageDlg(Format(L(sInsideInput), [OutP]), mtWarning, [mbOK], 0);
+      MessageDlg(Format(L(sInsideInput), [Shown]), mtWarning, [mbOK], 0);
     exit(False);
   end;
 end;
@@ -2191,7 +2201,7 @@ end;
 function TMainForm.MayReplace(const OutP: string; Parts: Boolean): Boolean;
 begin
   Result := not OutputThere(OutP, Parts) or
-    (MessageDlg(Format(L(sExists), [OutP]), mtConfirmation, [mbYes, mbNo], 0) = mrYes);
+    (MessageDlg(Format(L(sExists), [WhatIsThere(OutP, Parts)]), mtConfirmation, [mbYes, mbNo], 0) = mrYes);
 end;
 
 // the Tools page: every field the action shows is needed but the map to
@@ -2260,14 +2270,6 @@ begin
   Made := Map;
   A := Args(jkTool);
   try
-    if Map <> '' then
-    begin
-      O := JobFile(Map, False);
-      // without it, a file changed in place could not be put back
-      if ToolInPlace and (Dst = '') then
-        O.Map := True;
-      AddOut(A.Count - 1);
-    end;
     if Act = taExtract then
     begin
       ForceDirectories(ToolRows[tfOutFolder].Ed.Text);
@@ -2282,6 +2284,15 @@ begin
       AddOut(A.Count - 1 - Ord(Map <> ''));   // the map goes after it
       Made := Dst;
     end;
+    // after the copy: its place is not taken unless that one's was
+    if Map <> '' then
+    begin
+      O := JobFile(Map, False);
+      // without it, a file changed in place could not be put back
+      if ToolInPlace and (Dst = '') then
+        O.Map := True;
+      AddOut(A.Count - 1);
+    end;
   except
     on E: Exception do
     begin
@@ -2294,15 +2305,20 @@ begin
   RunJob(jkTool, A, Made, 0);
 end;
 
-procedure TMainForm.DiscardOuts;
+// '' or where the map of a file changed in place was left
+function TMainForm.DiscardOuts: string;
 var
   I: Integer;
 begin
+  Result := '';
   for I := 0 to High(JobOuts) do
   begin
     JobDiscard(JobOuts[I]);
     if JobOuts[I].Map and FileExists(JobOuts[I].Path) then
-      Log.Lines.Add(Format(L(sMapLeft), [JobOuts[I].Path]));
+    begin
+      Result := Format(L(sMapLeft), [JobOuts[I].Path]);
+      Log.Lines.Add(Result);
+    end;
   end;
   JobOuts := nil;
 end;
@@ -2310,19 +2326,22 @@ end;
 // the job ended well: what it wrote takes its place. '' or what did not
 function TMainForm.CommitOuts: string;
 var
-  I: Integer;
+  I, N: Integer;
   E: string;
 begin
   Result := '';
   for I := 0 to High(JobOuts) do
-  begin
     if (JobOuts[I].Final = JobOutput) and not JobWrote(JobOuts[I]) then
       JobOutput := '';
-    E := JobCommit(JobOuts[I], JobInputs);
-    if E = '' then
-      continue;
-    Result := Format(L(sNotReplaced), [E, JobOuts[I].Path]);
+  N := JobsCommit(JobOuts, JobInputs, E);
+  if E <> '' then
+  begin
+    Result := Format(L(sNotReplaced), [E, JobLeft(JobOuts[N])]);
     Log.Lines.Add(Result);
+    // what comes after a copy is its map
+    for I := N + 1 to High(JobOuts) do
+      if JobWrote(JobOuts[I]) then
+        Log.Lines.Add(Format(L(sMapLeft), [JobOuts[I].Path]));
   end;
   JobOuts := nil;
 end;
@@ -2799,6 +2818,7 @@ end;
 procedure TMainForm.FormCloseQuery(Sender: TObject; var CanClose: Boolean);
 var
   T0: QWord;
+  MapLeft: string;
 begin
   CanClose := True;
   if Job <> jkNone then
@@ -2818,7 +2838,11 @@ begin
       end;
       if Proc.Running then
         Proc.Terminate(1);
-      DiscardOuts;
+      Timer.Enabled := False;
+      // the log goes with the window, and only that map can undo the changes
+      MapLeft := DiscardOuts;
+      if MapLeft <> '' then
+        MessageDlg(MapLeft, mtInformation, [mbOK], 0);
     end;
   end;
 end;

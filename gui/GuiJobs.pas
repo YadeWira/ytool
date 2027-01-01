@@ -53,9 +53,11 @@ function HasCodec(A: TStrings): Boolean;
 function SamePath(const A, B: string): Boolean;
 // writing Output would harm Input: it is Input or one of its parts (clSame),
 // or a file that is there, in the folder or pattern Input stands for
-// (clInside)
-function OutputClash(const Output, Input: string): TClash;
-// Output is there: to ask before replacing it
+// (clInside). Parts: -chunk may write Output.001, .002... instead
+function OutputClash(const Output, Input: string; Parts: Boolean = True): TClash;
+// what would be replaced, to ask before: Output or, of its parts, the first
+// one that is there (any: a set may have gaps). '' when nothing is
+function WhatIsThere(const Output: string; Parts: Boolean): string;
 function OutputThere(const Output: string; Parts: Boolean): Boolean;
 
 function JobFile(const Final: string; Parts: Boolean): TJobOut;
@@ -69,8 +71,15 @@ function JobText(const J: TJobOuts; const Line: string): string;
 // output that is still there is not its result
 function JobWrote(const J: TJobOut): Boolean;
 // '' or what could not be put in its place: the new files are then left where
-// ytool wrote them, not lost. Inputs: files never to be replaced
+// ytool wrote them (JobLeft), not lost. Inputs: files never to be replaced
 function JobCommit(const J: TJobOut; const Inputs: array of string): string;
+// all of them in order, up to the first that fails (Error): its index, or
+// Length(J). Those after it are not touched: the map of a copy is no use in
+// the place of the old one without that copy
+function JobsCommit(const J: TJobOuts; const Inputs: array of string;
+  out Error: string): Integer;
+// where the result of a job that was not committed is
+function JobLeft(const J: TJobOut): string;
 procedure JobDiscard(const J: TJobOut);
 
 // ytool's exit code from TProcess's two: on Linux a program killed by a
@@ -211,10 +220,44 @@ begin
   Result := (Mask = '*.*') or M(1, 1);
 end;
 
-function OutputClash(const Output, Input: string): TClash;
+type
+  TPartSet = array[1..999] of Boolean;   // ytool writes no more
+
+// the parts of P that are there: a set may have gaps, or not start at .001
+function PartsThere(const P: string): TPartSet;
 var
-  Dir, Mask, Base, P: string;
+  SR: TSearchRec;
   N: Integer;
+begin
+  Result := Default(TPartSet);
+  if FindFirst(P + '.*', faAnyFile, SR) <> 0 then
+    exit;
+  repeat
+    N := StrToIntDef(Copy(SR.Name, Length(SR.Name) - 2, 3), 0);
+    if (N >= 1) and (N <= High(Result)) and
+      SameFileName(SR.Name, PartName(ExtractFileName(P), N)) then
+      Result[N] := FileExists(PartName(P, N));
+  until FindNext(SR) <> 0;
+  FindClose(SR);
+end;
+
+function OutputClash(const Output, Input: string; Parts: Boolean): TClash;
+var
+  Dir, Mask, Base: string;
+  N: Integer;
+  Old: TPartSet;
+
+  // P is there, in the folder or pattern that is read
+  function Reads(const P: string): Boolean;
+  begin
+    {$IFDEF WINDOWS}
+    Result := MatchName(LowerCase(ExtractFileName(P)), LowerCase(Mask)) and
+    {$ELSE}
+    Result := MatchName(ExtractFileName(P), Mask) and
+    {$ENDIF}
+      IsInside(P, Dir);
+  end;
+
 begin
   Result := clNone;
   if (Output = '') or (Input = '') then
@@ -239,13 +282,13 @@ begin
       Inc(N);
     end;
   end;
-  N := 1;
-  while FileExists(PartName(Output, N)) do
-  begin
-    if SamePath(PartName(Output, N), Input) then
+  Old := Default(TPartSet);
+  if Parts then
+    Old := PartsThere(Output);
+  for N := 1 to High(Old) do
+    if Old[N] and (SamePath(PartName(Output, N), Input) or
+      ((Base <> '') and SamePath(PartName(Output, N), PartName(Base, N)))) then
       exit(clSame);
-    Inc(N);
-  end;
   // a folder, or a pattern, that has it
   Dir := '';
   Mask := '*';
@@ -258,24 +301,32 @@ begin
     Dir := Input;
   if Dir = '' then
     exit;
-  if FileExists(Output) then
-    P := Output
-  else if FileExists(PartName(Output, 1)) then
-    P := PartName(Output, 1)
-  else
+  if FileExists(Output) and Reads(Output) then
+    exit(clInside);
+  for N := 1 to High(Old) do
+    if Old[N] and Reads(PartName(Output, N)) then
+      exit(clInside);
+end;
+
+function WhatIsThere(const Output: string; Parts: Boolean): string;
+var
+  N: Integer;
+  Old: TPartSet;
+begin
+  if There(Output) then
+    exit(Output);
+  Result := '';
+  if not Parts then
     exit;
-  {$IFDEF WINDOWS}
-  if MatchName(LowerCase(ExtractFileName(P)), LowerCase(Mask)) and
-  {$ELSE}
-  if MatchName(ExtractFileName(P), Mask) and
-  {$ENDIF}
-    IsInside(P, Dir) then
-    Result := clInside;
+  Old := PartsThere(Output);
+  for N := 1 to High(Old) do
+    if Old[N] then
+      exit(PartName(Output, N));
 end;
 
 function OutputThere(const Output: string; Parts: Boolean): Boolean;
 begin
-  Result := There(Output) or (Parts and FileExists(PartName(Output, 1)));
+  Result := WhatIsThere(Output, Parts) <> '';
 end;
 
 // a device or a pipe is written as it is
@@ -394,13 +445,16 @@ begin
   RemoveDir(P);
 end;
 
-procedure DropParts(const P: string; First: Integer = 1);
+procedure DropParts(const P: string);
+var
+  N: Integer;
 begin
-  while FileExists(PartName(P, First)) do
+  N := 1;
+  while FileExists(PartName(P, N)) do
   begin
-    if not DeleteFile(PartName(P, First)) then
+    if not DeleteFile(PartName(P, N)) then
       exit;
-    Inc(First);
+    Inc(N);
   end;
 end;
 
@@ -490,6 +544,12 @@ begin
   Result := B + ': ' + SysErrorMessage(E);
 end;
 
+// the same to a name of ours; the error is about A, which the user knows
+function MoveAside(const A, B: string): string;
+begin
+  Result := StringReplace(MoveOver(A, B), B, A, []);
+end;
+
 // what is in From to the folder Dest; what cannot go stays in From
 function Merge(const From, Dest: string; const Inputs: array of string): string;
 var
@@ -536,6 +596,70 @@ begin
     RemoveDir(From);
 end;
 
+// the parts New.001... take the place of Final, whole or in parts: all of them
+// or none, for a set half old and half new is no use. '' or the error
+function CommitParts(const New, Final: string): string;
+var
+  Aside, E: string;
+  N, Count, Last, Moved: Integer;
+  Old: TPartSet;
+
+  // 0: the whole file
+  function Name(const P: string; N: Integer): string;
+  begin
+    if N = 0 then Result := P else Result := PartName(P, N);
+  end;
+
+  // what cannot be undone is said too, with where it is
+  procedure Undo(const A, B: string);
+  begin
+    E := MoveOver(A, B);
+    if E <> '' then
+      Result := Result + '; ' + E + ' (' + A + ')';
+  end;
+
+begin
+  Result := '';
+  Count := 0;
+  while FileExists(PartName(New, Count + 1)) do
+    Inc(Count);
+  // the old ones aside, all of them: ytool decodes no set with a part too many,
+  // next to the others or not, and would take the whole file instead
+  Old := PartsThere(Final);
+  Aside := TempIn(ExtractFilePath(Final));
+  Last := -1;
+  while (Result = '') and (Last < High(Old)) do
+  begin
+    N := Last + 1;
+    if ((N = 0) and FileExists(Final)) or ((N > 0) and Old[N]) then
+      {$IFDEF WINDOWS}
+      // it could be moved but not deleted after
+      if FileIsReadOnly(Name(Final, N)) then
+        Result := Name(Final, N) + ': ' + SysErrorMessage(5)
+      else
+      {$ENDIF}
+        Result := MoveAside(Name(Final, N), Name(Aside, N));
+    if Result = '' then
+      Last := N;
+  end;
+  Moved := 0;
+  while (Result = '') and (Moved < Count) do
+  begin
+    Result := MoveOver(PartName(New, Moved + 1), PartName(Final, Moved + 1));
+    if Result = '' then
+      Inc(Moved);
+  end;
+  if Result <> '' then
+    for N := Moved downto 1 do
+      Undo(PartName(Final, N), PartName(New, N));
+  for N := Last downto 0 do
+    if FileExists(Name(Aside, N)) then
+      if Moved = Count then
+        DeleteFile(Name(Aside, N))
+      else
+        Undo(Name(Aside, N), Name(Final, N));
+end;
+
 function JobWrote(const J: TJobOut): Boolean;
 begin
   Result := J.Keep or OutputThere(J.Path, J.Parts);
@@ -543,7 +667,6 @@ end;
 
 function JobCommit(const J: TJobOut; const Inputs: array of string): string;
 var
-  N: Integer;
   Old: string;
 begin
   Result := '';
@@ -564,7 +687,7 @@ begin
         // the .ytp held a folder, and the old output is a file: that goes
         // aside until the folder is in its place
         Old := TempIn(ExtractFilePath(J.Final));
-        Result := MoveOver(J.Final, Old);
+        Result := MoveAside(J.Final, Old);
         if Result = '' then
         begin
           Result := MoveOver(J.Temp, J.Final);
@@ -582,22 +705,29 @@ begin
           DropParts(J.Final);
       end
       else if J.Parts and FileExists(PartName(J.Temp, 1)) then
-      begin
-        N := 1;
-        while (Result = '') and FileExists(PartName(J.Temp, N)) do
-        begin
-          Result := MoveOver(PartName(J.Temp, N), PartName(J.Final, N));
-          Inc(N);
-        end;
-        if Result = '' then
-        begin
-          DropParts(J.Final, N);
-          // decode would take it instead of the parts
-          if FileExists(J.Final) then
-            DeleteFile(J.Final);
-        end;
-      end;
+        Result := CommitParts(J.Temp, J.Final);
   end;
+end;
+
+function JobsCommit(const J: TJobOuts; const Inputs: array of string;
+  out Error: string): Integer;
+begin
+  Error := '';
+  Result := 0;
+  while Result < Length(J) do
+  begin
+    Error := JobCommit(J[Result], Inputs);
+    if Error <> '' then
+      exit;
+    Inc(Result);
+  end;
+end;
+
+function JobLeft(const J: TJobOut): string;
+begin
+  Result := WhatIsThere(J.Path, J.Parts);
+  if Result = '' then
+    Result := J.Path;
 end;
 
 procedure JobDiscard(const J: TJobOut);

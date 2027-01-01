@@ -2461,6 +2461,9 @@ if [ -x "$XTOOL" ] && command -v fpc >/dev/null 2>&1; then
   if fpc -Mobjfpc -Sh -Fugui -Fucompat -FU"$AG/u" -o"$AG/guitest" tests/guitest.pas > "$AG/l" 2>&1; then
     "$AG/guitest" "$XABS" "$AG/t" || ok=0
   else ok=0; echo "   tests/guitest.pas no compila: $(grep -E 'Error|Fatal' "$AG/l" | head -n 1)"; fi
+  # el mapa de una herramienta, despues de la copia (JobsCommit para en la primera que falla)
+  awk '/^procedure TMainForm.StartTool/{t=1} t&&/O := JobCopy/{c=NR} t&&/O := JobFile\(Map/{m=NR} /^function TMainForm.DiscardOuts/{t=0} END{exit !(c&&m&&c<m)}' gui/GuiMain.pas ||
+    { ok=0; echo "   GuiMain.pas: el mapa va antes que su copia"; }
   # la ventana no borra nada por su cuenta
   grep -E 'DeleteFile|RemoveDir' gui/GuiMain.pas | grep -v '//' && { ok=0; echo "   GuiMain.pas borra archivos: eso es de GuiJobs"; }
   rm -rf "$AG"
