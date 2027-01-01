@@ -112,6 +112,8 @@ var
   LITHASH: Boolean = True;
 
 procedure PrintHelp;
+// the methods of a -m that are known; warns of the rest, raises when none is
+function CheckMethods(const Method: String): String;
 procedure PrintZspAlgorithms;
 procedure Parse(ParamArg: TArray<string>; out Options: TEncodeOptions);
   overload;

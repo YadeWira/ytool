@@ -2453,6 +2453,156 @@ PY
   else echo "-- *** 0.9.9au: comportamiento equivocado *** --"; fail=$((fail+1)); fi
 fi
 
+# 0.9.9au herramientas: find, erase, replace, extract, decode de un mapa, execute
+# y generate cambian archivos del usuario. erase borraba lo que no estaba en la
+# carpeta (de un archivo de mas de 16 MB solo miraba el principio) y antes de
+# escribir el mapa; replace pisaba lo que seguia; decode daba por bueno lo que
+# no habia hecho, o se colgaba con execute
+if [ -x "$XTOOL" ]; then
+  TO="$(mktemp -d "$WORK/to.XXXXXX")"; ok=1
+  no() { ok=0; echo "   $1: $(tail -n 1 "$TO/l" | tr -d '\r')"; }
+  # t <codigo> <texto que tiene que decir> <argumentos>
+  t() {
+    local c="$1" m="$2" r; shift 2
+    timeout 120 "$XTOOL" "$@" > "$TO/l" 2>&1; r=$?
+    { [ $r = "$c" ] && grep -e "$m" "$TO/l" >/dev/null; } || no "$* (exit $r, no $c con '$m')"
+  }
+  python3 - "$TO" <<'PY'
+import os,random,struct,sys,zlib
+D=sys.argv[1]+'/'; R=random.Random(56); M=1<<20
+for d in ('st','new','big','big2','edge','oth','vac','one','solo','up/s'): os.makedirs(D+d)
+w=lambda n,b: open(D+n,'wb').write(b)
+f=[R.randbytes(3000+i*500) for i in range(6)]
+for i,b in enumerate(f): w('st/f%d.z'%i,b)
+g=bytearray(b'C'*200000)
+for i,b in enumerate(f): g[5000+i*20000:5000+i*20000+len(b)]=b
+w('g.bin',g); w('one/f0.z',f[0]); w('oth/x',R.randbytes(4000)); w('solo/tiny',b'x'*100)
+for i,b in enumerate(f): w('new/f%d.z'%i,(b[::-1]+b'N'*500) if i==2 else b[:-100] if i==3 else b[::-1])
+# 20 MB: en big.bin son iguales los primeros 18; en same.bin, todos
+b=R.randbytes(20*M); w('big/big',b)
+w('big.bin',b'x'*70000+b[:18*M]+R.randbytes(2*M)+b'y'*70000); w('same.bin',b'x'*70000+b+b'y'*70000)
+w('big2/big',b[::-1])
+# al borde de los bloques de 16 MB y al final
+o=bytearray(R.randbytes(40*M))
+for i,p in enumerate((100,16*M-100,16*M+9000,32*M-256,32*M-1)):
+    e=R.randbytes(3000 if i<4 else 256)
+    if i==4: p=len(o)-256
+    w('edge/e%d'%i,e); o[p:p+len(e)]=e
+w('edge.bin',o)
+def ent(n,p,s): n=n.encode(); return bytes([len(n)])+n.ljust(255,b'\0')+struct.pack('<qi',p,s)
+def mp(big,*e): return b'XTL1'+struct.pack('<i',len(big))+big.encode()+struct.pack('<i',len(e))+b''.join(e)
+w('up.map',mp('g.bin',ent('../../ESC.txt',5000,3000))); w('up2.map',mp('../../g.bin',ent('f0.z',5000,3000)))
+w('neg.map',b'XTL1'+struct.pack('<i',5)+b'g.bin'+struct.pack('<i',-1)); w('cut.map',b'XTL1ab'); w('junk',b'ABCDEFGH'*10)
+w('far.map',mp('g.bin',ent('f0.z',199000,3000)))
+w('old.map',mp('same.bin',ent('big',70000,20*M))); w('old1.map',mp('g.bin',*[ent('f%d.z'%i,5000+i*20000,len(b)) for i,b in enumerate(f)]))
+w('oldrep.map',mp('same.bin',ent('big',70000,16*M)))
+w('ex.bin',R.randbytes(9*M))
+PY
+  same() { cmp -s "$1" "$2" || no "$3: distintos"; }
+  differ() { cmp -s "$1" "$2" && no "$3: iguales"; true; }
+  # 56: un archivo mas largo que el bloque se compara entero
+  cp "$TO/big.bin" "$TO/w"
+  t 0 "nothing found" find -t2 "$TO/big" "$TO/w" "$TO/w.map"; [ ! -e "$TO/w.map" ] || no "find escribe un mapa vacio"
+  t 0 "nothing was changed" erase -t2 "$TO/big" "$TO/w" "$TO/w.map"; same "$TO/w" "$TO/big.bin" "erase de lo que no es igual"
+  t 0 "nothing was changed" replace -t2 "$TO/big" "$TO/big2" "$TO/w"; same "$TO/w" "$TO/big.bin" "replace de lo que no es igual"
+  t 0 "nothing found" generate -mzlib -t2 "$TO/big" "$TO/w" "$TO/w.xtl"
+  cp "$TO/same.bin" "$TO/w"
+  t 0 "1 places blanked" erase -t2 "$TO/big" "$TO/w" "$TO/s.map"; differ "$TO/w" "$TO/same.bin" "erase de 20 MB"
+  t 0 "1 places restored" decode "$TO/s.map" "$TO/big" "$TO/w"; same "$TO/w" "$TO/same.bin" "erase de 20 MB y decode"
+  grep "0.9.9at or older" "$TO/l" >/dev/null && no "aviso de mapa viejo en uno nuevo"
+  t 0 "1 places written" replace -t2 "$TO/big" "$TO/big2" "$TO/w" "$TO/s2.map"
+  t 0 "1 places restored" decode "$TO/s2.map" "$TO/big" "$TO/w"; same "$TO/w" "$TO/same.bin" "replace de 20 MB y decode"
+  # mapas de versiones anteriores: valen, y se dice cuando no son de fiar
+  t 0 "0.9.9at or older" decode "$TO/old.map" "$TO/big" "$TO/w"; t 0 "0.9.9at or older" decode "$TO/oldrep.map" "$TO/big" "$TO/w"
+  same "$TO/w" "$TO/same.bin" "decode de un mapa viejo"
+  t 0 "0.9.9at or older" extract "$TO/old.map" "$TO/same.bin" "$TO/x0"; same "$TO/x0/big" "$TO/big/big" "extract de un mapa viejo"
+  t 0 "6 files written" extract "$TO/old1.map" "$TO/g.bin" "$TO/x1"; diff -r "$TO/st" "$TO/x1" >/dev/null || no "extract de un mapa viejo"
+  # 62: al borde de un bloque y al final
+  t 0 "5 of 5 files found" find -t1 "$TO/edge" "$TO/edge.bin" "$TO/e1.map"; t 0 "5 of 5 files found" find -t3 "$TO/edge" "$TO/edge.bin" "$TO/e3.map"
+  same "$TO/e1.map" "$TO/e3.map" "find con -t1 y -t3"
+  # 57: replace no pasa del final del viejo
+  cp "$TO/g.bin" "$TO/r"
+  t 0 "the new one is longer" replace -t2 "$TO/st" "$TO/new" "$TO/r" "$TO/r.map"
+  { grep "f3.z: the new one is shorter" "$TO/l" >/dev/null && grep "6 places written" "$TO/l" >/dev/null; } || no "replace no dice lo que hizo"
+  differ "$TO/r" "$TO/g.bin" "replace"
+  t 0 "6 places restored" decode "$TO/r.map" "$TO/st" "$TO/r"; same "$TO/r" "$TO/g.bin" "replace con uno mas largo y decode"
+  t 1 "has none of the files found" replace "$TO/st" "$TO/oth" "$TO/r"; same "$TO/r" "$TO/g.bin" "replace sin nuevos"
+  # 58: primero el mapa
+  cp "$TO/g.bin" "$TO/e"
+  t 1 "cannot write" erase -t2 "$TO/st" "$TO/e" "$TO/nodir/e.map"; same "$TO/e" "$TO/g.bin" "erase sin poder escribir el mapa"
+  t 1 "cannot write" replace -t2 "$TO/st" "$TO/new" "$TO/e" "$TO/nodir/e.map"; same "$TO/e" "$TO/g.bin" "replace sin poder escribir el mapa"
+  if [ -e /dev/full ] && [ $LINUX = 1 ]; then
+    for c in erase "replace"; do
+      n=(); [ $c = replace ] && n=("$TO/new")
+      t 1 "rror" $c -t2 "$TO/st" ${n[@]+"${n[@]}"} "$TO/e" /dev/full; same "$TO/e" "$TO/g.bin" "$c con el disco lleno"
+    done
+  fi
+  # la carpeta de los streams dentro de la de los originales: se borraban ellos
+  mkdir "$TO/in" "$TO/in/st"; cp "$TO/big/big" "$TO/in/st/big"; cp "$TO/same.bin" "$TO/in/s.bin"
+  t 1 "keep the two folders apart" erase -t2 "$TO/in/st" "$TO/in" "$TO/in.map"
+  same "$TO/in/st/big" "$TO/big/big" "erase con los streams dentro"; same "$TO/in/s.bin" "$TO/same.bin" "erase con los streams dentro"
+  # 40, 69: el mapa no puede ser otra cosa; a uno que ya esta se le anade
+  for c in find erase; do
+    t 1 "is one of the files to read" $c -t2 "$TO/st" "$TO/e" "$TO/e"; cp "$TO/junk" "$TO/v"
+    t 1 "was not made by ytool" $c -t2 "$TO/st" "$TO/e" "$TO/v"; same "$TO/v" "$TO/junk" "$c sobre otro archivo"
+  done
+  t 1 "is one of the files to read" replace -t2 "$TO/st" "$TO/new" "$TO/e" "$TO/e"; same "$TO/e" "$TO/g.bin" "mapa sobre el original"
+  t 1 "was not made by ytool" generate -mzlib -t2 "$TO/st" "$TO/e" "$TO/v"; same "$TO/v" "$TO/junk" "generate sobre otro archivo"
+  t 0 "map written" find -t2 "$TO/st" "$TO/e" "$TO/m1"; cp "$TO/m1" "$TO/m2"
+  t 0 "0 entries (it had 6" find -t2 "$TO/st" "$TO/e" "$TO/m2"; same "$TO/m1" "$TO/m2" "find dos veces"
+  t 0 "1 entries" find -t2 "$TO/one" "$TO/e" "$TO/m3"; t 0 "5 entries (it had 1" find -t2 "$TO/st" "$TO/e" "$TO/m3"
+  t 0 "6 files written" extract "$TO/m3" "$TO/e" "$TO/x3"; diff -r "$TO/st" "$TO/x3" >/dev/null || no "extract de un mapa de dos find"
+  t 0 "database written" generate -mzlib -t2 "$TO/st" "$TO/e" "$TO/d1.xtl"; cp "$TO/d1.xtl" "$TO/d2.xtl"
+  t 0 "0 streams (6 were" generate -mzlib -t2 "$TO/st" "$TO/e" "$TO/d2.xtl"; same "$TO/d1.xtl" "$TO/d2.xtl" "generate dos veces"
+  # 59, 6, 70, 71: decode de un mapa
+  t 0 "6 places blanked" erase -t2 "$TO/st" "$TO/e" "$TO/e.map"; cp "$TO/e" "$TO/e0"
+  t 1 "f1.z: not found" decode "$TO/e.map" "$TO/one" "$TO/e"; same "$TO/e" "$TO/e0" "decode sin todos los archivos"
+  t 1 "the map says" decode "$TO/e.map" "$TO/new" "$TO/e"; same "$TO/e" "$TO/e0" "decode con archivos de otro largo"
+  t 1 "typo.bin not found" decode "$TO/e.map" "$TO/st" "$TO/typo.bin"; same "$TO/e" "$TO/e0" "decode con otro nombre"
+  t 1 "nofolder not found" decode "$TO/e.map" "$TO/nofolder" "$TO/e"
+  t 1 "decode needs the map" decode "$TO/e.map" "$TO/st"; t 1 "decode needs the map" decode "$TO/e.map"
+  t 1 "is not the file of this map" decode "$TO/far.map" "$TO/st" "$TO/e"; same "$TO/e" "$TO/e0" "decode en un archivo mas corto"
+  t 0 "6 places restored" decode "$TO/e.map" "$TO/st" "$TO/e"; same "$TO/e" "$TO/g.bin" "erase y decode"
+  # 4, 5: extract
+  mkdir -p "$TO/deep/x"
+  t 1 "cannot be used" extract "$TO/up.map" "$TO/g.bin" "$TO/deep/x/out"; [ ! -e "$TO/deep/ESC.txt" ] || no "extract fuera de la carpeta"
+  cp "$TO/st/f0.z" "$TO/up/s/f0.z"; mkdir -p "$TO/up/a/b"
+  cp "$TO/e0" "$TO/up/g.bin"
+  t 1 "cannot be used" decode "$TO/up2.map" "$TO/up/s" "$TO/up/a/b"; same "$TO/e0" "$TO/up/g.bin" "decode fuera de la carpeta"
+  t 1 "typo.bin not found" extract "$TO/m1" "$TO/typo.bin" "$TO/x4"
+  "$XTOOL" precomp -mzlib -t1 "$TO/g.bin" "$TO/g.ytp" >/dev/null 2>&1
+  t 1 "is a .ytp, not a map" extract "$TO/g.ytp" "$TO/g.bin" "$TO/x4"; t 1 "is not a map" extract "$TO/junk" "$TO/g.bin" "$TO/x4"
+  for m in cut neg; do t 1 "damaged or cut" extract "$TO/$m.map" "$TO/g.bin" "$TO/x4"; t 1 "damaged or cut" decode "$TO/$m.map" "$TO/st" "$TO/e"; done
+  "$XTOOL" extract "$TO/m1" "$TO/g.bin" > "$TO/l" 2>&1 && no "extract sin carpeta"
+  [ ! -e "$TO/x4" ] || no "extract hace la carpeta antes de tiempo"
+  # 68: lo que no hizo nada lo dice
+  t 0 "nothing found" find "$TO/oth" "$TO/g.bin" "$TO/n.map"
+  for c in find erase "generate -mzlib"; do
+    t 1 "nothing to look for" $c "$TO/vac" "$TO/g.bin" "$TO/n.map"; t 1 "nothing to look for" $c "$TO/solo" "$TO/g.bin" "$TO/n.map"
+    t 1 "nothing to search" $c "$TO/st" "$TO/st/f0.z" "$TO/n.map"
+  done
+  t 1 "nodir not found" generate -mzlib "$TO/nodir" "$TO/g.bin" "$TO/n.map"
+  t 1 "give the codec" generate "$TO/st" "$TO/g.bin" "$TO/n.map"; t 1 "'nada' not found" generate -mnada "$TO/st" "$TO/g.bin" "$TO/n.map"
+  [ ! -e "$TO/n.map" ] || no "un mapa de nada"
+  # 60, 61: decode de execute
+  if [ $LINUX = 1 ]; then
+    t 0 "" execute -c4mb -t2 "$TO/ex.bin" "$TO/ex.x" gzip -1c {stdin} {stdout}
+    t 1 "gave no output for chunk 0" decode -t2 "$TO/ex.x" "$TO/ex.o" gzip -dc {stdin}; [ ! -e "$TO/ex.o" ] || no "decode de execute deja su salida"
+    t 0 "" decode -t2 "$TO/ex.x" "$TO/ex.o" gzip -dc {stdin} {stdout}; same "$TO/ex.bin" "$TO/ex.o" "execute y decode"
+    head -c -9 "$TO/ex.x" > "$TO/ex.c"
+    for n in 1 2 4; do t 1 "ex.c is damaged or cut short" decode -t$n "$TO/ex.c" "$TO/ex.d" gzip -dc {stdin} {stdout}; [ ! -e "$TO/ex.d" ] || no "decode de execute deja media salida"; done
+    # el primer trozo falla en el acto y los otros mas tarde: se colgaba siempre
+    # (en decode, {filein} es data.out)
+    printf '#!/bin/sh\nn=$(head -c 1 data.out | od -An -tu1); [ $n = 1 ] && exit 1; sleep 1; exit 1\n' > "$TO/slow"; chmod +x "$TO/slow"
+    python3 -c 'import struct,sys
+open(sys.argv[1],"wb").write(b"XTL2"+b"".join(b"\0"+struct.pack("<q",4)+bytes([i])*4 for i in (1,2,3,4))+b"\0"+struct.pack("<q",-2**63))' "$TO/slow.x"
+    for n in 2 4; do t 1 "failed on chunk 0" decode -t$n "$TO/slow.x" "$TO/slow.o" "$TO/slow" {filein} {fileout}; done
+  fi
+  rm -rf "$TO"
+  if [ $ok = 1 ]; then echo "-- find, erase, replace, extract, generate, decode de un mapa y de execute: ok --"; pass=$((pass+1))
+  else echo "-- *** 0.9.9au herramientas: comportamiento equivocado *** --"; fail=$((fail+1)); fi
+fi
+
 echo "-- resumen: $pass OK, $fail FAIL ($err por exit code != 0, $dead por codec muerto) --"
 [ "$dead" -gt 0 ] && echo "AVISO: $dead caso(s) fueron reversibles pero el codec no proceso NINGUN stream (guardo literal)."
 [ "$err" -gt 0 ] && echo "AVISO: $err caso(s) abortaron; eso NO es un fallo de reversibilidad. Artefactos en $FAILDIR/"

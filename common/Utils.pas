@@ -712,6 +712,7 @@ function CreateProcessU(const CmdLine: String; Inherit: BOOL; Flags: DWORD;
 {$ENDIF}
 function GetFileList(const APath: TArray<string>; SubDir: Boolean = True)
   : TArray<string>;
+function SafeRelativeName(const Name: String): String;
 procedure FileReadBuffer(Handle: THandle; var Buffer; Count: NativeInt);
 procedure FileWriteBuffer(Handle: THandle; const Buffer; Count: NativeInt);
 procedure CloseHandleEx(var Handle: THandle);

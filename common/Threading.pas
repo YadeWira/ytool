@@ -155,7 +155,11 @@ procedure TTask.SetStatus(Value: TThreadStatus);
 begin
   FLock.Enter;
   try
-    FStatus := Value;
+    // 0.9.9au: "terminated" is final. A task still at work when Destroy asked
+    // it to end wrote "ready" over it at its end, and waited for ever, with
+    // Destroy waiting for it: execute's decode hung when the program failed
+    if FStatus <> tsTerminated then
+      FStatus := Value;
   finally
     FLock.Leave;
   end;

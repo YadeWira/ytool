@@ -45,6 +45,7 @@ uses
   DirUtils in 'compat\DirUtils.pas',
   WinArgs in 'compat\WinArgs.pas', // ParamStr keeps accents and ñ on Windows (0.9.9n)
   StrUtils,
+  RTLConsts,
   Classes,
   Types,
   Math,
@@ -111,7 +112,8 @@ uses
   IOReplace in 'io\IOReplace.pas',
   IOExecute in 'io\IOExecute.pas',
   IODecode in 'io\IODecode.pas',
-  IOCommon in 'io\IOCommon.pas';
+  IOCommon in 'io\IOCommon.pas',
+  IOScan in 'io\IOScan.pas';
 
 {$IFDEF MSWINDOWS}
 // FPC: the {$SETPEFLAGS} evaluator does not resolve unit constants; we use the
@@ -583,6 +585,22 @@ begin
     if (Pos('*', Paths[I]) = 0) and (Pos('?', Paths[I]) = 0) and
       not FileExists(Paths[I]) and not DirectoryExists(Paths[I]) then
       raise Exception.CreateFmt('%s: %s not found', [What, Paths[I]]);
+end;
+
+// 0.9.9au: the first 4 bytes of a file, 0 when it has not that many
+function ReadMagic(Input: TStream): Integer;
+var
+  N, R: Integer;
+begin
+  Result := 0;
+  N := 0;
+  while N < Result.Size do
+  begin
+    R := Input.Read((PByte(@Result) + N)^, Result.Size - N);
+    if R <= 0 then
+      exit(0);
+    Inc(N, R);
+  end;
 end;
 
 procedure MissingFiles(Help: THelpProc);
@@ -1086,7 +1104,13 @@ begin
         MissingFiles(DbgMain.PrintHelp)
       else
       begin
+        NeedPaths('generate', [ParamArg[1, 0], ParamArg[1, 1]]);
         DbgMain.Parse(ParamArg[0], GenerateEnc);
+        // 0.9.9au: a database with no codec, or an unknown one, was written
+        if GenerateEnc.Method = '' then
+          raise Exception.Create('generate: give the codec of the streams with ' +
+            '-m<codec>, as -mzlib');
+        GenerateEnc.Method := PrecompMain.CheckMethods(GenerateEnc.Method);
         DbgMain.Encode(ParamArg[1, 0], ParamArg[1, 1], ParamArg[1, 2],
           GenerateEnc);
       end;
@@ -1121,14 +1145,14 @@ begin
           ParamArgSafe(1, 3), ReplaceEnc);
       end;
     if ParamStr(1).StartsWith(CommandExtract, True) then
-      if (Length(ParamArg[0]) = 0) and (Length(ParamArg[1]) = 0) then
+      if Length(ParamArg[1]) < 3 then
         MissingFiles(IODecode.PrintHelpExtract)
       else
       begin
         Input := TBufferedStream.Create(GetInStream(ParamArgSafe(1, 0)), True,
           BufferSize);
         try
-          Input.ReadBuffer(I, I.Size);
+          I := ReadMagic(Input);
           case I of
             YTOOL_IODEC:
               begin
@@ -1136,6 +1160,13 @@ begin
                 IODecode.Extract(Input, ParamArgSafe(1, 1),
                   ParamArgSafe(1, 2), IOExt);
               end;
+            // 0.9.9au: anything else ended with exit code 0 and nothing done
+            YTOOL_PRECOMP, YTOOL_PRECOMP2:
+              raise Exception.CreateFmt('extract: %s is a .ytp, not a map of ' +
+                'find or erase: ytool decode unpacks it', [ParamArg[1, 0]]);
+          else
+            raise Exception.CreateFmt('extract: %s is not a map made by find, ' +
+              'erase or replace', [ParamArg[1, 0]]);
           end;
         finally
           Input.Free;
@@ -1156,10 +1187,13 @@ begin
         RefuseFolder(ParamArg[1, 1]);
         Output := TBufferedStream.Create(GetOutStream(ParamArg[1, 1]), False,
           BufferSize);
+        // 0.9.9au: as precomp, an error leaves no half an output
+        RegisterOutput(Output, ParamArg[1, 1]);
         try
           IOExecute.Encode(Input, Output, StrArray, ExecuteEnc);
         finally
           Input.Free;
+          OutputClosing(Output, ParamArg[1, 1]);
           Output.Free;
         end;
       end;
@@ -1229,6 +1263,12 @@ begin
               end;
             YTOOL_IODEC:
               begin
+                // 0.9.9au: with a name missing it was an access violation
+                if Length(ParamArg[1]) <> 3 then
+                  raise Exception.CreateFmt('%s is a map of find, erase or ' +
+                    'replace: decode needs the map, the folder of the streams ' +
+                    'and the original: ytool decode map streams original',
+                    [ParamArg[1, 0]]);
                 IODecode.ParseDecode(ParamArg[0], IODec);
                 IODecode.Decode(Input, ParamArg[1, 1], ParamArg[1, 2], IODec);
               end;
@@ -1241,9 +1281,23 @@ begin
                 IOExecute.CheckProgram(StrArray);
                 Output := TBufferedStream.Create(GetOutStream(ParamArgSafe(1, 1)
                   ), False, BufferSize);
+                RegisterOutput(Output, ParamArgSafe(1, 1));
                 try
-                  IOExecute.Decode(Input, Output, StrArray, ExecuteDec);
+                  try
+                    IOExecute.Decode(Input, Output, StrArray, ExecuteDec);
+                  except
+                    on E: EReadError do
+                    begin
+                      // the input ended early (an error of the disk has its
+                      // own message)
+                      if E.Message <> SReadError then
+                        raise;
+                      raise EReadError.CreateFmt('%s is damaged or cut short',
+                        [ParamArg[1, 0]]);
+                    end;
+                  end;
                 finally
+                  OutputClosing(Output, ParamArgSafe(1, 1));
                   Output.Free;
                 end;
               end;

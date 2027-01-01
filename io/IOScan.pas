@@ -1,0 +1,411 @@
+unit IOScan;
+
+{$POINTERMATH ON}
+
+// 0.9.9au: where the files of a folder sit inside a bigger one, for find, erase,
+// replace and generate (each had its own copy of this)
+
+interface
+
+uses
+  Threading, Utils, Cleanup, DirUtils, IOCommon,
+{$IFDEF UNIX}
+  BaseUnix,
+{$ENDIF}
+  SysUtils, Classes, Math;
+
+const
+  MinSize1 = 256;     // of a file to look for
+  MinSize2 = 65536;   // of the file they are looked for in
+
+type
+  TFound = record
+    Index: Integer;   // in Files
+    Position: Int64;
+    Size: Integer;
+  end;
+
+  TScanInfo = record
+    Index: Integer;
+    CRCSize, ActualSize: Integer;
+    CRC1, CRC2: Cardinal;
+  end;
+
+  TScanner = class
+  private
+    FFiles, FNames: TArray<String>;
+    FBig: String;
+    FInfo: TArray<TArray<TArray<TScanInfo>>>;
+    FCount: TArray<TArray<Integer>>;
+    FData: TDataStore1;
+    FFound: TArray<TArray<TFound>>;
+    FFoundCount: TArray<Integer>;
+    FTasks: TArray<TTask>;
+    procedure Load(ChunkSize: Integer);
+    function SameBytes(const Info: TScanInfo; Ptr: PByte; Have: NativeInt;
+      Position: Int64): Boolean;
+    procedure Search(X: IntPtr);
+  public
+    // Input: the folder (or file, or pattern) with the files to look for
+    constructor Create(const Cmd, Input: String; ChunkSize, Threads: Integer);
+    destructor Destroy; override;
+    // in order, none over another, and each compared to its last byte
+    function Scan(const FileName: String): TArray<TFound>;
+    property Files: TArray<String> read FFiles;
+    property Names: TArray<String> read FNames;
+  end;
+
+// The files to search. Map, which may be in the same folder, is not one
+function BigFiles(const Cmd, Input, Map: String): TArray<String>;
+// Cmd changes Big: none of Files may be one of them
+procedure CheckApart(const Cmd: String; const Files, Big: TArray<String>);
+// "3 of the 4 files found in game.pak, in 5 places"
+procedure SayFound(const Cmd, Input: String; Scanner: TScanner;
+  const Found: TArray<TArray<TFound>>; const IfNone: String);
+
+implementation
+
+constructor TScanner.Create(const Cmd, Input: String;
+  ChunkSize, Threads: Integer);
+var
+  I, N: Integer;
+  BaseDir, Name: String;
+  LList: TArray<String>;
+begin
+  inherited Create;
+  BaseDir := BaseDirOf(Input);
+  LList := GetFileList([Input], True);
+  SetLength(FFiles, Length(LList));
+  SetLength(FNames, Length(LList));
+  N := 0;
+  for I := Low(LList) to High(LList) do
+  begin
+    Name := RelName(LList[I], BaseDir);
+    if FileSize(LList[I]) < MinSize1 then
+      WriteLn(ErrOutput, Format('Skipped %s (Smaller than %d)',
+        [Name, MinSize1]))
+    else if FileSize(LList[I]) > Integer.MaxValue then
+      WriteLn(ErrOutput, Format('Skipped %s (Larger than %d)',
+        [Name, Integer.MaxValue]))
+    else if Length(Name) > 255 then
+      // it was cut in the map, and nothing found the file again
+      WriteLn(ErrOutput, Format('Skipped %s (its name is longer than 255)',
+        [Name]))
+    else
+    begin
+      FFiles[N] := LList[I];
+      FNames[N] := Name;
+      Inc(N);
+    end;
+  end;
+  SetLength(FFiles, N);
+  SetLength(FNames, N);
+  if N = 0 then
+    raise Exception.CreateFmt('%s: there is nothing to look for in %s (files ' +
+      'of %d bytes or more)', [Cmd, Input, MinSize1]);
+  Load(ChunkSize);
+  FData := TDataStore1.Create(nil, True, Threads, ChunkSize);
+  SetLength(FFound, Threads);
+  SetLength(FFoundCount, Threads);
+  SetLength(FTasks, Threads);
+  for I := Low(FTasks) to High(FTasks) do
+  begin
+    FTasks[I] := TTask.Create(I);
+    FTasks[I].Perform(Search);
+  end;
+end;
+
+destructor TScanner.Destroy;
+var
+  I: Integer;
+begin
+  for I := Low(FTasks) to High(FTasks) do
+    FTasks[I].Free;
+  FData.Free;
+  inherited Destroy;
+end;
+
+procedure TScanner.Load(ChunkSize: Integer);
+const
+  BufferSize = 65536;
+var
+  Buffer: array [0 .. BufferSize - 1] of Byte;
+  A: Word;
+  B: Byte;
+  I, J: Integer;
+  LInfo: TScanInfo;
+  FStream: TFileStream;
+begin
+  SetLength(FInfo, $10000);
+  SetLength(FCount, $10000);
+  for I := Low(FInfo) to High(FInfo) do
+  begin
+    SetLength(FInfo[I], $100);
+    SetLength(FCount[I], $100);
+    for J := Low(FCount[I]) to High(FCount[I]) do
+      FCount[I, J] := 0;
+  end;
+  for I := Low(FFiles) to High(FFiles) do
+  begin
+    FStream := TInputFile.Create(FFiles[I], fmShareDenyNone);
+    with FStream do
+      try
+        ReadBuffer(Buffer[0], MinSize1);
+        PByte(@A)[0] := Buffer[0];
+        PByte(@A)[1] := Buffer[1];
+        B := Buffer[MinSize1 - 1];
+        J := MinSize1;
+        LInfo.Index := I;
+        LInfo.CRCSize := J;
+        LInfo.ActualSize := FileSize(FFiles[I]);
+        LInfo.CRC1 := Utils.Hash32(0, @Buffer[0], J);
+        LInfo.CRC2 := LInfo.CRC1;
+        while (J > 0) and (LInfo.CRCSize < ChunkSize) do
+        begin
+          J := Read(Buffer[0], Min(ChunkSize - LInfo.CRCSize, BufferSize));
+          Inc(LInfo.CRCSize, J);
+          LInfo.CRC2 := Utils.Hash32(LInfo.CRC2, @Buffer[0], J);
+        end;
+      finally
+        Free;
+      end;
+    Insert(LInfo, FInfo[A, B], Length(FInfo[A, B]));
+    Inc(FCount[A, B]);
+  end;
+end;
+
+// The hashes say that the first bytes are the same (up to -c of them); this
+// compares all: a longer file was taken with its first 16 MB, and erase blanked
+// the rest, whatever it was. Ptr: Have bytes of the big file from Position, in
+// memory; what follows is read.
+function TScanner.SameBytes(const Info: TScanInfo; Ptr: PByte; Have: NativeInt;
+  Position: Int64): Boolean;
+const
+  BufferSize = 65536;
+var
+  B1, B2: array [0 .. BufferSize - 1] of Byte;
+  S1, S2: TFileStream;
+  Left, N: Integer;
+begin
+  Result := False;
+  // a file is not inside itself (its folder may hold the big one)
+  if SameFolder(FFiles[Info.Index], FBig) then
+    exit;
+  S2 := nil;
+  S1 := TInputFile.Create(FFiles[Info.Index], fmShareDenyNone);
+  try
+    Left := Info.ActualSize;
+    while Left > 0 do
+    begin
+      N := Min(Left, BufferSize);
+      if Have > 0 then
+        N := Min(N, Have);
+      if S1.Read(B1[0], N) <> N then
+        exit;
+      if Have > 0 then
+      begin
+        if not CompareMem(@B1[0], Ptr, N) then
+          exit;
+        Inc(Ptr, N);
+        Dec(Have, N);
+      end
+      else
+      begin
+        if S2 = nil then
+        begin
+          S2 := TInputFile.Create(FBig, fmShareDenyNone);
+          S2.Position := Position;
+        end;
+        if (S2.Read(B2[0], N) <> N) or not CompareMem(@B1[0], @B2[0], N) then
+          exit;
+      end;
+      Inc(Position, N);
+      Dec(Left, N);
+    end;
+    Result := True;
+  finally
+    S2.Free;
+    S1.Free;
+  end;
+end;
+
+procedure TScanner.Search(X: IntPtr);
+var
+  Ptr: PByte;
+  Y: Integer;
+  C: Word;
+  D: Byte;
+  Pos, Size, SizeEx: NativeInt;
+  CRC: Cardinal;
+  F: Boolean;
+begin
+  Ptr := FData.Slot(X).Memory;
+  Pos := 0;
+  // The block is followed by the next one in memory, so a file can start at any
+  // of its bytes; in the last block, where MinSize1 are left. (The last
+  // MinSize1 bytes of every block were not looked at.)
+  SizeEx := FData.ActualSize(X);
+  Size := Min(FData.Size(X), SizeEx - MinSize1 + 1);
+  while Pos < Size do
+  begin
+    C := PWord(Ptr + Pos)^;
+    D := (Ptr + Pos + MinSize1 - 1)^;
+    if (FCount[C, D] > 0) then
+    begin
+      F := False;
+      CRC := Utils.Hash32(0, Ptr + Pos, MinSize1);
+      for Y := 0 to FCount[C, D] - 1 do
+      begin
+        if (FInfo[C, D, Y].CRCSize <= (SizeEx - Pos)) then
+          if (CRC = FInfo[C, D, Y].CRC1) and
+            (Utils.Hash32(CRC, Ptr + Pos + MinSize1, FInfo[C, D,
+            Y].CRCSize - MinSize1) = FInfo[C, D, Y].CRC2) and
+            SameBytes(FInfo[C, D, Y], Ptr + Pos, SizeEx - Pos,
+            FData.Position(X) + Pos) then
+          begin
+            if FFoundCount[X] = Length(FFound[X]) then
+              SetLength(FFound[X], Max(64, FFoundCount[X] * 2));
+            FFound[X][FFoundCount[X]].Index := FInfo[C, D, Y].Index;
+            FFound[X][FFoundCount[X]].Position := FData.Position(X) + Pos;
+            FFound[X][FFoundCount[X]].Size := FInfo[C, D, Y].ActualSize;
+            Inc(FFoundCount[X]);
+            Inc(Pos, FInfo[C, D, Y].ActualSize);
+            F := True;
+            break;
+          end;
+      end;
+      if F then
+        continue;
+    end;
+    Inc(Pos);
+  end;
+end;
+
+function TScanner.Scan(const FileName: String): TArray<TFound>;
+var
+  FStream: TFileStream;
+  J, K, N: Integer;
+  LastStream: Int64;
+begin
+  SetLength(Result, 0);
+  N := 0;
+  LastStream := 0;
+  FBig := FileName;
+  FStream := TInputFile.Create(FileName, fmShareDenyNone);
+  try
+    FData.ChangeInput(FStream);
+    FData.Load;
+    while not FData.Done do
+    begin
+      for J := Low(FTasks) to High(FTasks) do
+      begin
+        FFoundCount[J] := 0;
+        FTasks[J].Start;
+      end;
+      WaitForAll(FTasks);
+      for J := Low(FTasks) to High(FTasks) do
+        FTasks[J].RaiseError;
+      for J := Low(FTasks) to High(FTasks) do
+        for K := 0 to FFoundCount[J] - 1 do
+          // (not over the one before, which may come from another block)
+          if FFound[J][K].Position >= LastStream then
+          begin
+            if N = Length(Result) then
+              SetLength(Result, Max(64, N * 2));
+            Result[N] := FFound[J][K];
+            LastStream := Result[N].Position + Result[N].Size;
+            Inc(N);
+          end;
+      FData.Load;
+    end;
+  finally
+    FStream.Free;
+  end;
+  SetLength(Result, N);
+end;
+
+function BigFiles(const Cmd, Input, Map: String): TArray<String>;
+var
+  I: Integer;
+  LList: TArray<String>;
+begin
+  SetLength(Result, 0);
+  LList := GetFileList([Input], True);
+  for I := Low(LList) to High(LList) do
+    if (Map <> '') and SameFolder(LList[I], Map) then
+      continue
+    else if FileSize(LList[I]) < MinSize2 then
+      WriteLn(ErrOutput, Format('Skipped %s (Smaller than %d)',
+        [RelName(LList[I], BaseDirOf(Input)), MinSize2]))
+    else
+      Insert(LList[I], Result, Length(Result));
+  if Length(Result) = 0 then
+    raise Exception.CreateFmt('%s: there is nothing to search in %s (files of ' +
+      '%d bytes or more)', [Cmd, Input, MinSize2]);
+end;
+
+// the same for two names of one file
+function FileKey(const Path: String): String;
+{$IFDEF UNIX}
+var
+  St: BaseUnix.Stat;
+begin
+  if FpStat(Path, St) = 0 then
+    Result := IntToStr(St.st_dev) + ':' + IntToStr(St.st_ino)
+  else
+    Result := Path;
+end;
+{$ELSE}
+begin
+  Result := AnsiLowerCase(Path);
+end;
+{$ENDIF}
+
+procedure CheckApart(const Cmd: String; const Files, Big: TArray<String>);
+var
+  Keys: TStringList;
+  I: Integer;
+begin
+  Keys := TStringList.Create;
+  try
+    for I := Low(Big) to High(Big) do
+      Keys.Add(FileKey(Big[I]));
+    Keys.CaseSensitive := True;
+    Keys.Sorted := True;
+    for I := Low(Files) to High(Files) do
+      if Keys.IndexOf(FileKey(Files[I])) >= 0 then
+        raise Exception.CreateFmt('%s: %s is one of the files to change too: ' +
+          'keep the two folders apart. Nothing was changed', [Cmd, Files[I]]);
+  finally
+    Keys.Free;
+  end;
+end;
+
+procedure SayFound(const Cmd, Input: String; Scanner: TScanner;
+  const Found: TArray<TArray<TFound>>; const IfNone: String);
+var
+  I, J, N, Places: Integer;
+  Seen: TArray<Boolean>;
+begin
+  SetLength(Seen, Length(Scanner.Files));
+  for I := 0 to High(Seen) do
+    Seen[I] := False;
+  N := 0;
+  Places := 0;
+  for I := 0 to High(Found) do
+    for J := 0 to High(Found[I]) do
+    begin
+      if not Seen[Found[I][J].Index] then
+        Inc(N);
+      Seen[Found[I][J].Index] := True;
+      Inc(Places);
+    end;
+  if Places = 0 then
+    WriteLine(Format('%s: nothing found: none of the %d files is in %s; %s',
+      [Cmd, Length(Seen), Input, IfNone]))
+  else
+    WriteLine(Format('%s: %d of %d files found in %s, in %d places',
+      [Cmd, N, Length(Seen), Input, Places]));
+end;
+
+end.

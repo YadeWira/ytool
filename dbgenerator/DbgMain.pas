@@ -5,7 +5,7 @@ interface
 uses
   Threading, Utils, Cleanup, SynCommons, SynCrypto, ParseClass, ParseExpr,
   CliUI, PrecompHelp,
-  DbgUtils,
+  DbgUtils, IOCommon, IOScan,
 {$IFDEF MSWINDOWS}
   Windows, ShlObj,
 {$ENDIF}
@@ -29,32 +29,15 @@ procedure Encode(Input1, Input2, Output: String; Options: TEncodeOptions);
 implementation
 
 const
-  MinSize1 = 256;
-  MinSize2 = 65536;
   HashSize = 4 * 1024 * 1024;
 
 type
-  PScanInfo = ^TScanInfo;
-
-  TScanInfo = record
-    CRCSize, ActualSize: Integer;
-    CRC1, CRC2: Cardinal;
-  end;
-
   PHashStruct = ^THashStruct;
 
   THashStruct = record
     Size: Integer;
     Hash: Cardinal;
   end;
-
-var
-  SearchInfo: TArray<TArray<TArray<TScanInfo>>>;
-  SearchCount: TArray<TArray<Integer>>;
-  { Estado compartido con el trabajador DbThread (antes capturado por un
-    closure; FPC 3.2.2 no tiene metodos anonimos). }
-  DataStore: TDataStore1;
-  InfoStore: TArray<TListEx<TEntryStruct>>;
 
 procedure PrintHelp;
 begin
@@ -65,7 +48,9 @@ begin
   WriteLine('  Finds each file of the streams folder in original and writes their');
   WriteLine('  signatures and the codec given with -m. Saved next to ytool as');
   WriteLine('  <name>.xtl it becomes a codec: precomp -m<name> finds those streams');
-  WriteLine('  by their signatures and processes them with that codec.');
+  WriteLine('  by their signatures and processes them with that codec. A database that');
+  WriteLine('  is there is added to. Streams under 256 bytes are not looked for, nor is');
+  WriteLine('  anything in an original under 64 KB.');
   HelpSection('Examples');
   WriteLine('  ytool generate -mzlib streams game.pak game.xtl');
   WriteLine('  ytool precomp -mgame game.pak game.ytp');
@@ -108,10 +93,7 @@ begin
     S := ReplaceText(S, 'M', '* 1024^2');
     S := ReplaceText(S, 'G', '* 1024^3');
     Options.ChunkSize := Max(4194304, Round(ExpParse.Evaluate(S)));
-    S := ArgParse.AsString('-t', 0, '50p');
-    S := ReplaceText(S, 'p', '%');
-    S := ReplaceText(S, '%', '%*' + CPUCores.ToString);
-    Options.Threads := Max(1, Round(ExpParse.Evaluate(S)));
+    Options.Threads := ConvertToThreads(ArgParse.AsString('-t', 0, '50p'));
     S := ArgParse.AsString('-c', 0, '1792mb');
     S := ReplaceText(S, 'KB', '* 1024^1');
     S := ReplaceText(S, 'MB', '* 1024^2');
@@ -164,67 +146,68 @@ begin
   end;
 end;
 
-procedure DbThread(X: IntPtr);
+type
+  // what a database says of one original: Head is all but its streams
+  TDbRecord = record
+    Head: TBytes;
+    Entries: TArray<TEntryStruct>;
+  end;
+
+function ReadDatabase(const FileName: String): TArray<TDbRecord>;
 var
-  Ptr: PByte;
-  Y: Integer;
-  C: Word;
-  D: Byte;
-  Pos, Size, SizeEx: NativeInt;
-  CRC: Cardinal;
-  E: TEntryStruct;
-  F: Boolean;
-begin
-  Ptr := DataStore.Slot(X).Memory;
-  Pos := 0;
-  Size := DataStore.Size(X) - MinSize1;
-  SizeEx := DataStore.ActualSize(X);
-  while Pos < Size do
+  M: TMemoryStream;
+  Start, I: Integer;
+
+  procedure Need(Count: Int64);
   begin
-    C := PWord(Ptr + Pos)^;
-    D := (Ptr + Pos + MinSize1 - 1)^;
-    if (SearchCount[C, D] > 0) then
+    if (Count < 0) or (Count > M.Size - M.Position) then
+      raise Exception.CreateFmt('generate: the database %s is damaged or cut ' +
+        'short', [FileName]);
+  end;
+
+  function Skip(ItemSize: Integer): Integer;
+  begin
+    Need(Result.Size);
+    M.ReadBuffer(Result, Result.Size);
+    Need(Int64(Result) * ItemSize);
+    M.Seek(Int64(Result) * ItemSize, soCurrent);
+  end;
+
+begin
+  SetLength(Result, 0);
+  M := TMemoryStream.Create;
+  try
+    M.LoadFromFile(FileName);
+    M.Position := SizeOf(Integer);
+    while M.Position < M.Size do
     begin
-      F := False;
-      CRC := Utils.CRC32(0, Ptr + Pos, MinSize1);
-      for Y := 0 to SearchCount[C, D] - 1 do
+      Start := M.Position;
+      Need(3 * SizeOf(Integer));
+      M.Seek(3 * SizeOf(Integer), soCurrent);
+      Skip(SizeOf(THashStruct));
+      Skip(1);
+      SetLength(Result, Length(Result) + 1);
+      with Result[High(Result)] do
       begin
-        if (SearchInfo[C, D, Y].CRCSize <= (SizeEx - Pos)) then
-          if (CRC = SearchInfo[C, D, Y].CRC1) and
-            (Utils.CRC32(CRC, Ptr + Pos + MinSize1, SearchInfo[C, D,
-            Y].CRCSize - MinSize1) = SearchInfo[C, D, Y].CRC2) then
-          begin
-            E.Position := DataStore.Position(X) + Pos;
-            E.OldSize := SearchInfo[C, D, Y].ActualSize;
-            E.NewSize := 0;
-            E.DepthSize := 0;
-            InfoStore[X].Add(E);
-            Inc(Pos, E.OldSize);
-            F := True;
-            break;
-          end;
+        SetLength(Head, M.Position - Start);
+        Move((PByte(M.Memory) + Start)^, Head[0], Length(Head));
+        I := Skip(SizeOf(TEntryStruct));
+        SetLength(Entries, I);
+        if I > 0 then
+          Move((PByte(M.Memory) + M.Position - Int64(I) * SizeOf(TEntryStruct))^,
+            Entries[0], I * SizeOf(TEntryStruct));
       end;
-      if F then
-        continue;
     end;
-    Inc(Pos);
+  finally
+    M.Free;
   end;
 end;
 
 procedure Encode(Input1, Input2, Output: String; Options: TEncodeOptions);
-const
-  BufferSize = 65536;
 var
-  Buffer: array [0 .. BufferSize - 1] of Byte;
-  A: Word;
-  B: Byte;
-  I, J, K: Integer;
-  LastStream: Int64;
-  Found1, Found2: Boolean;
-  CountPos: NativeInt;
-  BaseDir: String;
+  Buffer: array [0 .. MinSize2 - 1] of Byte;
+  I, J, K, N, Added, Total: Integer;
   LList: TArray<String>;
-  LSInfo: TScanInfo;
   LEntry: TEntryStruct;
   LBytes: TBytes;
   Hash: Cardinal;
@@ -232,173 +215,111 @@ var
   HashCount: Integer;
   FStream: TFileStream;
   OStream, MStream: TMemoryStream;
-  Tasks: TArray<TTask>;
-begin
-  SetLength(SearchInfo, $10000);
-  SetLength(SearchCount, $10000);
-  for I := Low(SearchInfo) to High(SearchInfo) do
+  Scanner: TScanner;
+  Found: TArray<TArray<TFound>>;
+  Old: TArray<TDbRecord>;
+  Entries: TArray<TEntryStruct>;
+
+  // running it again wrote every stream twice
+  function IsThere(const E: TEntryStruct): Boolean;
+  var
+    X, Lo, Hi, Mid: Integer;
   begin
-    SetLength(SearchInfo[I], $100);
-    SetLength(SearchCount[I], $100);
-    for J := Low(SearchCount[I]) to High(SearchCount[I]) do
-      SearchCount[I, J] := 0;
-  end;
-  if FileExists(Input1) then
-    BaseDir := ExtractFilePath(TPath.GetFullPath(Input1))
-  else if DirectoryExists(Input1) then
-    BaseDir := IncludeTrailingPathDelimiter(TPath.GetFullPath(Input1))
-  else
-    BaseDir := ExtractFilePath(TPath.GetFullPath(Input1));
-  LList := GetFileList([Input1], True);
-  SetLength(Tasks, Options.Threads);
-  for I := Low(Tasks) to High(Tasks) do
-    Tasks[I] := TTask.Create(I);
-  for I := Low(LList) to High(LList) do
-  begin
-    if InRange(FileSize(LList[I]), MinSize1, Integer.MaxValue) then
-    begin
-      FStream := TInputFile.Create(LList[I], fmShareDenyNone);
-      with FStream do
-        try
-          ReadBuffer(Buffer[0], MinSize1);
-          PByte(@A)[0] := Buffer[0];
-          PByte(@A)[1] := Buffer[1];
-          B := Buffer[MinSize1 - 1];
-          J := MinSize1;
-          LSInfo.CRCSize := J;
-          LSInfo.ActualSize := FileSize(LList[I]);
-          LSInfo.CRC1 := Utils.CRC32(0, @Buffer[0], J);
-          LSInfo.CRC2 := LSInfo.CRC1;
-          while (J > 0) and (LSInfo.CRCSize < Options.ChunkSize) do
-          begin
-            J := Read(Buffer[0], Min(Options.ChunkSize - LSInfo.CRCSize,
-              BufferSize));
-            Inc(LSInfo.CRCSize, J);
-            LSInfo.CRC2 := Utils.CRC32(LSInfo.CRC2, @Buffer[0], J);
-          end;
-          Insert(LSInfo, SearchInfo[A, B], Length(SearchInfo[A, B]));
-          Inc(SearchCount[A, B]);
-        finally
-          Free;
+    Result := False;
+    for X := 0 to High(Old) do
+      if (Length(Old[X].Head) = MStream.Size) and
+        CompareMem(@Old[X].Head[0], MStream.Memory, MStream.Size) then
+      begin
+        // (generate writes them in order)
+        Lo := 0;
+        Hi := High(Old[X].Entries);
+        while Lo <= Hi do
+        begin
+          Mid := (Lo + Hi) div 2;
+          if Old[X].Entries[Mid].Position < E.Position then
+            Lo := Mid + 1
+          else if Old[X].Entries[Mid].Position > E.Position then
+            Hi := Mid - 1
+          else
+            exit(Old[X].Entries[Mid].OldSize = E.OldSize);
         end;
-    end
-    else if FileSize(LList[I]) < MinSize1 then
-      WriteLn(ErrOutput, Format('Skipped %s (Smaller than %d)',
-        [ReplaceText(LList[I], BaseDir, ''), MinSize1]))
-    else if FileSize(LList[I]) > Integer.MaxValue then
-      WriteLn(ErrOutput, Format('Skipped %s (Larger than %d)',
-        [ReplaceText(LList[I], BaseDir, ''), Integer.MaxValue]));
+      end;
   end;
-  DataStore := TDataStore1.Create(nil, True, Options.Threads,
-    Options.ChunkSize);
-  SetLength(InfoStore, Options.Threads);
-  OStream := TMemoryStream.Create;
-  MStream := TMemoryStream.Create;
-  if FileExists(Output) then
-    OStream.LoadFromFile(Output)
-  else
-  begin
-    K := YTOOL_DB;
-    OStream.WriteBuffer(K, K.Size);
-  end;
-  OStream.Position := OStream.Size;
-  Found1 := False;
+
+begin
+  CheckMapPath('generate', Output, [Input2], YTOOL_DB);
+  SetLength(Old, 0);
+  if FileExists(Output) and (FileSize(Output) > 0) then
+    Old := ReadDatabase(Output);
+  LList := BigFiles('generate', Input2, Output);
+  OStream := nil;
+  MStream := nil;
+  Scanner := TScanner.Create('generate', Input1, Options.ChunkSize,
+    Options.Threads);
   try
-    for I := Low(InfoStore) to High(InfoStore) do
-    begin
-      InfoStore[I] := TListEx<TEntryStruct>.Create(EntryStructCmp);
-      Tasks[I].Perform(DbThread);
-    end;
-    if FileExists(Input2) then
-      BaseDir := ExtractFilePath(TPath.GetFullPath(Input2))
-    else if DirectoryExists(Input2) then
-      BaseDir := IncludeTrailingPathDelimiter(TPath.GetFullPath(Input2))
-    else
-      BaseDir := ExtractFilePath(TPath.GetFullPath(Input2));
-    LList := GetFileList([Input2], True);
+    OStream := TMemoryStream.Create;
+    MStream := TMemoryStream.Create;
+    Added := 0;
+    Total := 0;
+    SetLength(Found, Length(LList));
     for I := Low(LList) to High(LList) do
     begin
-      if FileSize(LList[I]) >= MinSize2 then
+      Found[I] := Scanner.Scan(LList[I]);
+      if Length(Found[I]) = 0 then
+        continue;
+      FStream := TInputFile.Create(LList[I], fmShareDenyNone);
+      try
+        HashCount := GenerateHashList(FStream, HashList);
+        FStream.Position := 0;
+        FStream.ReadBuffer(Buffer[0], MinSize2);
+      finally
+        FStream.Free;
+      end;
+      MStream.Clear;
+      Hash := Utils.CRC32(0, @Buffer[0], MinSize2);
+      MStream.WriteBuffer(Buffer[0], Integer.Size);
+      MStream.WriteBuffer(Buffer[MinSize2 - Integer.Size], Integer.Size);
+      MStream.WriteBuffer(Hash, Hash.Size);
+      MStream.WriteBuffer(HashCount, HashCount.Size);
+      MStream.WriteBuffer(HashList[0], HashCount * SizeOf(THashStruct));
+      LBytes := BytesOf(Options.Method);
+      K := Length(LBytes);
+      MStream.WriteBuffer(K, K.Size);
+      MStream.WriteBuffer(LBytes[0], K);
+      SetLength(Entries, Length(Found[I]));
+      N := 0;
+      for J := 0 to High(Found[I]) do
       begin
-        FStream := TInputFile.Create(LList[I], fmShareDenyNone);
-        try
-          HashCount := GenerateHashList(FStream, HashList);
-          LastStream := 0;
-          MStream.Position := 0;
-          Found2 := False;
-          DataStore.ChangeInput(FStream);
-          DataStore.Load;
-          Hash := Utils.CRC32(0, DataStore.Slot(0).Memory, MinSize2);
-          MStream.WriteBuffer(DataStore.Slot(0).Memory^, Integer.Size);
-          MStream.WriteBuffer(PInteger(PByte(DataStore.Slot(0).Memory) +
-            MinSize2 - Integer.Size)^, Integer.Size);
-          MStream.WriteBuffer(Hash, Hash.Size);
-          MStream.WriteBuffer(HashCount, HashCount.Size);
-          MStream.WriteBuffer(HashList[0], HashCount * SizeOf(THashStruct));
-          LBytes := BytesOf(Options.Method);
-          K := Length(LBytes);
-          MStream.WriteBuffer(K, K.Size);
-          MStream.WriteBuffer(LBytes[0], K);
-          CountPos := MStream.Position;
-          K := 0;
-          MStream.WriteBuffer(K, K.Size);
-          while not DataStore.Done do
-          begin
-            for J := Low(Tasks) to High(Tasks) do
-            begin
-              InfoStore[J].Count := 0;
-              Tasks[J].Start;
-            end;
-            WaitForAll(Tasks);
-            for J := Low(Tasks) to High(Tasks) do
-            begin
-              InfoStore[J].Index := 0;
-              K := InfoStore[J].Get(LEntry);
-              while K >= 0 do
-              begin
-                if LEntry.Position < LastStream then
-                  InfoStore[J].Delete(K)
-                else
-                  break;
-                K := InfoStore[J].Get(LEntry);
-              end;
-              Inc(PInteger(PByte(MStream.Memory) + CountPos)^,
-                InfoStore[J].Count);
-              if InfoStore[J].Count > 0 then
-              begin
-                Found1 := True;
-                Found2 := True;
-              end;
-              InfoStore[J].Index := 0;
-              K := InfoStore[J].Get(LEntry);
-              while K >= 0 do
-              begin
-                MStream.WriteBuffer(LEntry, SizeOf(TEntryStruct));
-                LastStream := LEntry.Position + LEntry.OldSize;
-                K := InfoStore[J].Get(LEntry);
-              end;
-            end;
-            DataStore.Load;
-          end;
-          if Found2 then
-            OStream.WriteBuffer(MStream.Memory^, MStream.Position);
-        finally
-          FStream.Free;
-        end;
-      end
-      else if FileSize(LList[I]) < MinSize2 then
-        WriteLn(ErrOutput, Format('Skipped %s (Smaller than %d)',
-          [ReplaceText(LList[I], BaseDir, ''), MinSize2]));
+        LEntry.Position := Found[I][J].Position;
+        LEntry.OldSize := Found[I][J].Size;
+        LEntry.NewSize := 0;
+        LEntry.DepthSize := 0;
+        if IsThere(LEntry) then
+          continue;
+        Entries[N] := LEntry;
+        Inc(N);
+      end;
+      Inc(Total, Length(Found[I]));
+      Inc(Added, N);
+      if N = 0 then
+        continue;
+      OStream.WriteBuffer(MStream.Memory^, MStream.Size);
+      OStream.WriteBuffer(N, N.Size);
+      OStream.WriteBuffer(Entries[0], N * SizeOf(TEntryStruct));
     end;
-    if Found1 then
-      OStream.SaveToFile(Output);
+    SayFound('generate', Input2, Scanner, Found, 'no database was written');
+    if Total = 0 then
+      exit;
+    if Added > 0 then
+      AppendToMap(Output, YTOOL_DB, OStream);
+    if Length(Old) = 0 then
+      WriteLine(Format('generate: database written: %s (%d streams)',
+        [Output, Added]))
+    else
+      WriteLine(Format('generate: added to the database %s: %d streams (%d ' +
+        'were in it already)', [Output, Added, Total - Added]));
   finally
-    for I := Low(InfoStore) to High(InfoStore) do
-    begin
-      InfoStore[I].Free;
-      Tasks[I].Free;
-    end;
-    DataStore.Free;
+    Scanner.Free;
     OStream.Free;
     MStream.Free;
   end;

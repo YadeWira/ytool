@@ -62,7 +62,8 @@ begin
   WriteLine('');
   WriteLine('  Cuts input in chunks, runs program on each (several at once) and joins');
   WriteLine('  the results in output. decode gives back input with the reverse program:');
-  WriteLine('  ytool decode output input program [arguments].');
+  WriteLine('  ytool decode output input program [arguments]. What the program gives is');
+  WriteLine('  not checked against input: decode once and compare before relying on it.');
   WriteLine('');
   WriteLine('  In the arguments, how the program gets and returns each chunk:');
   HelpOption('{stdin} {stdout}', 'through its standard input / output');
@@ -318,6 +319,31 @@ begin
     PByte(State)^ := STATE_ERROR;
 end;
 
+function FileSizeOf(const Name: String): Int64;
+begin
+  Result := -1;
+  if FileExists(Name) then
+    with TFileStream.Create(Name, fmOpenRead or fmShareDenyNone) do
+      try
+        Result := Size;
+      finally
+        Free;
+      end;
+end;
+
+// The folders of the chunks and their threads. The threads first: one may be
+// at work in its folder still when another one failed.
+procedure FreeTasks(const Tasks: TArray<TTask>; const WorkDir: TArray<String>);
+var
+  I: Integer;
+begin
+  for I := Low(Tasks) to High(Tasks) do
+    Tasks[I].Free;
+  for I := Low(WorkDir) to High(WorkDir) do
+    if DirectoryExists(WorkDir[I]) then
+      TDirectory.Delete(WorkDir[I], True);
+end;
+
 procedure Encode(Input, Output: TStream; ParamArg: TArray<string>;
   Options: TEncodeOptions);
 var
@@ -333,18 +359,6 @@ var
   Tasks: TArray<TTask>;
   State: TArray<Byte>;
   ChunkNo, Failed: Integer;
-
-  function FileSizeOf(const Name: String): Int64;
-  begin
-    Result := -1;
-    if FileExists(Name) then
-      with TFileStream.Create(Name, fmOpenRead or fmShareDenyNone) do
-        try
-          Result := Size;
-        finally
-          Free;
-        end;
-  end;
 
   procedure Load(X: Integer);
   begin
@@ -448,12 +462,7 @@ begin
       WriteLine(Format('warning: execute: the program failed on %d of %d ' +
         'chunks, stored as they are', [Failed, ChunkNo]));
   finally
-    for I := Low(Tasks) to High(Tasks) do
-    begin
-      if DirectoryExists(WorkDir[I]) then
-        TDirectory.Delete(WorkDir[I], True);
-      Tasks[I].Free;
-    end;
+    FreeTasks(Tasks, WorkDir);
   end;
 end;
 
@@ -469,6 +478,7 @@ var
   WorkDir: TArray<String>;
   Tasks: TArray<TTask>;
   State: TArray<Byte>;
+  ChunkNo: Integer;
 
   procedure Load(X: Integer);
   var
@@ -528,6 +538,7 @@ begin
       IntPtr(@State[I]));
     Tasks[I].Perform(ExecThread);
   end;
+  ChunkNo := 0;
   First := True;
   Done := False;
   try
@@ -544,10 +555,18 @@ begin
         Tasks[I].Wait;
         if State[I] = STATE_DONE then
           continue;
-        if State[I] = STATE_EXECUTED then
-          S := IncludeTrailingPathDelimiter(WorkDir[I]) + LCtx.OutFile
-        else
-          raise Exception.CreateRes(@SWriteError);
+        S := IncludeTrailingPathDelimiter(WorkDir[I]) + LCtx.OutFile;
+        // 0.9.9au: it said "Stream write error"
+        if State[I] <> STATE_EXECUTED then
+          raise Exception.CreateFmt('execute: the program %s failed on chunk ' +
+            '%d', [ParamArg[0], ChunkNo]);
+        // as in Encode: no chunk is empty, and without {stdout} the output
+        // was an empty file with exit code 0 (0.9.9au)
+        if FileSizeOf(S) <= 0 then
+          raise Exception.CreateFmt('execute: the program %s gave no output ' +
+            'for chunk %d: check how it returns it, {stdout} or [fileout]',
+            [ParamArg[0], ChunkNo]);
+        Inc(ChunkNo);
         SStream := TFileStreamEx.Create(S);
         try
           CopyStreamEx(SStream, Output, SStream.Size);
@@ -559,12 +578,7 @@ begin
     end;
     WaitForAll(Tasks);
   finally
-    for I := Low(Tasks) to High(Tasks) do
-    begin
-      if DirectoryExists(WorkDir[I]) then
-        TDirectory.Delete(WorkDir[I], True);
-      Tasks[I].Free;
-    end;
+    FreeTasks(Tasks, WorkDir);
   end;
 end;
 

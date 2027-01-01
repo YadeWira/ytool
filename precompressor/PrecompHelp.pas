@@ -312,6 +312,10 @@ begin
   WriteLine('  A .ytp made from a folder is rebuilt in the folder given as output, made');
   WriteLine('  if it is not there. A .ytp of one file goes into an existing folder under');
   WriteLine('  the name it had (.ytp files from 0.9.9i on).');
+  WriteLine('');
+  WriteLine('  With a map of erase or replace, puts the files back where they were:');
+  WriteLine('  ytool decode map streams original. All of them have to be in streams.');
+  WriteLine('  With the output of execute: ytool decode input output program [arguments].');
 
   HelpSection('Examples');
   WriteLine('  ytool decode game.ytp game.pak');
