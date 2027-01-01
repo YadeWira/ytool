@@ -496,6 +496,11 @@ var
       // other threads, and decode gave another file with exit 0 (0.9.9ab)
       Input.ReadBuffer(B, B.Size);
       Input.ReadBuffer(I64, I64.Size);
+      // 0.9.9au: any size below 0 was the end, and any flag but 0 a chunk stored
+      // as it is: with one wrong bit, a short or wrong file with exit code 0
+      if (B > 1) or ((I64 < 0) and ((B <> 0) or (I64 <> Low(Int64)))) then
+        raise Exception.Create('the input is damaged: the size or the kind of a ' +
+          'chunk cannot be right');
       if I64 >= 0 then
       begin
         FStream := TFileStreamEx.Create

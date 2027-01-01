@@ -376,6 +376,8 @@ type
 var
   // what decode wrote: the file or folder TDeferredOutput opened
   DecodeMade: string = '';
+  // what it reads, which is not written over
+  DecodeFrom: string = '';
 
 constructor TDeferredOutput.Create(const APath: string);
 begin
@@ -402,6 +404,7 @@ begin
     else if DirectoryExists(FPath) and (PrecompMain.DecName <> '') then
     begin
       DecodeMade := IncludeTrailingPathDelimiter(FPath) + PrecompMain.DecName;
+      RefuseOwnOutput([DecodeFrom], DecodeMade);
       FReal := CreateOutputFile(DecodeMade);
     end
     else if DirectoryExists(FPath) then
@@ -415,6 +418,7 @@ begin
     end
     else
     begin
+      RefuseOwnOutput([DecodeFrom], FPath);
       FReal := CreateOutputFile(FPath);
       DecodeMade := FPath;
     end;
@@ -1171,6 +1175,12 @@ begin
               'and is not of a whole set made by ytool (a run that failed may ' +
               'have left it): delete or move it, or give another output name',
               [T]);
+          // decode takes the name without the number, and reads this one first:
+          // it gave back the old data with exit code 0
+          if FileExists(ParamArgSafe(1, 1)) then
+            raise Exception.CreateFmt('%0:s is there, and decode would read it ' +
+              'instead of the parts %0:s.001...: delete or move it, or give ' +
+              'another output name', [ParamArgSafe(1, 1)]);
           Output := TBufferedStream.Create(TVolumeWriter.Create(ParamArgSafe(1, 1),
             Chunk), False, BufferSize);
         end
@@ -1393,6 +1403,12 @@ begin
         IOExecute.Parse(ParamArg[0], ExecuteEnc);
         IOExecute.CheckProgram(StrArray);
         RefuseFolder(ParamArg[1, 1]);
+        // as precomp: standard input, or a link to an input file, was emptied
+        if TBufferedStream(Input).Instance is TDirInputStream then
+          RefuseOwnOutput(TDirInputStream(TBufferedStream(Input).Instance)
+            .Files, ParamArg[1, 1])
+        else
+          RefuseOwnOutput([ParamArg[1, 0]], ParamArg[1, 1]);
         Output := TBufferedStream.Create(GetOutStream(ParamArg[1, 1]), False,
           BufferSize);
         // 0.9.9au: as precomp, an error leaves no half an output
@@ -1414,6 +1430,7 @@ begin
           BufferSize);
         SetProgressInput(Input);
         PrecompMain.InputName := ShownInput(ParamArgSafe(1, 0));
+        DecodeFrom := ParamArgSafe(1, 0);
         try
           try
           Input.ReadBuffer(I, I.Size);

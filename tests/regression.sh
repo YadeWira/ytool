@@ -2927,6 +2927,38 @@ PY
   if [ $ok = 1 ]; then echo "-- 0.9.9au core: rutas largas, sin nombre, URL, .ytp incompletos, plugins y .xtl: ok --"; pass=$((pass+1))
   else echo "-- *** 0.9.9au core: comportamiento equivocado *** --"; fail=$((fail+1)); fi
 fi
+# 0.9.9au juntas: -chunk al lado de un archivo con el nombre de la salida (decode
+# leía ese, el viejo, con código 0), execute y decode sobre su propia entrada por
+# stdin, y un execute con el tamaño o el tipo de un trozo cambiado
+if [ -x "$XTOOL" ] && [ -f "$CORPUS/11_text_8m.bin" ]; then
+  OW="$(mktemp -d "$WORK/ow.XXXXXX")"; ok=1; owbad() { ok=0; echo "   $1: $(tail -n 1 "$OW/l" | tr -d '\r')"; }
+  cp "$CORPUS/11_text_8m.bin" "$OW/in"; cp "$OW/in" "$OW/in0"
+  "$XTOOL" precomp -mzlib "$OW/in" "$OW/y" > "$OW/l" 2>&1; cp "$OW/y" "$OW/y0"
+  "$XTOOL" precomp -mzlib -chunk1mb "$OW/in" "$OW/y" > "$OW/l" 2>&1; r=$?
+  { [ $r = 1 ] && grep "instead of the parts" "$OW/l" >/dev/null && [ ! -e "$OW/y.001" ] && cmp -s "$OW/y" "$OW/y0"; } || owbad "-chunk junto a la salida de antes"
+  "$XTOOL" decode - "$OW/y" < "$OW/y" > "$OW/l" 2>&1; r=$?
+  { [ $r = 1 ] && cmp -s "$OW/y" "$OW/y0"; } || owbad "decode sobre su entrada"
+  if [ "$LINUX" = 1 ]; then
+    "$XTOOL" execute -t2 - "$OW/in" gzip -1 -c {stdin} {stdout} < "$OW/in" > "$OW/l" 2>&1; r=$?
+    { [ $r = 1 ] && cmp -s "$OW/in" "$OW/in0"; } || owbad "execute sobre su entrada"
+    "$XTOOL" execute -t2 -c2mb "$OW/in" "$OW/ex" gzip -1 -c {stdin} {stdout} > "$OW/l" 2>&1
+    python3 - "$OW/ex" <<'PY'
+import struct,sys
+d=open(sys.argv[1],'rb').read(); n=struct.unpack_from('<q',d,5)[0]; p=13+n
+for k,o in (('fin',p+8),('tipo',p),('cero',12)):
+    x=bytearray(d); x[o]^=128; open(sys.argv[1]+'.'+k,'wb').write(x)
+PY
+    "$XTOOL" decode "$OW/ex" "$OW/o" gzip -dc {stdin} {stdout} > "$OW/l" 2>&1; cmp -s "$OW/o" "$OW/in0" || owbad "decode de execute"
+    for k in fin tipo cero; do
+      rm -f "$OW/o"; "$XTOOL" decode -t2 "$OW/ex.$k" "$OW/o" gzip -dc {stdin} {stdout} > "$OW/l" 2>&1; r=$?
+      { [ $r = 1 ] && [ ! -e "$OW/o" ] && grep "input is damaged" "$OW/l" >/dev/null; } || owbad "execute con $k cambiado"
+    done
+  fi
+  rm -rf "$OW"
+  if [ $ok = 1 ]; then echo "-- salida que es la entrada o tapa las partes, execute dañado: ok --"; pass=$((pass+1))
+  else echo "-- *** 0.9.9au juntas: comportamiento equivocado *** --"; fail=$((fail+1)); fi
+fi
+
 # 0.9.9au herramientas: find, erase, replace, extract, decode de un mapa, execute
 # y generate cambian archivos del usuario. erase borraba lo que no estaba en la
 # carpeta (de un archivo de mas de 16 MB solo miraba el principio) y antes de
