@@ -5,7 +5,7 @@ Recreacion open-source de xtool (Razor12911). https://github.com/YadeWira/ytool
 ytool        el programa (precomp, decode, extract, erase, execute, find, replace, generate)
 ytool-gui    una ventana para ytool (solo x64; necesita GTK2): empaquetar, desempaquetar,
              analizar y las herramientas; en inglés, español, portugués o ruso
-zpaqstd-*.txt  las licencias de zpaq-std 2.28.0, que va dentro (la compresion final -zsp)
+zpaqstd-*.txt  las licencias de zpaq-std 2.28.2, que va dentro (la compresion final -zsp)
 LICENSE            la licencia de ytool (MIT)
 THIRD_PARTY.md     lo que lleva de otros, con su autor y su licencia
 LICENSES.txt       los textos de esas licencias
@@ -18,7 +18,7 @@ Van dentro de ytool: plzo (LZO 2.10 reescrito, MIT: -mlzo1x, -mlzo1c, -mlzo2a), 
 (-mlibdeflate), lzlib 1.16 (-mlzip), zstd 1.6.0 (-mzstd), fast-lzma2 1.2.2 (la
 compresion final, -l#), FLAC (-mflac), WavPack (-mwavpack), PJA 0.9.27 (JPEG,
 JPEG-LS y JPEG 2000, -mpja), y comprimidas dentro del programa las bibliotecas de
-preflate (-mpreflate, -mpng), brunsli (-mbrunsli), zpaq-std 2.28.0 sin bzip3 (la
+preflate (-mpreflate, -mpng), brunsli (-mbrunsli), zpaq-std 2.28.2 sin bzip3 (la
 compresion final -zsp) POA 0.8.3 (-mfsb: bancos de sonido de FMOD con Vorbis, ADPCM o PCM; -mpoa: archivos .flac y Ogg)
 PPA 0.9.5 (-mppa: PNG, APNG, MNG y JNG) y PMPA 0.9.6 (-mpmpa: MP3, MP2 y MP1),
 que carga de memoria al usarlas.

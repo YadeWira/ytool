@@ -410,19 +410,20 @@ TC
 # 2.27.0: changes only in its archiver (-sa); the library writes the same bytes.
 # 2.28.0 (with 2.27.1): LZ4 1.12.0 (lz4 and lz4hc levels 9 and 10 write other
 # bytes, the format is the same) and LZMA 26.07 in -ma; the rest is its archiver.
-ZPAQSTD_VER="2.28.0"
+# 2.28.2: a damaged decoder in the .ytp is an error, no longer an endless loop.
+ZPAQSTD_VER="2.28.2"
 fetch_zpaqstd() {
   local plat="$1" dest="$2" lic="$3" var="${4:-}" sha sfx=""
   [ "$var" = nobzip3 ] && sfx="-nobzip3"
   case "$plat$sfx" in
-    linux-x64)           sha=95c835a5b08efa4e8470dece2848f4e35b7afd1a762832b5ce83e7c2dbf11de3 ;;
-    linux-x86)           sha=e6941509fd52e38adb76f5137f692086d85155c30950e48be4311054af2d291c ;;
-    windows-x64)         sha=8b7b6d3a459f9dab5d68c94fcac2ce872651da9bde83612aa9396cf861fadc50 ;;
-    windows-x86)         sha=358a004c5470f9e0b12bccd9382ac2efc9d8a8eb478f241e508d93123d61d26a ;;
-    linux-x64-nobzip3)   sha=3cf2a87222d1e40fe83c1675651f4c3cb15693d83c08dda0f1f53524ec727559 ;;
-    linux-x86-nobzip3)   sha=6e1c89eef238e0734bdadb8b786711a3eed7b5b8f94e58e18d552e14e165ba1b ;;
-    windows-x64-nobzip3) sha=c510a89f621dd0887bd155aaf2e264309e9e4cdc61f2b9082c913e2206cef338 ;;
-    windows-x86-nobzip3) sha=97a8efb1402d2b424ed0ba8c0df567ff84c2696e1ae91b5a8c8c0104eb07b65c ;;
+    linux-x64)           sha=9c331e42312963ea0fd919b3e87c76f882e87cadac5c4888933cd92049f8227d ;;
+    linux-x86)           sha=5b373d92fb6b1163bfe4d71fbf93d67f6c97b3cf284677126743d9c564fde46d ;;
+    windows-x64)         sha=8f1d6c142f81fae8ecd1fad577fca4afe245be30dfbf4ecce801e2967d2c6ab7 ;;
+    windows-x86)         sha=f5820c5de398c15b685133e394f1b175c95a4cb118235e2bdfcb15b6abb4390c ;;
+    linux-x64-nobzip3)   sha=b9c3e9087dccb735cde4d9e1ce4faad9333727c86546db19a106f33ac329ac57 ;;
+    linux-x86-nobzip3)   sha=8a9b6325a1d3ff4aa1fd2a5eac2554e63d54a7a7fd84d13655d3621f31403c84 ;;
+    windows-x64-nobzip3) sha=c3c90f9731d722d6ab076daf2fcd459e25c550e8e9874cc039c41a852fa55f44 ;;
+    windows-x86-nobzip3) sha=8f6fd900d6eee711ad1e7234acbe650cfa6b3045b49806646780f193d9d01a3b ;;
     *) echo "   (zpaq-std: unknown platform $plat$sfx)"; return 1 ;;
   esac
   local name="zpaq-std-v${ZPAQSTD_VER}-${plat}-lib${sfx}"
