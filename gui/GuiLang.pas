@@ -41,7 +41,9 @@ type
     sPriority, sPrefetch, sDecBlock, sOptimise, sPatchAll, sVerbose,
     sPatchDiff, sRule, sXDir, sXFail, sCfg, sThreadsT, sDepthD, sSplitC, sUnProg,
     sSecUnpack, sSecTool, sSecReport, sSecMem, sStageWith, sStageDedup,
-    sStageFinal, sStagePrecomp, sInstallTime, sInstallHint);
+    sStageFinal, sStagePrecomp, sInstallTime, sInstallHint,
+    sChooseOutput, sNoCodec, sSameFile, sInsideInput, sNotReplaced, sMapLeft,
+    sExistAll);
 
 const
   LangCodes: array[TLang] of string = ('en', 'es', 'pt', 'ru');
@@ -468,7 +470,36 @@ const
     ('Decode within', 'Descomprimir en', 'Descompactar em', 'Распаковать за'),
     // sInstallHint
     ('the most it may take on this PC: 90s, 2m, 1h', 'lo máximo que puede tardar en este PC: 90s, 2m, 1h',
-     'o máximo que pode levar neste PC: 90s, 2m, 1h', 'не дольше, на этом ПК: 90s, 2m, 1h')
+     'o máximo que pode levar neste PC: 90s, 2m, 1h', 'не дольше, на этом ПК: 90s, 2m, 1h'),
+    // sChooseOutput
+    ('Choose where to save the result.', 'Elige dónde guardar el resultado.',
+     'Escolha onde salvar o resultado.', 'Выберите, куда сохранить результат.'),
+    // sNoCodec
+    ('No codec is ticked ("Detect for this input" finds which ones help): the input will be compressed as it is. Continue?',
+     'No hay ningún códec marcado ("Detectar para esta entrada" busca cuáles sirven): la entrada se comprimirá tal como está. ¿Continuar?',
+     'Nenhum codec está marcado ("Detectar para esta entrada" encontra quais ajudam): a entrada será comprimida como está. Continuar?',
+     'Не отмечен ни один кодек («Определить для этого ввода» находит полезные): данные будут сжаты как есть. Продолжить?'),
+    // sSameFile (path)
+    ('%s is one of the files this job reads: writing there would destroy it. Choose another name.',
+     '%s es uno de los archivos que se leen: escribir ahí lo destruiría. Elige otro nombre.',
+     '%s é um dos arquivos que são lidos: gravar ali o destruiria. Escolha outro nome.',
+     '%s — один из читаемых файлов: запись туда уничтожит его. Выберите другое имя.'),
+    // sInsideInput (path)
+    ('%s is already there, inside the folder this job reads, and would be taken as part of it. Choose another name, or move it away first.',
+     '%s ya existe, dentro de la carpeta que se lee, y se tomaría como parte de ella. Elige otro nombre, o muévelo antes.',
+     '%s já existe, dentro da pasta que é lida, e seria tomado como parte dela. Escolha outro nome, ou mova-o antes.',
+     '%s уже есть внутри читаемой папки и будет принят за её часть. Выберите другое имя или сначала переместите его.'),
+    // sNotReplaced (what and why, where the result is)
+    ('Finished, but could not replace %s. The result is in %s.',
+     'Terminó, pero no se pudo reemplazar %s. El resultado está en %s.',
+     'Terminou, mas não foi possível substituir %s. O resultado está em %s.',
+     'Готово, но не удалось заменить %s. Результат находится в %s.'),
+    // sMapLeft (path)
+    ('The map of what was changed is in %s.', 'El mapa de lo que se cambió está en %s.',
+     'O mapa do que foi alterado está em %s.', 'Карта изменений находится в %s.'),
+    // sExistAll (several files)
+    ('%s already exist. Replace them all?', '%s ya existen. ¿Reemplazarlos todos?',
+     '%s já existem. Substituir todos?', '%s уже существуют. Заменить их все?')
   );
 
 function L(S: TStr): string;

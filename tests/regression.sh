@@ -3031,6 +3031,27 @@ open(sys.argv[1],"wb").write(b"XTL2"+b"".join(b"\0"+struct.pack("<q",4)+bytes([i
   if [ $ok = 1 ]; then echo "-- find, erase, replace, extract, generate, decode de un mapa y de execute: ok --"; pass=$((pass+1))
   else echo "-- *** 0.9.9au herramientas: comportamiento equivocado *** --"; fail=$((fail+1)); fi
 fi
+# 0.9.9au gui: lo que ytool-gui hace con los archivos de un trabajo, sin ventana
+# (gui/GuiJobs.pas): la salida que ya estaba se borraba antes de empezar, y con
+# ella la entrada si era la misma; opciones con dos espacios, ventana a 200%
+if [ -x "$XTOOL" ] && command -v fpc >/dev/null 2>&1; then
+  AG="$(mktemp -d "$WORK/ag.XXXXXX")"; ok=1; mkdir "$AG/u" "$AG/t"
+  if fpc -Mobjfpc -Sh -Fugui -Fucompat -FU"$AG/u" -o"$AG/guitest" tests/guitest.pas > "$AG/l" 2>&1; then
+    "$AG/guitest" "$XABS" "$AG/t" || ok=0
+  else ok=0; echo "   tests/guitest.pas no compila: $(grep -E 'Error|Fatal' "$AG/l" | head -n 1)"; fi
+  # el mapa de una herramienta, despues de la copia (JobsCommit para en la primera que falla)
+  awk '/^procedure TMainForm.StartTool/{t=1} t&&/O := JobCopy/{c=NR} t&&/O := JobFile\(Map/{m=NR} /^function TMainForm.DiscardOuts/{t=0} END{exit !(c&&m&&c<m)}' gui/GuiMain.pas ||
+    { ok=0; echo "   GuiMain.pas: el mapa va antes que su copia"; }
+  # pregunta por todo lo que se va (x, x.001...), y las partes solo son suyas con -chunk
+  grep -q 'S := AllThere(OutP, Parts, N)' gui/GuiMain.pas && grep -q 'Parts := (K = jkPack) and HasChunk(A)' gui/GuiMain.pas &&
+    ! grep -q 'K = jkPack)' <(grep -E 'MayReplace|JobFile|PathOk' gui/GuiMain.pas) ||
+    { ok=0; echo "   GuiMain.pas: no pregunta por todos los archivos que se van"; }
+  # la ventana no borra nada por su cuenta
+  grep -E 'DeleteFile|RemoveDir' gui/GuiMain.pas | grep -v '//' && { ok=0; echo "   GuiMain.pas borra archivos: eso es de GuiJobs"; }
+  rm -rf "$AG"
+  if [ $ok = 1 ]; then echo "-- ytool-gui, salidas y entradas de un trabajo: ok --"; pass=$((pass+1))
+  else echo "-- *** ytool-gui: FALLA *** --"; fail=$((fail+1)); fi
+fi
 
 echo "-- resumen: $pass OK, $fail FAIL ($err por exit code != 0, $dead por codec muerto) --"
 [ "$dead" -gt 0 ] && echo "AVISO: $dead caso(s) fueron reversibles pero el codec no proceso NINGUN stream (guardo literal)."
