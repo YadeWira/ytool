@@ -290,6 +290,8 @@ var
   SR: TSearchRec;
 begin
   Result := 0;
+  if FileExists(P) then
+    exit;
   N := 1;
   while FileExists(PartName(P, N)) do
   begin
@@ -2074,6 +2076,7 @@ var
   InP, OutP: string;
   InSize: Int64;
   O: TJobOut;
+  Parts: Boolean;
 begin
   if Job <> jkNone then
   begin
@@ -2109,18 +2112,24 @@ begin
     MessageDlg(L(sChooseFirst), mtInformation, [mbOK], 0);
     exit;
   end;
+  A := Args(K);
+  // without -chunk, x.001... are other files: neither written nor deleted
+  Parts := (K = jkPack) and HasChunk(A);
   if K <> jkAnalyze then
   begin
     // without one, ytool works for nothing: a test run
     if (Trim(OutP) = '') or (Trim(OutP) = '-') then
     begin
+      A.Free;
       MessageDlg(L(sChooseOutput), mtInformation, [mbOK], 0);
       exit;
     end;
-    if not PathOk(OutP, [InP], False, K = jkPack) then
+    if not PathOk(OutP, [InP], False, Parts) then
+    begin
+      A.Free;
       exit;
+    end;
   end;
-  A := Args(K);
   if (K = jkPack) and not HasWork(A) then
   begin
     A.Free;
@@ -2137,7 +2146,7 @@ begin
   JobInputs := nil;
   if K <> jkAnalyze then
   begin
-    if not MayReplace(OutP, K = jkPack) then
+    if not MayReplace(OutP, Parts) then
     begin
       A.Free;
       exit;
@@ -2146,7 +2155,7 @@ begin
       if (K = jkUnpack) and DirectoryExists(OutP) then
         O := JobFolder(OutP)
       else
-        O := JobFile(OutP, K = jkPack);
+        O := JobFile(OutP, Parts);
     except
       on E: Exception do
       begin
@@ -2169,7 +2178,7 @@ begin
 end;
 
 // False, after saying why, when writing OutP would harm what the job reads
-// (Parts: -chunk may write it in parts)
+// (Parts: -chunk writes it in parts)
 function TMainForm.PathOk(const OutP: string; const Ins: array of string;
   SameOnly, Parts: Boolean): Boolean;
 var
@@ -2198,10 +2207,18 @@ begin
   end;
 end;
 
+// names every file that would go
 function TMainForm.MayReplace(const OutP: string; Parts: Boolean): Boolean;
+var
+  S: string;
+  N: Integer;
 begin
-  Result := not OutputThere(OutP, Parts) or
-    (MessageDlg(Format(L(sExists), [WhatIsThere(OutP, Parts)]), mtConfirmation, [mbYes, mbNo], 0) = mrYes);
+  S := AllThere(OutP, Parts, N);
+  if N > 1 then
+    S := Format(L(sExistAll), [S])
+  else
+    S := Format(L(sExists), [S]);
+  Result := (N = 0) or (MessageDlg(S, mtConfirmation, [mbYes, mbNo], 0) = mrYes);
 end;
 
 // the Tools page: every field the action shows is needed but the map to

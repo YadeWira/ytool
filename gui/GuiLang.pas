@@ -42,7 +42,8 @@ type
     sPatchDiff, sRule, sXDir, sXFail, sCfg, sThreadsT, sDepthD, sSplitC, sUnProg,
     sSecUnpack, sSecTool, sSecReport, sSecMem, sStageWith, sStageDedup,
     sStageFinal, sStagePrecomp, sInstallTime, sInstallHint,
-    sChooseOutput, sNoCodec, sSameFile, sInsideInput, sNotReplaced, sMapLeft);
+    sChooseOutput, sNoCodec, sSameFile, sInsideInput, sNotReplaced, sMapLeft,
+    sExistAll);
 
 const
   LangCodes: array[TLang] of string = ('en', 'es', 'pt', 'ru');
@@ -495,7 +496,10 @@ const
      'Готово, но не удалось заменить %s. Результат находится в %s.'),
     // sMapLeft (path)
     ('The map of what was changed is in %s.', 'El mapa de lo que se cambió está en %s.',
-     'O mapa do que foi alterado está em %s.', 'Карта изменений находится в %s.')
+     'O mapa do que foi alterado está em %s.', 'Карта изменений находится в %s.'),
+    // sExistAll (several files)
+    ('%s already exist. Replace them all?', '%s ya existen. ¿Reemplazarlos todos?',
+     '%s já existem. Substituir todos?', '%s уже существуют. Заменить их все?')
   );
 
 function L(S: TStr): string;

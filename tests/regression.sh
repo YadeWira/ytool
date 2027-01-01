@@ -2464,6 +2464,10 @@ if [ -x "$XTOOL" ] && command -v fpc >/dev/null 2>&1; then
   # el mapa de una herramienta, despues de la copia (JobsCommit para en la primera que falla)
   awk '/^procedure TMainForm.StartTool/{t=1} t&&/O := JobCopy/{c=NR} t&&/O := JobFile\(Map/{m=NR} /^function TMainForm.DiscardOuts/{t=0} END{exit !(c&&m&&c<m)}' gui/GuiMain.pas ||
     { ok=0; echo "   GuiMain.pas: el mapa va antes que su copia"; }
+  # pregunta por todo lo que se va (x, x.001...), y las partes solo son suyas con -chunk
+  grep -q 'S := AllThere(OutP, Parts, N)' gui/GuiMain.pas && grep -q 'Parts := (K = jkPack) and HasChunk(A)' gui/GuiMain.pas &&
+    ! grep -q 'K = jkPack)' <(grep -E 'MayReplace|JobFile|PathOk' gui/GuiMain.pas) ||
+    { ok=0; echo "   GuiMain.pas: no pregunta por todos los archivos que se van"; }
   # la ventana no borra nada por su cuenta
   grep -E 'DeleteFile|RemoveDir' gui/GuiMain.pas | grep -v '//' && { ok=0; echo "   GuiMain.pas borra archivos: eso es de GuiJobs"; }
   rm -rf "$AG"

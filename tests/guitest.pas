@@ -100,6 +100,9 @@ begin
   Check(HasWork(A) and not HasCodec(A), 'HasWork with repeated data only');
   A.CommaText := 'precomp,-l5,in,out';
   Check(HasWork(A), 'HasWork with a final compression only');
+  Check(not HasChunk(A), 'HasChunk without it');
+  A.CommaText := 'precomp,-l5,-CHUNK20mb,in,out';
+  Check(HasChunk(A), 'HasChunk in capitals');
   A.Free;
   {$IFDEF UNIX}
   Check((JobCode(0, 9) = 137) and (JobCode(1, 256) = 1) and (JobCode(0, 0) = 0), 'exit code of a killed ytool');
@@ -126,6 +129,8 @@ begin
 end;
 
 procedure TestClash;
+var
+  N: Integer;
 begin
   Put('in.bin', 'input');
   Put('p.ytp.001', '1');
@@ -153,6 +158,20 @@ begin
   Check(OutputClash(D + 'q', D + 'in.bin') = clNone, 'parts of the output there, another input');
   Check(WhatIsThere(D + 'q', True) = D + 'q.002', 'the second part of the output is there: not asked');
   Check(not OutputThere(D + 'q', False), 'q.002 passes for q');
+  // what is asked before: all that would go, and nothing that would not
+  Check((AllThere(D + 'none', True, N) = '') and (N = 0), 'nothing there: asked');
+  Check((AllThere(D + 'q', True, N) = D + 'q.002') and (N = 1), 'one part there: ' + AllThere(D + 'q', True, N));
+  Put('r', 'r');
+  Put('r.001', '1');
+  Put('r.002', '2');
+  Put('r.003', '3');
+  Put('r.150', '150');
+  Put('r.998', '998');
+  Put('r.999', '999');
+  Put('r.1000', 'not a part');
+  Check((AllThere(D + 'r', True, N) = D + 'r, r.001 .. r.003, r.150, r.998 .. r.999') and (N = 7),
+    'all that would go: ' + AllThere(D + 'r', True, N));
+  Check((AllThere(D + 'r', False, N) = D + 'r') and (N = 1), 'without -chunk: ' + AllThere(D + 'r', False, N));
   Check(OutputClash(D + 'f' + PathDelim + 'y.ytp', D + 'f') = clInside, 'a third part there, in the input folder');
   {$IFDEF WINDOWS}
   Check(OutputClash(UpperCase(D + 'in.bin'), D + 'in.bin') = clSame, 'output = input, in capitals');
@@ -231,7 +250,7 @@ begin
   Check(Run(['decode', D + 'src.ytp'], J) = 0, 'decode of a folder over a file fails');
   E := JobCommit(J, []);
   Check((E = '') and (Get('was' + PathDelim + 'a') = 'new a') and Clean(''), 'decode of a folder over a file ' + E);
-  // parts over a longer set, and over a whole file; and one file over parts
+  // parts over a longer set, and over a whole file
   Put('c.ytp', 'whole');
   Put('c.ytp.001', '1');
   for N := 2 to 6 do
@@ -245,10 +264,25 @@ begin
     FileExists(D + 'c.ytp.002') and not FileExists(D + 'c.ytp.007') and Clean(''), '-chunk over old parts ' + E);
   J := JobFile(D + 'back', False);
   Check((Run(['decode', D + 'c.ytp.001'], J) = 0) and (Get('back') = 'input'), 'the parts do not decode');
-  J := JobFile(D + 'c.ytp', True);
-  Check(Run(['precomp', '-mzlib', D + 'in.bin'], J) = 0, 'precomp over parts fails');
+  // without -chunk, x.001... are other files: they stay, ends as it ends
+  Put('x', 'old');
+  Put('x.001', 'mine');
+  Put('x.002', 'mine');
+  J := JobFile(D + 'x', False);
+  Check(Run(['precomp', '-mzlib', '-l3', '-zsp2', D + 'in.bin'], J) = 1, 'two final compressions: not refused (2)');
+  JobDiscard(J);
+  Check((Get('x') = 'old') and (Get('x.001') = 'mine') and (Get('x.002') = 'mine') and Clean(''), 'a job that fails: x.001 is lost');
+  J := JobFile(D + 'x', False);
+  Check(Run(['precomp', '-mzlib', D + 'in.bin'], J) = 0, 'precomp next to x.001 fails');
   E := JobCommit(J, []);
-  Check((E = '') and FileExists(D + 'c.ytp') and not FileExists(D + 'c.ytp.001') and Clean(''), 'one file over parts ' + E);
+  Check((E = '') and (Copy(Get('x'), 1, 3) = 'XTP') and (Get('x.001') = 'mine') and (Get('x.002') = 'mine') and Clean(''),
+    'without -chunk, x.001 is lost ' + E);
+  DeleteFile(D + 'x');
+  J := JobFile(D + 'x', False);
+  Check(J.Path = J.Final, 'without -chunk, x.001 passes for x');
+  Check(Run(['precomp', '-mzlib', D + 'in.bin'], J) = 0, 'precomp next to x.001 alone fails');
+  JobDiscard(J);
+  Check(not FileExists(D + 'x') and (Get('x.001') = 'mine') and (Get('x.002') = 'mine'), 'a cancelled job: x.001 is lost');
   // over a lone part, that was not the job's: a job that fails leaves it, and
   // one that ends well leaves no part that is not its own
   Put('n.ytp.002', 'mine');

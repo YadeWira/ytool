@@ -26,7 +26,7 @@ type
     Final, Path: string;
     // what to delete in the end: Path, or the folder made for it
     Temp: string;
-    // okFile: -chunk may write it in parts
+    // okFile: -chunk writes it in parts
     Parts: Boolean;
     // the map of a file changed in place: not deleted when the job fails
     Map: Boolean;
@@ -48,17 +48,22 @@ procedure AddOptions(A: TStrings; const S: string);
 // compression, wherever it was typed
 function HasWork(A: TStrings): Boolean;
 function HasCodec(A: TStrings): Boolean;
+// they write the output in parts: -chunk, in capitals or not, as ytool takes it
+function HasChunk(A: TStrings): Boolean;
 
 // one file or folder, by whatever path or link
 function SamePath(const A, B: string): Boolean;
 // writing Output would harm Input: it is Input or one of its parts (clSame),
 // or a file that is there, in the folder or pattern Input stands for
-// (clInside). Parts: -chunk may write Output.001, .002... instead
+// (clInside). Parts: -chunk writes Output.001, .002... instead
 function OutputClash(const Output, Input: string; Parts: Boolean = True): TClash;
-// what would be replaced, to ask before: Output or, of its parts, the first
-// one that is there (any: a set may have gaps). '' when nothing is
+// what is there: Output or, of its parts, the first one (any: a set may have
+// gaps). '' when nothing is
 function WhatIsThere(const Output: string; Parts: Boolean): string;
 function OutputThere(const Output: string; Parts: Boolean): Boolean;
+// all that JobCommit would replace or delete, to ask before: "x, x.001 ..
+// x.003, x.150". Count: how many files
+function AllThere(const Output: string; Parts: Boolean; out Count: Integer): string;
 
 function JobFile(const Final: string; Parts: Boolean): TJobOut;
 // raises an exception when the temporary folder cannot be made
@@ -156,6 +161,16 @@ begin
   Result := False;
   for I := 0 to A.Count - 1 do
     if (Length(A[I]) > 2) and (Copy(A[I], 1, 2) = '-m') then
+      exit(True);
+end;
+
+function HasChunk(A: TStrings): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to A.Count - 1 do
+    if SameText(Copy(A[I], 1, 6), '-chunk') then
       exit(True);
 end;
 
@@ -327,6 +342,48 @@ end;
 function OutputThere(const Output: string; Parts: Boolean): Boolean;
 begin
   Result := WhatIsThere(Output, Parts) <> '';
+end;
+
+function AllThere(const Output: string; Parts: Boolean; out Count: Integer): string;
+var
+  N, First: Integer;
+  Old: TPartSet;
+
+  // the first with its folder, the others by name
+  procedure Add(const P, Sep: string);
+  begin
+    if Result = '' then
+      Result := P
+    else
+      Result := Result + Sep + ExtractFileName(P);
+  end;
+
+begin
+  Result := '';
+  Count := 0;
+  if There(Output) then
+  begin
+    Add(Output, '');
+    Inc(Count);
+  end;
+  if not Parts then
+    exit;
+  Old := PartsThere(Output);
+  N := 1;
+  while N <= High(Old) do
+  begin
+    if Old[N] then
+    begin
+      First := N;
+      Add(PartName(Output, N), ', ');
+      while (N < High(Old)) and Old[N + 1] do
+        Inc(N);
+      if N > First then
+        Add(PartName(Output, N), ' .. ');
+      Inc(Count, N - First + 1);
+    end;
+    Inc(N);
+  end;
 end;
 
 // a device or a pipe is written as it is
@@ -702,12 +759,8 @@ begin
         end;
       end
       else if FileExists(J.Temp) then
-      begin
-        Result := MoveOver(J.Temp, J.Final);
-        // the parts of an older output of that name
-        if (Result = '') and J.Parts then
-          DropParts(J.Final);
-      end
+        // (x.001... next to it are not its own: they stay, as with ytool)
+        Result := MoveOver(J.Temp, J.Final)
       else if J.Parts and FileExists(PartName(J.Temp, 1)) then
         Result := CommitParts(J.Temp, J.Final);
   end;
