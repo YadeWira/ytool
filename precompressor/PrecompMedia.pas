@@ -1220,6 +1220,26 @@ begin
   SetLength(G.Table, 0);
 end;
 
+// whether the packets of a sound can be read (as FsbPackets does): one that
+// cannot, a silent one for example, would leave its whole group as it is
+function FsbWalk(Input: PByte; Size: NativeInt): Boolean;
+var
+  P: NativeInt;
+  L: Cardinal;
+begin
+  P := 0;
+  while P + 2 <= Size do
+  begin
+    L := PWord(Input + P)^;
+    if L = 0 then
+      break;
+    if P + 2 + NativeInt(L) > Size then
+      exit(False);
+    Inc(P, 2 + L);
+  end;
+  Result := P > 0;
+end;
+
 // one bank; its length, or 0 if it is not one
 function FsbBank(Instance: Integer; Input: PByte; Pos, Size, SizeEx: NativeInt;
   var G: TFsbGroup; Output: _PrecompOutput; Add: _PrecompAdd;
@@ -1361,6 +1381,12 @@ begin
     if (Mode = FSB_MODE_VORBIS) and (Len < FSB_GROUP_SOUND) and
       (Next + Len <= SizeEx) then
     begin
+      // its packets cannot be read: nothing would be done with it
+      if not FsbWalk(Input + Next, Len) then
+      begin
+        FsbFlush(Instance, Input, Size, G, Output, Add, Funcs);
+        continue;
+      end;
       if (Length(G.Table) > 0) and ((G.Ch <> Snd[I].Ch) or
         (G.Rate <> Snd[I].Rate) or (G.Crc <> Snd[I].Crc) or
         (Next - G.Stop > FSB_GROUP_GAP) or

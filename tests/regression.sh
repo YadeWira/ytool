@@ -2475,6 +2475,20 @@ if [ -f libpoa.so ] && [ -f "$CORPUS/90_fsb_many.bin" ] && [ -f "$CORPUS/10_rand
       "$XTOOL" decode -t2 "$FT/y" "$FT/o" >>"$FT/l" 2>&1 && cmp -s "$FT/i" "$FT/o" &&
       [ $(($(stat -c %s "$FT/i") - $(stat -c %s "$FT/y"))) -gt 180000 ] || fsbad="$fsbad -t$fst"
   done
+  # un sonido mudo (64 ceros) cada 20 dejaba sin comprimir a todo su grupo
+  python3 - "$CORPUS/90_fsb_many.bin" "$FT/i" <<'PY'
+import struct,sys
+d=bytearray(open(sys.argv[1],'rb').read()); b=d.index(b'FSB5')
+v,n,sh,nt,ds=struct.unpack_from('<5I',d,b+4); q=b+(60 if v==1 else 64); z=q+sh+nt; o=[]
+for i in range(n):
+    x=struct.unpack_from('<Q',d,q)[0]; q+=8; o.append((x>>7&0x7ffffff)*32); m=x&1
+    while m: c=struct.unpack_from('<I',d,q)[0]; q+=4+(c>>1&0xffffff); m=c&1
+o.append(ds)
+for i in range(7,n,20): d[z+o[i]:z+o[i+1]]=bytes(o[i+1]-o[i])
+open(sys.argv[2],'wb').write(d)
+PY
+  "$XTOOL" precomp -mfsb "$FT/i" "$FT/y" >"$FT/l" 2>&1 && "$XTOOL" decode "$FT/y" "$FT/o" >>"$FT/l" 2>&1 &&
+    cmp -s "$FT/i" "$FT/o" && [ $(($(stat -c %s "$FT/i") - $(stat -c %s "$FT/y"))) -gt 150000 ] || fsbad="$fsbad mudos"
   if [ -z "$fsbad" ]; then echo "-- fsb: sonidos cortos después del final de un trozo: ok --"; pass=$((pass+1))
   else echo "-- *** fsb: sonidos cortos después del final de un trozo: FAIL con$fsbad *** --"; fail=$((fail+1)); fi
   rm -rf "$FT"
