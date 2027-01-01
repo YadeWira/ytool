@@ -218,6 +218,7 @@ CODEC_EXPECT="
 82_ogg_files.bin|-mpoa|6
 83_fsb_ima.bin|-mfsb|2
 84_fsb_pcm.bin|-mfsb|8
+89_fsb_short.bin|-mfsb|5
 "
 # (61_png_min.bin, 1.8 KB, PPA leaves as it is: no smaller)
 [ -f libppa.so ] && CODEC_EXPECT="${CODEC_EXPECT}62_png_photo.bin|-mppa|1
@@ -2459,6 +2460,24 @@ PY
   rm -rf "$AU"
   if [ $ok = 1 ]; then echo "-- -p con errores de lectura y escritura, .ytp de ytool 2.x, lectura por delante: ok --"; pass=$((pass+1))
   else echo "-- *** 0.9.9au: comportamiento equivocado *** --"; fail=$((fail+1)); fi
+fi
+
+# 0.9.9au fsb: los sonidos cortos de un banco que sigue después del final del
+# trozo van sueltos: la tabla de un grupo no llegaba al trozo siguiente, y
+# quedaban sin comprimir (issue #7)
+if [ -f libpoa.so ] && [ -f "$CORPUS/90_fsb_many.bin" ] && [ -f "$CORPUS/10_random_2m.bin" ]; then
+  FT=$(mktemp -d); fsbad=""
+  # el trozo es de 4 MB: el banco (375 KB) empieza 224 KB antes de su final
+  { cat "$CORPUS/10_random_2m.bin" "$CORPUS/10_random_2m.bin" | head -c 3970000
+    cat "$CORPUS/90_fsb_many.bin" "$CORPUS/10_random_2m.bin"; } > "$FT/i"
+  for fst in 1 3; do
+    "$XTOOL" precomp -mfsb -c1mb -t$fst "$FT/i" "$FT/y" >"$FT/l" 2>&1 &&
+      "$XTOOL" decode -t2 "$FT/y" "$FT/o" >>"$FT/l" 2>&1 && cmp -s "$FT/i" "$FT/o" &&
+      [ $(($(stat -c %s "$FT/i") - $(stat -c %s "$FT/y"))) -gt 180000 ] || fsbad="$fsbad -t$fst"
+  done
+  if [ -z "$fsbad" ]; then echo "-- fsb: sonidos cortos después del final de un trozo: ok --"; pass=$((pass+1))
+  else echo "-- *** fsb: sonidos cortos después del final de un trozo: FAIL con$fsbad *** --"; fail=$((fail+1)); fi
+  rm -rf "$FT"
 fi
 
 # 0.9.9au project: LICENSES.txt con el texto de cada componente (los paquetes

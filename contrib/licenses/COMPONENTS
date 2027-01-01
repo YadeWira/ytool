@@ -29,6 +29,7 @@ OSREP | ytool | MIT | contrib/osrep/LICENSE | the unit's own LICENSE | -
 plzo | ytool | MIT | contrib/plzo/LICENSE | the units' own LICENSE | -
 preflate | ytool, compressed; its library in the -plugins packages | Apache 2.0 | contrib/licenses/preflate.txt | LICENSE of github.com/deus-libri/preflate; ytool's changes to it: contrib/patch_preflate.py | preflate/LICENSE
 brunsli | ytool, compressed; its library in the -plugins packages | MIT | contrib/licenses/brunsli.txt | LICENSE of github.com/google/brunsli | brunsli/LICENSE
+Vorbis setup headers | ytool | MIT | contrib/licenses/python-fsb5.txt | LICENSE of github.com/HearthSim/python-fsb5 | -
 Brotli | inside the brunsli library | MIT | contrib/licenses/brotli.txt | LICENSE of github.com/google/brotli, at the commit brunsli asks for (4508218) | brunsli/out/_deps/brotli-src/LICENSE
 zpaq-std | ytool, compressed; its library in the -plugins packages | MIT; its codecs: MIT, BSD, ISC, Apache 2.0, public domain, and LGPL 3.0 (bzip3) in the -plugins packages only | @zpaqstd-LICENSE.txt, @zpaqstd-THIRD-PARTY-LICENSES.txt | the release of github.com/YadeWira/zpaq-std | -
 POA | ytool, compressed; its library in the -plugins packages | MIT; BSD, MIT and Apache 2.0 for what it carries | @poa-LICENSES.txt | the release of github.com/YadeWira/POA | -
