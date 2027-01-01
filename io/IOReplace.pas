@@ -7,7 +7,7 @@ interface
 uses
   Threading, Utils, Cleanup, SynCommons, SynCrypto, ParseClass, ParseExpr,
   CliUI, PrecompHelp,
-  IOCommon,
+  IOCommon, IOScan,
 {$IFDEF MSWINDOWS}
   Windows, ShlObj,
 {$ENDIF}
@@ -29,27 +29,6 @@ procedure Encode(Input1, Input2, Input3, Output: String;
 
 implementation
 
-const
-  MinSize1 = 256;
-  MinSize2 = 65536;
-
-type
-  PScanInfo = ^TScanInfo;
-
-  TScanInfo = record
-    Filename: String[255];
-    CRCSize, ActualSize: Integer;
-    CRC1, CRC2: Cardinal;
-  end;
-
-var
-  SearchInfo: TArray<TArray<TArray<TScanInfo>>>;
-  SearchCount: TArray<TArray<Integer>>;
-  { Estado compartido con el trabajador ReplaceThread (antes capturado por un
-    closure; FPC 3.2.2 no tiene metodos anonimos). }
-  DataStore: TDataStore1;
-  InfoStore: TArray<TListEx<TEntryStruct1>>;
-
 procedure PrintHelp;
 begin
   WriteLine(UIBold('replace') + ' - swap files inside a bigger one for new versions');
@@ -58,7 +37,11 @@ begin
   WriteLine('');
   WriteLine('  Finds each file of the old folder in original and writes over it, ' + UIYellow('in place') + ',');
   WriteLine('  the file with the same name in the new folder (up to the shorter of the');
-  WriteLine('  two). Work on a copy. Known issue: it sometimes exits with code 2.');
+  WriteLine('  two). Work on a copy. With map, decode puts the old ones back:');
+  WriteLine('  ytool decode map old original. A map that is there is added to, if it');
+  WriteLine('  is of this same original: several patches can go to one map, but after an');
+  WriteLine('  update give another name (replace can only warn). Files under 256 bytes');
+  WriteLine('  are not looked for, nor is anything in an original under 64 KB.');
   HelpSection('Examples');
   WriteLine('  ytool replace old new game.pak game.map');
   HelpSection('Options');
@@ -91,276 +74,154 @@ begin
   end;
 end;
 
-procedure ReplaceThread(X: IntPtr);
-var
-  Ptr: PByte;
-  Y: Integer;
-  C: Word;
-  D: Byte;
-  Pos, Size, SizeEx: NativeInt;
-  CRC: Cardinal;
-  E: TEntryStruct1;
-  F: Boolean;
-begin
-  Ptr := DataStore.Slot(X).Memory;
-  Pos := 0;
-  Size := DataStore.Size(X) - MinSize1;
-  SizeEx := DataStore.ActualSize(X);
-  while Pos < Size do
-  begin
-    C := PWord(Ptr + Pos)^;
-    D := (Ptr + Pos + MinSize1 - 1)^;
-    if (SearchCount[C, D] > 0) then
-    begin
-      F := False;
-      CRC := Utils.Hash32(0, Ptr + Pos, MinSize1);
-      for Y := 0 to SearchCount[C, D] - 1 do
-      begin
-        if (SearchInfo[C, D, Y].CRCSize <= (SizeEx - Pos)) then
-          if (CRC = SearchInfo[C, D, Y].CRC1) and
-            (Utils.Hash32(CRC, Ptr + Pos + MinSize1, SearchInfo[C, D,
-            Y].CRCSize - MinSize1) = SearchInfo[C, D, Y].CRC2) then
-          begin
-            // The unused tail of Filename (String[255]) was written as it was
-            // on the stack, so identical runs wrote different files. xtool
-            // 0.9.9 does the same; zeroed here so the output is reproducible.
-            FillChar(E, SizeOf(E), 0);
-            E.Filename := SearchInfo[C, D, Y].Filename;
-            E.Position := DataStore.Position(X) + Pos;
-            E.Size := SearchInfo[C, D, Y].CRCSize;
-            InfoStore[X].Add(E);
-            Inc(Pos, E.Size);
-            F := True;
-            break;
-          end;
-      end;
-      if F then
-        continue;
-    end;
-    Inc(Pos);
-  end;
-end;
-
 procedure Encode(Input1, Input2, Input3, Output: String;
   Options: TEncodeOptions);
-const
-  BufferSize = 65536;
+type
+  TNewFile = record
+    Path: String;   // '' when there is none
+    Size: Int64;
+    Checked: Boolean;
+  end;
 var
-  Buffer: array [0 .. BufferSize - 1] of Byte;
-  A: Word;
-  B: Byte;
-  I, J, K: Integer;
-  LastStream: Int64;
-  Found1, Found2: Boolean;
-  CountPos: NativeInt;
-  LFilename: String;
+  I, J, N: Integer;
+  Any: Boolean;
   BaseDir1, BaseDir2: String;
-  LList: TArray<String>;
-  LSInfo: PScanInfo;
-  LEntry: TEntryStruct1;
-  PEntry: PEntryStruct1;
-  LBytes: TBytes;
-  FStream: TFileStream;
-  SStream1, SStream2: TFileStreamEx;
-  OStream, MStream: TMemoryStream;
-  Tasks: TArray<TTask>;
-begin
-  SetLength(SearchInfo, $10000);
-  SetLength(SearchCount, $10000);
-  for I := Low(SearchInfo) to High(SearchInfo) do
+  LList, NewFiles: TArray<String>;
+  Found: TArray<TArray<TFound>>;
+  Map: TArray<TMapFile>;
+  New: TArray<TNewFile>;
+  Scanner: TScanner;
+  FStream1, FStream2: TFileStream;
+
+  // the new version of file X of the old folder; the first time, says what
+  // there is to say about it
+  function NewOf(X: Integer; OldSize: Int64): Boolean;
   begin
-    SetLength(SearchInfo[I], $100);
-    SetLength(SearchCount[I], $100);
-    for J := Low(SearchCount[I]) to High(SearchCount[I]) do
-      SearchCount[I, J] := 0;
-  end;
-  if FileExists(Input1) then
-    BaseDir1 := ExtractFilePath(TPath.GetFullPath(Input1))
-  else if DirectoryExists(Input1) then
-    BaseDir1 := IncludeTrailingPathDelimiter(TPath.GetFullPath(Input1))
-  else
-    BaseDir1 := ExtractFilePath(TPath.GetFullPath(Input1));
-  LList := GetFileList([Input1], True);
-  for I := Low(LList) to High(LList) do
-  begin
-    if InRange(FileSize(LList[I]), MinSize1, Integer.MaxValue) then
-    begin
-      FStream := TInputFile.Create(LList[I], fmShareDenyNone);
-      with FStream do
-        try
-          ReadBuffer(Buffer[0], MinSize1);
-          PByte(@A)[0] := Buffer[0];
-          PByte(@A)[1] := Buffer[1];
-          B := Buffer[MinSize1 - 1];
-          J := MinSize1;
-          New(LSInfo);
-          LSInfo^.Filename := ReplaceText(LList[I], BaseDir1, '');
-          LSInfo^.CRCSize := J;
-          LSInfo^.ActualSize := FileSize(LList[I]);
-          LSInfo^.CRC1 := Utils.Hash32(0, @Buffer[0], J);
-          LSInfo^.CRC2 := LSInfo^.CRC1;
-          while (J > 0) and (LSInfo^.CRCSize < Options.ChunkSize) do
-          begin
-            J := Read(Buffer[0], Min(Options.ChunkSize - LSInfo^.CRCSize,
-              BufferSize));
-            Inc(LSInfo^.CRCSize, J);
-            LSInfo^.CRC2 := Utils.Hash32(LSInfo^.CRC2, @Buffer[0], J);
+    with New[X] do
+      if not Checked then
+      begin
+        Checked := True;
+        if FileExists(Input2) then
+          Path := Input2
+        else if FileExists(BaseDir1 + Scanner.Names[X]) then
+          Path := BaseDir1 + Scanner.Names[X];
+        if Path = '' then
+          WriteLine(Format('warning: %s: no new version of it in %s: left as ' +
+            'it is', [Scanner.Names[X], Input2]))
+        else
+        begin
+          // can it be read?
+          FStream2 := TInputFile.Create(Path, fmShareDenyNone);
+          try
+            Size := FStream2.Size;
+          finally
+            FStream2.Free;
           end;
-        finally
-          Free;
+          if Size > OldSize then
+            WriteLine(Format('warning: %s: the new one is longer (%d bytes, ' +
+              'the old one %d): only its first %2:d are written',
+              [Scanner.Names[X], Size, OldSize]))
+          else if Size < OldSize then
+            WriteLine(Format('warning: %s: the new one is shorter (%d bytes, ' +
+              'the old one %d): the last %d of the old one stay',
+              [Scanner.Names[X], Size, OldSize, OldSize - Size]));
         end;
-      Insert(LSInfo^, SearchInfo[A, B], Length(SearchInfo[A, B]));
-      Inc(SearchCount[A, B]);
-    end
-    else if FileSize(LList[I]) < MinSize1 then
-      WriteLn(ErrOutput, Format('Skipped %s (Smaller than %d)',
-        [ReplaceText(LList[I], BaseDir1, ''), MinSize1]))
-    else if FileSize(LList[I]) > Integer.MaxValue then
-      WriteLn(ErrOutput, Format('Skipped %s (Larger than %d)',
-        [ReplaceText(LList[I], BaseDir1, ''), Integer.MaxValue]));
+      end;
+    Result := New[X].Path <> '';
   end;
-  DataStore := TDataStore1.Create(nil, True, Options.Threads,
-    Options.ChunkSize);
-  SetLength(Tasks, Options.Threads);
-  SetLength(InfoStore, Options.Threads);
-  OStream := TMemoryStream.Create;
-  MStream := TMemoryStream.Create;
-  if FileExists(Output) then
-    OStream.LoadFromFile(Output)
-  else
-  begin
-    K := YTOOL_IODEC;
-    OStream.WriteBuffer(K, K.Size);
-  end;
-  OStream.Position := OStream.Size;
-  Found1 := False;
+
+begin
+  CheckMapPath('replace', Output, [Input2, Input3], YTOOL_IODEC);
+  LList := BigFiles('replace', Input3, Output);
+  BaseDir1 := BaseDirOf(Input2);
+  BaseDir2 := BaseDirOf(Input3);
+  Scanner := TScanner.Create('replace', Input1, Options.ChunkSize,
+    Options.Threads);
   try
-    for I := Low(Tasks) to High(Tasks) do
+    CheckApart('replace', Scanner.Files, LList);
+    CheckApart('replace', GetFileList([Input2], True), LList);
+    SetLength(New, Length(Scanner.Files));
+    for I := 0 to High(New) do
     begin
-      InfoStore[I] := TListEx<TEntryStruct1>.Create(EntryStructCmp);
-      Tasks[I] := TTask.Create(I);
-      Tasks[I].Perform(ReplaceThread);
+      New[I].Path := '';
+      New[I].Checked := False;
     end;
-    if FileExists(Input2) then
-      BaseDir1 := ExtractFilePath(TPath.GetFullPath(Input2))
-    else if DirectoryExists(Input2) then
-      BaseDir1 := IncludeTrailingPathDelimiter(TPath.GetFullPath(Input2))
-    else
-      BaseDir1 := ExtractFilePath(TPath.GetFullPath(Input2));
-    if FileExists(Input3) then
-      BaseDir2 := ExtractFilePath(TPath.GetFullPath(Input3))
-    else if DirectoryExists(Input3) then
-      BaseDir2 := IncludeTrailingPathDelimiter(TPath.GetFullPath(Input3))
-    else
-      BaseDir2 := ExtractFilePath(TPath.GetFullPath(Input3));
-    LList := GetFileList([Input3], True);
+    // 0.9.9au: as erase, all is found and the map written before any change
+    SetLength(Found, Length(LList));
+    for I := Low(LList) to High(LList) do
+      Found[I] := Scanner.Scan(LList[I]);
+    SayFound('replace', Input3, Scanner, Found, 'nothing was changed');
+    Any := False;
+    SetLength(Map, Length(LList));
     for I := Low(LList) to High(LList) do
     begin
-      if FileSize(LList[I]) >= MinSize2 then
+      N := 0;
+      Map[I].Name := RelName(LList[I], BaseDir2);
+      SetLength(Map[I].Entries, Length(Found[I]));
+      for J := 0 to High(Found[I]) do
       begin
-        FStream := TInputFile.Create(LList[I], fmShareDenyNone);
-        try
-          LastStream := 0;
-          MStream.Position := 0;
-          Found2 := False;
-          DataStore.ChangeInput(FStream);
-          DataStore.Load;
-          LBytes := BytesOf(ReplaceText(LList[I], BaseDir2, ''));
-          K := Length(LBytes);
-          MStream.WriteBuffer(K, K.Size);
-          MStream.WriteBuffer(LBytes[0], K);
-          CountPos := MStream.Position;
-          K := 0;
-          MStream.WriteBuffer(K, K.Size);
-          while not DataStore.Done do
-          begin
-            for J := Low(Tasks) to High(Tasks) do
-            begin
-              InfoStore[J].Count := 0;
-              Tasks[J].Start;
-            end;
-            WaitForAll(Tasks);
-            for J := Low(Tasks) to High(Tasks) do
-              if Tasks[J].Status = TThreadStatus.tsErrored then
-                Tasks[J].RaiseLastError;
-            for J := Low(Tasks) to High(Tasks) do
-            begin
-              InfoStore[J].Index := 0;
-              K := InfoStore[J].Get(LEntry);
-              while K >= 0 do
-              begin
-                if LEntry.Position < LastStream then
-                  InfoStore[J].Delete(K)
-                else
-                  break;
-                K := InfoStore[J].Get(LEntry);
-              end;
-              Inc(PInteger(PByte(MStream.Memory) + CountPos)^,
-                InfoStore[J].Count);
-              if InfoStore[J].Count > 0 then
-              begin
-                Found1 := True;
-                Found2 := True;
-              end;
-              InfoStore[J].Index := 0;
-              K := InfoStore[J].Get(LEntry);
-              while K >= 0 do
-              begin
-                MStream.WriteBuffer(LEntry, SizeOf(TEntryStruct1));
-                LastStream := LEntry.Position + LEntry.Size;
-                K := InfoStore[J].Get(LEntry);
-              end;
-            end;
-            DataStore.Load;
-          end;
-          if Found2 then
-            OStream.WriteBuffer(MStream.Memory^, MStream.Position);
-        finally
-          FStream.Free;
-        end;
-        if Found2 then
-        begin
-          SStream1 := TFileStreamEx.Create(LList[I]);
-          try
-            for J := PInteger(PByte(MStream.Memory) + CountPos)^ - 1 downto 0 do
-            begin
-              PEntry := PEntryStruct1(PByte(MStream.Memory) + CountPos +
-                Integer.Size) + J;
-              if FileExists(Input2) then
-                LFilename := Input2
-              else
-                LFilename := BaseDir1 + PEntry^.Filename;
-              if FileExists(LFilename) then
-              begin
-                SStream2 := TFileStreamEx.Create(LFilename);
-                try
-                  SStream1.Position := PEntry.Position;
-                  SStream2.CopyTo(SStream1, Min(SStream1.Size, SStream2.Size));
-                finally
-                  SStream2.Free;
-                end;
-              end;
-            end;
-          finally
-            SStream1.Free;
-          end;
-        end;
-      end
-      else if FileSize(LList[I]) < MinSize2 then
-        WriteLn(ErrOutput, Format('Skipped %s (Smaller than %d)',
-          [ReplaceText(LList[I], BaseDir2, ''), MinSize2]));
+        Any := True;
+        if not NewOf(Found[I][J].Index, Found[I][J].Size) then
+          continue;
+        Found[I][N] := Found[I][J];
+        with Found[I][N] do
+          Map[I].Entries[N] := NewEntry(Scanner.Names[Index], Position, Size);
+        Inc(N);
+      end;
+      SetLength(Found[I], N);
+      SetLength(Map[I].Entries, N);
+      if N > 0 then
+        // can it be written?
+        TFileStream.Create(LList[I], fmOpenReadWrite or fmShareDenyNone).Free;
     end;
-    if Found1 and (Output <> '') then
-      OStream.SaveToFile(Output);
-  finally
-    for I := Low(Tasks) to High(Tasks) do
+    if not Any then
+      exit;
+    N := 0;
+    for I := Low(LList) to High(LList) do
+      Inc(N, Length(Found[I]));
+    if N = 0 then
+      raise Exception.CreateFmt('replace: %s has none of the files found: ' +
+        'nothing was changed', [Input2]);
+    if Output <> '' then
     begin
-      InfoStore[I].Free;
-      Tasks[I].Free;
+      SetLength(NewFiles, Length(New));
+      for I := 0 to High(New) do
+        if FileExists(Input2) then
+          NewFiles[I] := Input2
+        else
+          NewFiles[I] := BaseDir1 + Scanner.Names[I];
+      CheckMapState('replace', Output, Scanner, LList, NewFiles, Map);
+      WriteMap('replace', Output, Map);
     end;
-    DataStore.Free;
-    OStream.Free;
-    MStream.Free;
+    for I := Low(LList) to High(LList) do
+      if Length(Found[I]) > 0 then
+      begin
+        FStream1 := TFileStream.Create(LList[I], fmOpenReadWrite or
+          fmShareDenyNone);
+        try
+          for J := 0 to High(Found[I]) do
+            with Found[I][J] do
+            begin
+              FStream2 := TInputFile.Create(New[Index].Path, fmShareDenyNone);
+              try
+                FStream1.Position := Position;
+                // never past the end of the old one: what follows it is not
+                // its own (the size of the whole big file was used here)
+                CopyStreamEx(FStream2, FStream1, Min(New[Index].Size, Size));
+              finally
+                FStream2.Free;
+              end;
+              WriteLn(ErrOutput, Format('Replaced %s in %s at %s',
+                [Scanner.Names[Index], Map[I].Name, Position.ToHexString]));
+            end;
+        finally
+          FStream1.Free;
+        end;
+        WriteLine(Format('replace: %d places written in %s', [Length(Found[I]),
+          LList[I]]));
+      end;
+  finally
+    Scanner.Free;
   end;
 end;
 
