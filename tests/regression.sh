@@ -698,6 +698,9 @@ with open(d + '/an_rep.bin', 'wb') as f:
     for v in range(2):
         for i, b in enumerate(body):
             f.write(b'BLOB' + zlib.compress(b'%d-%d ' % (v, i) * (40 + 9 * v) + b, 6 - v))
+# 64 streams que no comprimen mas, y los mismos otra vez: -osrep solo basta
+body = [zlib.compress(R.randbytes(600000).translate(bytes(i & 127 for i in range(256)))) for _ in range(64)]
+open(d + '/an_dup.bin', 'wb').write(b''.join(b'BLOB' + b for b in body + body))
 W, H = 1024, 512
 low = bytes(i & 7 for i in range(256))
 dif = [(i + 3 if i < 8 else i - 13) & 255 for i in range(16)]   # por diferencia, de -7 a 7
@@ -713,6 +716,8 @@ PYEOF
   "$XTOOL" analyze -mzlib -l1 -t2 "$WORK/an_rep.bin" > "$WORK/an_u1.log" 2>&1; echo $? > "$WORK/an_u1.rc"
   YTOOL_ANALYZE_WHOLE=1 "$XTOOL" analyze -mzlib -l1 -t2 "$WORK/an_rep.bin" > "$WORK/an_u2.log" 2>&1; echo $? > "$WORK/an_u2.rc"
   YTOOL_ANALYZE_SLOW=1 "$XTOOL" analyze -t2 "$WORK/an_png.bin" > "$WORK/an_u3.log" 2>&1; echo $? > "$WORK/an_u3.rc"
+  "$XTOOL" analyze -mzlib -t2 "$WORK/an_dup.bin" > "$WORK/an_u5.log" 2>&1; echo $? > "$WORK/an_u5.rc"
+  YTOOL_ANALYZE_WHOLE=1 "$XTOOL" analyze -mzlib -l1 -t2 "$WORK/an_dup.bin" > "$WORK/an_u6.log" 2>&1; echo $? > "$WORK/an_u6.rc"
   if [ $LINUX = 1 ]; then
     TMPDIR="$WORK/an_tmp" "$XTOOL" analyze -mzlib -l1 -t2 "$WORK/an_rep.bin" > "$WORK/an_u4.log" 2>&1 & p=$!
     # el fin sin haberlo probado, o la prueba
@@ -727,6 +732,11 @@ PYEOF
     || { aok=0; awhy="$awhy lejos($rr)"; }
   { [ "$(cat "$WORK/an_u2.rc")" = 0 ] && grep -q 'not tried on all of it' "$WORK/an_u2.log" \
     && grep -q 'Recommended: ytool precomp -mzlib' "$WORK/an_u2.log"; } || { aok=0; awhy="$awhy sin-tiempo"; }
+  # desempacarlo no aporta nada que -osrep no quite; y sin tiempo para verlo, lo dice
+  { [ "$(cat "$WORK/an_u5.rc")" = 0 ] && grep -q 'Recommended: ytool precomp -osrep' "$WORK/an_u5.log" \
+    && grep -q 'decodes back byte for byte' "$WORK/an_u5.log"; } || { aok=0; awhy="$awhy repetido"; }
+  { [ "$(cat "$WORK/an_u6.rc")" = 0 ] && grep -q 'hint: .*not tried on all of it' "$WORK/an_u6.log"; } \
+    || { aok=0; awhy="$awhy sin-tiempo-sin-codec"; }
   if "$XTOOL" help precomp 2>&1 | grep -qE '^ +PNG +ppa *$'; then
     { [ "$(cat "$WORK/an_u3.rc")" = 0 ] && grep -qE '^  ppa +[1-9][0-9]* / .*%' "$WORK/an_u3.log" \
       && grep -qE '(measured on a few MB|counts as no codec).* ppa' "$WORK/an_u3.log"; } || { aok=0; awhy="$awhy lento"; }
@@ -735,8 +745,8 @@ PYEOF
     { [ "$(cat "$WORK/an_u4.rc")" = 130 ] && [ -z "$(ls -A "$WORK/an_tmp")" ]; } || { aok=0; awhy="$awhy cancelar"; }
   fi
   if [ $aok = 1 ]; then echo "-- analyze: lo que se repite lejos ya desempacado, un codec lento y cancelar --"; pass=$((pass+1))
-  else echo "-- *** analyze: falla$awhy *** --"; tail -n 24 "$WORK"/an_u[1-4].log | sed 's/^/   /'; fail=$((fail+1)); fi
-  rm -f "$WORK/an_rep.bin" "$WORK/an_png.bin"
+  else echo "-- *** analyze: falla$awhy *** --"; tail -n 24 "$WORK"/an_u[1-6].log | sed 's/^/   /'; fail=$((fail+1)); fi
+  rm -f "$WORK/an_rep.bin" "$WORK/an_png.bin" "$WORK/an_dup.bin"
 fi
 # 0.9.9an: -l# no acababa nunca (fast-lzma2 1.2.1, contrib/patch_flzma2.py) si
 # un patron de 2 bytes repetido empezaba justo donde empieza un bloque suyo:
