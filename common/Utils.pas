@@ -6,7 +6,7 @@ interface
 
 uses
   WinArgs, // ParamStr keeps accents and ñ on Windows (0.9.9n)
-  Threading, Cleanup, SynCommons, lz4lib, lz4legacy, ZSTDLib, fphttpclient,
+  Threading, Cleanup, VolumeStream, SynCommons, lz4lib, lz4legacy, ZSTDLib, fphttpclient,
 {$IFDEF MSWINDOWS}
   Windows,
 {$ENDIF}
@@ -23,7 +23,7 @@ procedure WriteLine(S: String);
 var
   // a folder or pattern given as input leaves this file out: the output,
   // when it is written inside what is being read ("ytool precomp * out.ytp");
-  // also its -chunk parts, out.ytp.001...
+  // also the parts out.ytp.001... an earlier -chunk left, and no other file
   DirInputExclude: String = '';
 // Logical processors. FPC 3.2.2's CPUCount is 1 on Linux (not implemented
 // there), which made "-t50p" (the default) one thread on every Linux machine.
@@ -2252,7 +2252,8 @@ var
 
 var
   I: Integer;
-  X: String;
+  Older: Integer;
+  X, Left: String;
   LFiles: TArray<String>;
 begin
   inherited Create;
@@ -2281,25 +2282,32 @@ begin
     end;
   end;
   SetLength(FList, LCount);
+  SortEntries;
   if DirInputExclude <> '' then
   begin
     X := TPath.GetFullPath(DirInputExclude);
+    Older := OlderVolumes(X);
+    Left := '';
     I := 0;
     while I < Length(FList) do
       if (FList[I].Path <> '') and (SameFileName(FList[I].Path, X) or
-        (SameFileName(ChangeFileExt(FList[I].Path, ''), X) and
-        (Length(ExtractFileExt(FList[I].Path)) = 4) and
-        (StrToIntDef(Copy(ExtractFileExt(FList[I].Path), 2, 3), -1) >= 0))) then
-        Delete(FList, I, 1)
+        InRange(VolumeNumber(FList[I].Path, X), 1, Older)) then
+      begin
+        Left := Left + ', ' + FList[I].Name;
+        Delete(FList, I, 1);
+      end
       else
         Inc(I);
+    // 0.9.9au: without a word, and a file of the user's could be one of them
+    if Left <> '' then
+      WriteLine('note: left out of the input, as the output has that name: ' +
+        Copy(Left, 3, MaxInt));
   end;
   // 0.9.9am: "ytool precomp * out.ytp" in ytool's own folder took ytool too
   for I := 0 to High(FList) do
     if (FList[I].Path <> '') and IsThisProgram(FList[I].Path) then
       WriteLine(Format('warning: %s, this ytool, is one of the input files; ' +
         'run it from another folder to leave it out', [FList[I].Name]));
-  SortEntries;
   FCount := Length(FList);
   FTotal := 0;
   for I := 0 to FCount - 1 do

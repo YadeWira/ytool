@@ -68,6 +68,13 @@ function NextVolume(const Base: String; From: Integer): String;
 // whatever its name there (a link, another path). Writing the parts destroyed
 // it. To be called before anything is written.
 procedure RefuseOwnParts(const Inputs: array of String; const Base: String);
+// the same for an output in one file
+procedure RefuseOwnOutput(const Inputs: array of String; const Output: String);
+// How many parts of Base an earlier ytool left: those from .001 on without a
+// gap, if .001 starts as a .ytp does. 0: what has such a name is not ytool's.
+function OlderVolumes(const Base: String): Integer;
+// the number of Name as a part of Base, 0 if it is not one's name
+function VolumeNumber(const Name, Base: String): Integer;
 
 implementation
 
@@ -95,6 +102,42 @@ begin
   Result := '';
 end;
 
+function OlderVolumes(const Base: String): Integer;
+var
+  H: THandle;
+  Magic: array [0 .. 3] of AnsiChar;
+  Ours: Boolean;
+begin
+  Result := 0;
+  if not FileExists(VolumeName(Base, 1)) then
+    exit;
+  H := FileOpen(VolumeName(Base, 1), fmOpenRead or fmShareDenyNone);
+  if H = THandle(-1) then
+    exit;
+  // YTOOL_PRECOMP and YTOOL_PRECOMP2
+  Ours := (FileRead(H, Magic, SizeOf(Magic)) = SizeOf(Magic)) and
+    (Magic[0] = 'X') and (Magic[1] = 'T') and (Magic[2] = 'P') and
+    (Magic[3] in ['1', '2']);
+  FileClose(H);
+  if Ours then
+    repeat
+      Inc(Result);
+    until (Result = 999) or not FileExists(VolumeName(Base, Result + 1));
+end;
+
+function VolumeNumber(const Name, Base: String): Integer;
+var
+  L: Integer;
+begin
+  Result := 0;
+  L := Length(Name);
+  // digits only: StrToInt also takes "x86"
+  if (L > 4) and (Name[L - 3] = '.') and (Name[L - 2] in ['0' .. '9']) and
+    (Name[L - 1] in ['0' .. '9']) and (Name[L] in ['0' .. '9']) and
+    SameFileName(Copy(Name, 1, L - 4), Base) then
+    Result := StrToInt(Copy(Name, L - 2, 3));
+end;
+
 type
   // what the system knows a file by
   TFileId = record
@@ -111,6 +154,8 @@ begin
     Result.Known := FpFStat(StdInputHandle, St) = 0
   else
     Result.Known := FpStat(Name, St) = 0;
+  // (writing to /dev/null or a terminal, also the input, loses nothing)
+  Result.Known := Result.Known and FpS_ISREG(St.st_mode);
   Result.Volume := UInt64(St.st_dev);
   Result.Index := UInt64(St.st_ino);
 {$ELSE}
@@ -139,6 +184,32 @@ begin
 {$ENDIF}
 end;
 
+// by what the system says and, if it does not, by name
+function SameFile(const IdA, IdB: TFileId; const A, B: String): Boolean;
+begin
+  Result := (IdA.Known and IdB.Known and (IdA.Volume = IdB.Volume) and
+    (IdA.Index = IdB.Index)) or ((A <> '') and (A <> '-') and
+    SameFileName(ExpandFileName(A), ExpandFileName(B)));
+end;
+
+procedure RefuseOwnOutput(const Inputs: array of String; const Output: String);
+var
+  I: Integer;
+  Id: TFileId;
+begin
+  if (Output = '') or (Output = '-') or not FileExists(Output) then
+    exit;
+  Id := FileIdOf(Output);
+{$IFDEF UNIX}
+  if not Id.Known then
+    exit;
+{$ENDIF}
+  for I := Low(Inputs) to High(Inputs) do
+    if SameFile(FileIdOf(Inputs[I]), Id, Inputs[I], Output) then
+      raise Exception.CreateFmt('the output %s is also the input %s, which ' +
+        'would be lost: give another output name', [Output, Inputs[I]]);
+end;
+
 procedure RefuseOwnParts(const Inputs: array of String; const Base: String);
 var
   I, J: Integer;
@@ -159,10 +230,7 @@ begin
   begin
     B := FileIdOf(Inputs[J]);
     for I := 0 to High(Parts) do
-      if (Ids[I].Known and B.Known and (Ids[I].Volume = B.Volume) and
-        (Ids[I].Index = B.Index)) or ((Inputs[J] <> '') and (Inputs[J] <> '-')
-        and SameFileName(ExpandFileName(Inputs[J]), ExpandFileName(Parts[I])))
-      then
+      if SameFile(B, Ids[I], Inputs[J], Parts[I]) then
         raise Exception.CreateFmt('the input %s is also %s, a name -chunk ' +
           'gives to a part of the output: give another output name',
           [Inputs[J], Parts[I]]);

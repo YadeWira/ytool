@@ -797,6 +797,7 @@ var
   Deferred: TDeferredOutput;
   Chunk: Int64 = 0;
   Parts: Integer = 0;
+  OldParts: Integer = 0;
   Got: Int64 = 0;
   PrecompEnc: PrecompMain.TEncodeOptions;
   PrecompDec: PrecompMain.TDecodeOptions;
@@ -1142,12 +1143,27 @@ begin
           if PrecompMain.InputIsFolder then
             RefuseOwnParts(TDirInputStream(TBufferedStream(Input).Instance)
               .Files, ParamArgSafe(1, 1));
+          // 0.9.9au: the parts of an earlier run are replaced, as any output;
+          // another file with such a name is not ytool's to write over
+          OldParts := OlderVolumes(ParamArgSafe(1, 1));
+          T := NextVolume(ParamArgSafe(1, 1), OldParts + 1);
+          if T <> '' then
+            raise Exception.CreateFmt('%s is in the way of the parts of -chunk ' +
+              'and is not of a whole set made by ytool (a run that failed may ' +
+              'have left it): delete or move it, or give another output name',
+              [T]);
           Output := TBufferedStream.Create(TVolumeWriter.Create(ParamArgSafe(1, 1),
             Chunk), False, BufferSize);
         end
         else
         begin
           RefuseFolder(ParamArgSafe(1, 1));
+          // 0.9.9au: a link to an input file, or standard input: it was emptied
+          if PrecompMain.InputIsFolder then
+            RefuseOwnOutput(TDirInputStream(TBufferedStream(Input).Instance)
+              .Files, ParamArgSafe(1, 1))
+          else
+            RefuseOwnOutput([ParamArgSafe(1, 0)], ParamArgSafe(1, 1));
           Output := TBufferedStream.Create(GetOutStream(ParamArgSafe(1, 1)),
             False, BufferSize);
         end;
@@ -1210,13 +1226,17 @@ begin
         begin
           WriteLine(Format('Written in parts: %s to %s', [ExtractFileName(VolumeName(ParamArgSafe(1, 1), 1)),
             ExtractFileName(VolumeName(ParamArgSafe(1, 1), Parts))]));
-          // 0.9.9au: not this run's, so not deleted, and decode would take it
-          // for one of these
+          // the rest of an older, longer set: decode would read it too
+          for I := Parts + 1 to OldParts do
+            if SysUtils.DeleteFile(VolumeName(ParamArgSafe(1, 1), I)) then
+              WriteLine(Format('%s, of an earlier run, deleted',
+                [ExtractFileName(VolumeName(ParamArgSafe(1, 1), I))]));
+          // 0.9.9au: it could not be deleted, or it came meanwhile
           T := NextVolume(ParamArgSafe(1, 1), Parts + 1);
           if T <> '' then
           begin
             CleanupKeepOutputs;
-            raise Exception.CreateFmt('%s was there before, and decode would ' +
+            raise Exception.CreateFmt('%s is still there, and decode would ' +
               'read it as one more part: delete or move it, and any after it. ' +
               'The parts written now are complete', [T]);
           end;

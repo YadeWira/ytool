@@ -2605,17 +2605,61 @@ PY
   "$XTOOL" precomp -mzlib -t2 -chunk8mb "$AC/m.bin" "$AC/k/v/p" > /dev/null 2>&1; cat "$AC/k/v"/p.0* > "$AC/junto"
   "$XTOOL" precomp -mzlib -t2 -chunk8mb "$AC/k/v/p" "$AC/k/v/p" > "$AC/l" 2>&1; r=$?
   { [ $r = 1 ] && cat "$AC/k/v"/p.0* | cmp -s - "$AC/junto"; } || acbad "-chunk sobre las partes que lee"
-  # una parte que había y no es de esta vez: ni borrada ni callada
+  # un juego anterior más largo: las partes que sobran se van, y es un 0
   cp "$AC/k/v/p.001" "$AC/k/v/p.004"
+  for t in "8mb 3" "12mb 2"; do
+    "$XTOOL" precomp -mzlib -t2 -chunk${t% *} "$AC/m.bin" "$AC/k/v/p" > "$AC/l" 2>&1; r=$?
+    { [ $r = 0 ] && [ "$(ls "$AC/k/v" | wc -l | tr -d ' ')" = ${t#* } ] && grep "of an earlier run, deleted" "$AC/l" >/dev/null; } || acbad "-chunk repetido con menos partes ($t)"
+    rm -f "$AC/o4"; "$XTOOL" decode "$AC/k/v/p" "$AC/o4" >/dev/null 2>&1; cmp -s "$AC/m.bin" "$AC/o4" || acbad "las partes repetidas ($t)"
+  done
+  # lo que no es de un juego de ytool no se toca: tras un hueco, o sin .001 suya
+  echo mia > "$AC/k/v/p.004"; cat "$AC/k/v"/p.00[12] > "$AC/junto"
   "$XTOOL" precomp -mzlib -t2 -chunk8mb "$AC/m.bin" "$AC/k/v/p" > "$AC/l" 2>&1; r=$?
-  { [ $r = 1 ] && grep "p.004 was there before" "$AC/l" >/dev/null && cmp -s "$AC/k/v/p.001" "$AC/k/v/p.004"; } || acbad "-chunk con una parte anterior de más"
-  rm -f "$AC/k/v/p.004" "$AC/o4"; "$XTOOL" decode "$AC/k/v/p" "$AC/o4" > "$AC/l" 2>&1; r=$?
-  { [ $r = 0 ] && cmp -s "$AC/m.bin" "$AC/o4"; } || acbad "las partes, sin la anterior"
+  { [ $r = 1 ] && grep "p.004 is in the way" "$AC/l" >/dev/null && cat "$AC/k/v"/p.00[12] | cmp -s - "$AC/junto" && [ "$(cat "$AC/k/v/p.004")" = mia ]; } || acbad "-chunk con un archivo tras un hueco"
+  mkdir "$AC/k/w"
+  for i in 001 002; do
+    echo mia > "$AC/k/w/p.$i"; "$XTOOL" precomp -mzlib -t2 -chunk8mb "$AC/m.bin" "$AC/k/w/p" > "$AC/l" 2>&1; r=$?
+    { [ $r = 1 ] && grep "p.$i is in the way" "$AC/l" >/dev/null && [ "$(ls "$AC/k/w")" = p.$i ] && [ "$(cat "$AC/k/w/p.$i")" = mia ]; } || acbad "-chunk con un p.$i ajeno"
+    rm -f "$AC/k/w/p.$i"
+  done
+  # dentro de la carpeta que lee: lo suyo se aparta y se dice, lo ajeno no se toca
+  mkdir "$AC/k/g"; cp "$AC/m.bin" "$AC/k/g/datos.bin"; echo mia > "$AC/k/g/g.001"; echo hola > "$AC/k/g/g.x86"
+  (cd "$AC/k/g" && "$XABS" precomp -mzlib -t2 -chunk8mb . g) > "$AC/l" 2>&1; r=$?
+  { [ $r = 1 ] && grep "g.001, a name -chunk gives" "$AC/l" >/dev/null && [ "$(cat "$AC/k/g/g.001")" = mia ] && [ ! -e "$AC/k/g/g.002" ]; } || acbad "-chunk con una g.001 de su carpeta"
+  rm -f "$AC/k/g/g.001"
+  for i in 1 2; do
+    (cd "$AC/k/g" && "$XABS" precomp -mzlib -t2 -chunk8mb . g) > "$AC/l" 2>&1; r=$?
+    rm -rf "$AC/k/go"; "$XTOOL" decode "$AC/k/g/g" "$AC/k/go" >/dev/null 2>&1
+    { [ $r = 0 ] && cmp -s "$AC/m.bin" "$AC/k/go/datos.bin" && [ "$(ls "$AC/k/go" | tr '\n' ' ')" = "datos.bin g.x86 " ]; } || acbad "-chunk en la carpeta que lee, vez $i"
+  done
+  grep "left out of the input.*: g.001, g.002, g.003$" "$AC/l" >/dev/null || acbad "las partes que aparta, por su nombre"
+  # en un solo archivo: un x.005 ajeno entra, las partes de un juego no
+  mkdir "$AC/k/h"; echo hola > "$AC/k/h/x.005"; echo uno > "$AC/k/h/a"
+  for i in 1 2; do
+    "$XTOOL" precomp -mzlib "$AC/k/h" "$AC/k/h/x" > "$AC/l" 2>&1; r=$?
+    rm -rf "$AC/k/ho"; "$XTOOL" decode "$AC/k/h/x" "$AC/k/ho" >/dev/null 2>&1
+    { [ $r = 0 ] && [ "$(ls "$AC/k/ho" 2>/dev/null | tr '\n' ' ')" = "a x.005 " ]; } || acbad "x.005 de la carpeta, vez $i"
+  done
+  grep "left out of the input.*: x$" "$AC/l" >/dev/null || acbad "la salida que aparta, por su nombre"
   if [ $LINUX = 1 ]; then
     # un error a mitad: fuera las partes de esta vez, y solo esas
-    echo mia > "$AC/k/v/p.004"; rm -f "$AC/k/v/p.003"; mkdir "$AC/k/v/p.003"
+    rm -f "$AC/k/v/p.004"; mkdir "$AC/k/v/p.003"
     "$XTOOL" precomp -mzlib -t2 -chunk8mb "$AC/m.bin" "$AC/k/v/p" > "$AC/l" 2>&1; r=$?
-    { [ $r = 1 ] && [ ! -e "$AC/k/v/p.001" ] && [ ! -e "$AC/k/v/p.002" ] && [ "$(cat "$AC/k/v/p.004" 2>/dev/null)" = mia ]; } || acbad "-chunk que falla a mitad"
+    { [ $r = 1 ] && [ "$(ls "$AC/k/v")" = p.003 ]; } || acbad "-chunk que falla a mitad"
+    rm -rf "$AC/k/v"; mkdir "$AC/k/v"
+    "$XTOOL" precomp -mzlib -t2 -chunk4mb "$AC/m.bin" "$AC/k/v/p" > /dev/null 2>&1; cp "$AC/k/v/p.005" "$AC/junto"
+    (ulimit -c 0; ulimit -f 10240; trap '' XFSZ; exec "$XTOOL" precomp -mzlib -t2 -chunk12mb "$AC/m.bin" "$AC/k/v/p") > "$AC/l" 2>&1; r=$?
+    { [ $r = 1 ] && [ ! -e "$AC/k/v/p.001" ] && cmp -s "$AC/k/v/p.005" "$AC/junto"; } || acbad "-chunk que falla sobre un juego anterior"
+    # la salida es un enlace a un archivo de la entrada, sin -chunk: lo vaciaba
+    for e in "ln" "ln -s"; do
+      rm -f "$AC/k/sal"; $e "$AC/k/g/datos.bin" "$AC/k/sal"
+      "$XTOOL" precomp -mzlib "$AC/k/g" "$AC/k/sal" > "$AC/l" 2>&1; r=$?
+      { [ $r = 1 ] && grep "sal is also the input" "$AC/l" >/dev/null && cmp -s "$AC/m.bin" "$AC/k/g/datos.bin"; } || acbad "la salida, $e a un archivo de la carpeta"
+      cp "$AC/m.bin" "$AC/k/g/datos.bin"
+      "$XTOOL" precomp -mzlib - "$AC/k/sal" < "$AC/k/g/datos.bin" > "$AC/l" 2>&1; r=$?
+      { [ $r = 1 ] && grep "sal is also the input" "$AC/l" >/dev/null && cmp -s "$AC/m.bin" "$AC/k/g/datos.bin"; } || acbad "la salida, $e a la entrada estándar"
+      cp "$AC/m.bin" "$AC/k/g/datos.bin"
+    done
   fi
   # una .xtl cortada: un aviso con su nombre, y lo demás sigue
   mkdir "$AC/pl"; printf 'XTD1' > "$AC/pl/ok.xtl"
