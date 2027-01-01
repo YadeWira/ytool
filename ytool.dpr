@@ -190,7 +190,8 @@ begin
   for O in Opts do
     // -cancel:<name>: any command (CancelName)
     if not O.StartsWith('-cancel', False) and
-      ((Length(O) < 2) or (Pos(O[2], Known) = 0) or
+      ((Length(O) < 2) or ((Pos(O[2], Known) = 0) and
+      not (O.StartsWith('-chunk', True) and (Pos('c', Known) > 0))) or
       // analyze's only -i is -install: a slip there would drop the limit
       (O.StartsWith('-i', True) and Cmd.StartsWith(CommandAnalyze, True) and
       not O.StartsWith('-install', False))) then
@@ -503,7 +504,8 @@ var
   B: Byte;
   Left: Boolean;
 begin
-  if not (E is EReadError) or (E.Message <> SReadError) then
+  if not ((E is EReadError) and (E.Message = SReadError)) and
+    (E.Message <> SMapCut) then
     exit;
   if DedupError <> '' then
     raise EReadError.CreateFmt('%s cannot be restored: is it incomplete or ' +

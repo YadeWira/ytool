@@ -77,6 +77,9 @@ function MapPath(const Dir, Name: String): String;
 function BaseDirOf(const Path: String): String;
 function RelName(const Path, BaseDir: String): String;
 
+const
+  SMapCut = 'the map is damaged or cut short';
+
 implementation
 
 function TEntryStructComparer.Compare({$IF FPC_FULLVERSION >= 30204}const{$ELSE}constref{$ENDIF} Left, Right: TEntryStruct1)
@@ -158,7 +161,7 @@ var
   procedure Need(Count: Int64);
   begin
     if (Count < 0) or (Count > Map.Size - Map.Position) then
-      raise Exception.Create('the map is damaged or cut short');
+      raise Exception.Create(SMapCut);
   end;
 
 begin

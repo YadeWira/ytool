@@ -3020,7 +3020,7 @@ PY
   t 1 "typo.bin not found" extract "$TO/m1" "$TO/typo.bin" "$TO/x4"
   "$XTOOL" precomp -mzlib -t1 "$TO/g.bin" "$TO/g.ytp" >/dev/null 2>&1
   t 1 "is a .ytp, not a map" extract "$TO/g.ytp" "$TO/g.bin" "$TO/x4"; t 1 "is not a map" extract "$TO/junk" "$TO/g.bin" "$TO/x4"
-  for m in cut neg; do t 1 "damaged or cut" extract "$TO/$m.map" "$TO/g.bin" "$TO/x4"; t 1 "damaged or cut" decode "$TO/$m.map" "$TO/st" "$TO/e"; done
+  for m in cut neg; do t 1 damaged extract "$TO/$m.map" "$TO/g.bin" "$TO/x4"; t 1 damaged decode "$TO/$m.map" "$TO/st" "$TO/e"; done
   "$XTOOL" extract "$TO/m1" "$TO/g.bin" > "$TO/l" 2>&1 && no "extract sin carpeta"
   [ ! -e "$TO/x4" ] || no "extract hace la carpeta antes de tiempo"
   # 68: lo que no hizo nada lo dice
@@ -3038,7 +3038,7 @@ PY
     t 1 "gave no output for chunk 0" decode -t2 "$TO/ex.x" "$TO/ex.o" gzip -dc {stdin}; [ ! -e "$TO/ex.o" ] || no "decode de execute deja su salida"
     t 0 "" decode -t2 "$TO/ex.x" "$TO/ex.o" gzip -dc {stdin} {stdout}; same "$TO/ex.bin" "$TO/ex.o" "execute y decode"
     head -c -9 "$TO/ex.x" > "$TO/ex.c"
-    for n in 1 2 4; do t 1 "ex.c is damaged or cut short" decode -t$n "$TO/ex.c" "$TO/ex.d" gzip -dc {stdin} {stdout}; [ ! -e "$TO/ex.d" ] || no "decode de execute deja media salida"; done
+    for n in 1 2 4; do t 1 "ex.c ends too early" decode -t$n "$TO/ex.c" "$TO/ex.d" gzip -dc {stdin} {stdout}; [ ! -e "$TO/ex.d" ] || no "decode de execute deja media salida"; done
     # el primer trozo falla en el acto y los otros mas tarde: se colgaba siempre
     # (en decode, {filein} es data.out)
     printf '#!/bin/sh\nn=$(head -c 1 data.out | od -An -tu1); [ $n = 1 ] && exit 1; sleep 1; exit 1\n' > "$TO/slow"; chmod +x "$TO/slow"
