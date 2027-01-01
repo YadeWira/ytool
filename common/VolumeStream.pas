@@ -16,6 +16,12 @@ unit VolumeStream;
 interface
 
 uses
+{$IFDEF MSWINDOWS}
+  Windows,
+{$ENDIF}
+{$IFDEF UNIX}
+  BaseUnix,
+{$ENDIF}
   SysUtils, Classes, Cleanup;
 
 type
@@ -56,10 +62,12 @@ function VolumeName(const Base: String; Part: Integer): String;
 // the base of a set of parts: "x.ytp.001" -> "x.ytp"; "x.ytp" when there is
 // no x.ytp but there is x.ytp.001; '' when Name is not one of a set
 function VolumeBase(const Name: String): String;
-// the number of Base's last part, 0 without any
-function LastVolume(const Base: String): Integer;
-// removes Base's parts from First on (a failed run's, or a longer old set's)
-procedure DropVolumes(const Base: String; First: Integer = 1);
+// Base's first part from From on, '' without any (there may be a gap)
+function NextVolume(const Base: String; From: Integer): String;
+// 0.9.9au: an error if one of Inputs ('' or '-': stdin) is a part of Base,
+// whatever its name there (a link, another path). Writing the parts destroyed
+// it. To be called before anything is written.
+procedure RefuseOwnParts(const Inputs: array of String; const Base: String);
 
 implementation
 
@@ -77,22 +85,87 @@ begin
     Result := Name;
 end;
 
-function LastVolume(const Base: String): Integer;
-begin
-  Result := 0;
-  while FileExists(VolumeName(Base, Result + 1)) do
-    Inc(Result);
-end;
-
-procedure DropVolumes(const Base: String; First: Integer);
+function NextVolume(const Base: String; From: Integer): String;
 var
   I: Integer;
 begin
-  I := First;
-  while FileExists(VolumeName(Base, I)) do
+  for I := From to 999 do
+    if FileExists(VolumeName(Base, I)) then
+      exit(VolumeName(Base, I));
+  Result := '';
+end;
+
+type
+  // what the system knows a file by
+  TFileId = record
+    Known: Boolean;
+    Volume, Index: UInt64;
+  end;
+
+function FileIdOf(const Name: String): TFileId;
+{$IFDEF UNIX}
+var
+  St: BaseUnix.stat;
+begin
+  if (Name = '') or (Name = '-') then
+    Result.Known := FpFStat(StdInputHandle, St) = 0
+  else
+    Result.Known := FpStat(Name, St) = 0;
+  Result.Volume := UInt64(St.st_dev);
+  Result.Index := UInt64(St.st_ino);
+{$ELSE}
+var
+  H: THandle;
+  Info: TByHandleFileInformation;
+  Std: Boolean;
+begin
+  Std := (Name = '') or (Name = '-');
+  if Std then
+    H := GetStdHandle(STD_INPUT_HANDLE)
+  else
+    H := FileOpen(Name, fmOpenRead or fmShareDenyNone);
+  Result.Known := False;
+  if H = THandle(-1) then
+    exit;
+  if GetFileInformationByHandle(H, Info) then
   begin
-    DeleteFile(VolumeName(Base, I));
-    Inc(I);
+    Result.Volume := Info.dwVolumeSerialNumber;
+    Result.Index := (UInt64(Info.nFileIndexHigh) shl 32) or Info.nFileIndexLow;
+    // (some network drives say 0 for every file)
+    Result.Known := Result.Index <> 0;
+  end;
+  if not Std then
+    FileClose(H);
+{$ENDIF}
+end;
+
+procedure RefuseOwnParts(const Inputs: array of String; const Base: String);
+var
+  I, J: Integer;
+  Parts: array of String;
+  Ids: array of TFileId;
+  B: TFileId;
+begin
+  Parts := nil;
+  for I := 1 to 999 do
+    if FileExists(VolumeName(Base, I)) then
+      Insert(VolumeName(Base, I), Parts, Length(Parts));
+  if Parts = nil then
+    exit;
+  SetLength(Ids, Length(Parts));
+  for I := 0 to High(Parts) do
+    Ids[I] := FileIdOf(Parts[I]);
+  for J := Low(Inputs) to High(Inputs) do
+  begin
+    B := FileIdOf(Inputs[J]);
+    for I := 0 to High(Parts) do
+      if (Ids[I].Known and B.Known and (Ids[I].Volume = B.Volume) and
+        (Ids[I].Index = B.Index)) or ((Inputs[J] <> '') and (Inputs[J] <> '-')
+        and SameFileName(ExpandFileName(Inputs[J]), ExpandFileName(Parts[I])))
+      then
+        raise Exception.CreateFmt('the input %s is also %s, a name -chunk ' +
+          'gives to a part of the output: give another output name',
+          [Inputs[J], Parts[I]]);
   end;
 end;
 
@@ -116,9 +189,6 @@ begin
   if Assigned(FFile) then
     CleanupSetHandle(ExpandFileName(VolumeName(FBase, FPart)), 0);
   FFile.Free;
-  // parts of an older, longer set with the same name would be read after
-  // these ones
-  DropVolumes(FBase, FPart + 1);
   inherited Destroy;
 end;
 

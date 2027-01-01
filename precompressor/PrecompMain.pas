@@ -121,6 +121,8 @@ procedure Parse(ParamArg: TArray<string>; out Options: TEncodeOptions);
 procedure Parse(ParamArg: TArray<string>; out Options: TDecodeOptions);
   overload;
 procedure Encode(Input, Output: TStream; Options: TEncodeOptions);
+// what srep or OSREP says it failed for, '' if it says nothing
+function SrepMessage(Err: TStringStream): String;
 // the bytes of the input that Encode has worked on
 function EncodedSize: Int64;
 procedure Decode(Input, Output: TStream; Options: TDecodeOptions);
@@ -7545,7 +7547,8 @@ begin
           Wait;
           Done;
           if (LFail <> '') and (ExitCode <> 0) then
-            LFail := Format('the program that unpacks it (%s) failed (exit %d)%s',
+            LFail := IfThen(InputName <> '', InputName + ': ', '') +
+              Format('the program that unpacks it (%s) failed (exit %d)%s',
               [FinalName(Compressed), ExitCode, LastSaid(LErr.FText)])
           else
             LFail := '';

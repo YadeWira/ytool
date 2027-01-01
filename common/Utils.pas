@@ -256,6 +256,8 @@ type
     // after the end: TotalSize, unless a file changed meanwhile
     property BytesRead: Int64 read FRead;
     property FileCount: Integer read FCount;
+    // the full path of each file
+    function Files: TStringDynArray;
   end;
 
   TDirOutputStream = class(TStream)
@@ -2312,6 +2314,16 @@ begin
       'pattern nothing matches)', [APath]);
   FIndex := -1;
   FStream := nil;
+end;
+
+function TDirInputStream.Files: TStringDynArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  for I := 0 to FCount - 1 do
+    if FList[I].Path <> '' then
+      Insert(FList[I].Path, Result, Length(Result));
 end;
 
 destructor TDirInputStream.Destroy;
