@@ -697,8 +697,9 @@ with open(d + '/an_rep.bin', 'wb') as f:
     for v in range(2):
         for i, b in enumerate(body):
             f.write(b'BLOB' + zlib.compress(b'%d-%d ' % (v, i) * (40 + 9 * v) + b, 6 - v))
-# 64 streams que no comprimen mas, y los mismos otra vez: -osrep solo basta
-body = [zlib.compress(R.randbytes(600000).translate(bytes(i & 127 for i in range(256)))) for _ in range(64)]
+# 84 streams que no comprimen mas, y los mismos otra vez, mas lejos de lo que
+# ve -l9: -osrep solo basta
+body = [zlib.compress(R.randbytes(600000).translate(bytes(i & 127 for i in range(256)))) for _ in range(84)]
 open(d + '/an_dup.bin', 'wb').write(b''.join(b'BLOB' + b for b in body + body))
 W, H = 1024, 512
 low = bytes(i & 7 for i in range(256))

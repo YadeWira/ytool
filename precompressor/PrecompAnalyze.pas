@@ -888,11 +888,11 @@ var
 begin
   if ByPacked(T.Method, T.Extra) then
     exit((Packed0.Method = T.Method) and (String.Join(' ', T.Extra) =
-      Trim(String.Join(' ', Packed0.Extra) + ' -osrep -l9')));
+      Trim(String.Join(' ', Packed0.Extra) + ' -osrep ' + LevelArg)));
   I := WholeOf(T.Method);
   Result := (I > 0) and (Wholes[I].Method = T.Method) and
     (String.Join(' ', T.Extra) = Trim(String.Join(' ', Wholes[I].Extra) +
-    ' -osrep -l9'));
+    ' -osrep ' + LevelArg));
 end;
 
 function FinalStage(const T: TTrial): String;
@@ -1455,6 +1455,7 @@ var
   AllRestored: Boolean;
   WholeIdx: TArray<Integer>; // the codecs of Wholes[1]
   WholePays, OsrepPays: Boolean;
+  SaidSlow: Boolean;         // LimitSlow
   OnlyOsrep: Boolean;        // what unpacks does not pay, -osrep alone does
   WholeNote: String;         // why nothing was run on the whole input
   BalSet, MaxSet: Integer;   // of Wholes: the codecs of balanced and of max
@@ -1779,6 +1780,63 @@ var
         FinishTrial(Trials[I], Trials[0]);
   end;
 
+  // the slow codecs in Method that no run on all of the samples has timed
+  function SlowIn(const Method: String): String;
+  var
+    I: Integer;
+  begin
+    Result := '';
+    for I := 1 to High(Trials) do
+      if Trials[I].Smaller and (IndexStr(Trials[I].Name, Method.Split(['+']))
+        >= 0) then
+        Result := Result + IfThen(Result <> '', ' ', '') + Trials[I].Name;
+  end;
+
+  // Those of T that have one of them: a limit for each, and said so, once.
+  // One that was run on all of the input has more: it is known to end.
+  procedure LimitSlow(var T: TTrials);
+  var
+    I: Integer;
+    Names: String;
+  begin
+    Names := '';
+    for I := 0 to High(T) do
+      if SlowIn(T[I].Method) <> '' then
+      begin
+        T[I].Most := MostTime;
+        if WholeOf(T[I].Method) > 0 then
+          T[I].Most := Max(MostTime, 2 * Wholes[WholeOf(T[I].Method)].Seconds);
+        if Length(SlowIn(T[I].Method)) > Length(Names) then
+          Names := SlowIn(T[I].Method);
+      end;
+    if (Names <> '') and not SaidSlow then
+      WriteLine(UIDim(Format('Combinations with slow codecs (%s): at most %s ' +
+        'each, more for one that ended on all of it', [Names,
+        TimeStr(MostTime)])));
+    SaidSlow := SaidSlow or (Names <> '');
+  end;
+
+  procedure SayStopped(const T: TTrials);
+  var
+    I: Integer;
+  begin
+    for I := 0 to High(T) do
+      if T[I].TooSlow then
+        WriteLine(UIYellow('  stopped after ' + TimeStr(T[I].Most) +
+          ', left out: ') + Command(T[I]));
+  end;
+
+  // why there is none of these
+  function WhyNone(const Prefix: String): String;
+  var
+    I: Integer;
+  begin
+    Result := UIYellow('stopped, it took too long');
+    for I := 0 to High(Final) do
+      if Final[I].Name.StartsWith(Prefix) and not Final[I].TooSlow then
+        Result := UIRed('failed');
+  end;
+
   // 0.9.9au: the sizes on the whole input of no codec and of the codecs that
   // unpack most, and of the best ones on the samples if they are others. What
   // is unpacked may have much in common that no sample shows: a game with
@@ -1837,12 +1895,48 @@ var
       if Wholes = nil then
         S := '(no codec) ' + LevelArg
       else if T.Method = '' then
-        S := '(no codec) -osrep -l9'
+        S := '(no codec) -osrep ' + LevelArg
       else
         S := '-m' + T.Method + ' ' + String.Join(' ', T.Extra);
       WriteLine('  ' + UIPad(S, 36) + UIPad(UISize(Q.OutSize), 12) +
         UIPad(IfThen(Wholes = nil, '', Pct(Q.OutSize, BaseSize)), 10) +
         TimeStr(Q.Seconds));
+    end;
+
+    // Only -osrep, after the codecs that unpack: what it takes out may repeat
+    // as it is, packed, and then unpacking it is work for nothing (64 zlib
+    // streams, each twice: 37.4 MB alone, 37.7 unpacked, which takes 6 times
+    // as long to decode). Before the other set, which may take all the time.
+    procedure RunAlone;
+    var
+      P: TPart;
+    begin
+      with Wholes[1] do
+      begin
+        OsrepPays := (Unpacked > 0) and (Left < Unpacked - Unpacked div 33);
+        WriteLine(UIDim(Format('  unpacked, all of it is %s; -osrep leaves %s',
+          [UISize(Unpacked), UISize(Left)])));
+      end;
+      if not OsrepPays or (Left <= Q.Seconds) then
+        exit;
+      Combine(Trials, AloneIdx, AloneIdx, Base, 2, M, X);
+      Alone := [NewTrial('whole', M, X + ['-osrep', LevelArg])];
+      Alone[0].OwnFinal := True;
+      Alone[0].Factor := 1;
+      LimitSlow(Alone);
+      RunTrials(Alone, Max(Jobs, 2), False, 'Trying with -osrep');
+      DropFiles(Alone[0]);
+      P := RunWhole(Alone[0], ExpandFileName(InputPath), 'Only -osrep, on ' +
+        'all of it', Left - Q.Seconds);
+      if P.Ok and Alone[0].Ok then
+      begin
+        Alone[0].Extra := X;
+        Packed0 := Keep(Alone[0], Alone[0], P);
+      end
+      else
+        WriteLine(UIDim('  -osrep with nothing unpacked: ' + IfThen(P.TooSlow,
+          'stopped, it took too long', 'failed (' + ErrorIn(P.Log) + ')')));
+      Left := Left - P.Seconds;
     end;
 
   begin
@@ -1900,19 +1994,21 @@ var
     Refs := Copy(T);
     for I := 0 to High(Refs) do
     begin
-      Refs[I].Extra := T[I].Extra + ['-osrep', '-l9'];
+      Refs[I].Extra := T[I].Extra + ['-osrep', LevelArg];
       Refs[I].OwnFinal := True;
     end;
+    LimitSlow(Refs);
     RunTrials(Refs, Max(Jobs, 2), False, 'Trying with -osrep');
     for I := 0 to High(Refs) do
       DropFiles(Refs[I]);
     S := 'ytool precomp -m' + T[0].Method + ' ' + String.Join(' ',
-      T[0].Extra + ['-osrep', '-l9']) + ' input output';
+      T[0].Extra + ['-osrep', LevelArg]) + ' input output';
     if not Refs[0].Ok then
     begin
       WholeNote := Format('unpacked, it is %s more, which may repeat far ' +
-        'apart: not tried on all of it, the samples failed (%s). To see: %s',
-        [UISize(Grown), ErrorIn(Refs[0].Log), S]);
+        'apart: not tried on all of it, the samples %s. To see: %s',
+        [UISize(Grown), IfThen(Refs[0].TooSlow, 'took too long', 'failed (' +
+        ErrorIn(Refs[0].Log) + ')'), S]);
       exit;
     end;
     // fewer codecs unpacked, and no smaller even where nothing repeats
@@ -1936,7 +2032,10 @@ var
     Scale := RealSize / InSize;
     Expect := (Base.Seconds + Refs[0].Seconds) * Scale / Max(1, UserThreads /
       Max(1, ConvertToThreads(Copy(ThreadsArg, 3, MaxInt))));
-    if Expect > WholeMost then
+    // (several times what it takes, if the PC was busy with the samples: the
+    // run with no codec, a short one, tells. A game of 805 MB: 18 min
+    // expected, 4 taken)
+    if Expect > 4 * WholeMost then
     begin
       WholeNote := Format('unpacked, it is %s more, which may repeat far ' +
         'apart: not tried on all of it, that takes about %s. To see: %s',
@@ -1945,9 +2044,9 @@ var
     end;
     WriteLine('Unpacked, it is about ' + UISize(Grown) + ' more, which may ' +
       'repeat far apart. Samples do not show that:');
-    WriteLine(UIDim(Format('  trying it on all of the %s, with -osrep -l9; ' +
+    WriteLine(UIDim(Format('  trying it on all of the %s, with -osrep %s; ' +
       'at most %s, and up to %s in %s', [IfThen(IsFolder, 'folder', 'file'),
-      TimeStr(WholeMost), UISize(NeedRoom), Where])));
+      LevelArg, TimeStr(WholeMost), UISize(NeedRoom), Where])));
     Left := WholeMost;
     Q := RunWhole(Base, ExpandFileName(InputPath), 'No codec, on all of it',
       Left);
@@ -1955,8 +2054,26 @@ var
     begin
       BaseSize := Q.OutSize;
       Wholes := [Keep(Base, Base, Q)];
+      Expect := Refs[0].Seconds * Q.Seconds / Max(Base.Seconds, 0.1);
+      if Expect > Left - Q.Seconds then
+      begin
+        WholeNote := Format('unpacked, it is %s more, which may repeat far ' +
+          'apart: not tried on all of it, that takes about %s. To see: %s',
+          [UISize(Grown), TimeStr(Expect), S]);
+        WriteLine(UIDim('  the rest would take too long: about ' +
+          TimeStr(Expect)));
+        T := nil;
+      end;
       for I := 0 to High(T) do
       begin
+        // the same that RunAlone ran
+        if (I > 0) and (Packed0.OutSize > 0) and (T[I].Method =
+          Packed0.Method) and (String.Join(' ', T[I].Extra) =
+          String.Join(' ', Packed0.Extra)) then
+        begin
+          Wholes := Wholes + [Packed0];
+          break;
+        end;
         Left := Left - Q.Seconds;
         if (I > 0) and (Refs[I].Seconds / Max(Refs[0].Seconds, 0.1) *
           Wholes[1].Seconds > Left) then
@@ -1981,47 +2098,28 @@ var
         end;
         T[I].Extra := Copy(T[I].Extra, 0, Length(T[I].Extra) - 2);
         Wholes := Wholes + [Keep(T[I], Refs[I], Q)];
+        if I = 0 then
+          RunAlone;
       end;
     end;
     if Length(Wholes) < 2 then
     begin
       Wholes := nil;
       BaseSize := Base.OutSize;
+      if WholeNote <> '' then
+      begin
+        WriteLine('');
+        exit;
+      end;
       S := 'ytool precomp -m' + T[0].Method + ' ' + Trim(String.Join(' ',
         T[0].Extra) + IfThen(IndexStr('-osrep', T[0].Extra) < 0,
-        ' -osrep -l9', '')) + ' input output';
+        ' -osrep ' + LevelArg, '')) + ' input output';
       WholeNote := IfThen(Q.TooSlow, 'the run on all of it was stopped after ' +
         TimeStr(WholeMost), 'the run on all of it failed (' +
         ErrorIn(Q.Log) + ')') + ': the sizes are the ' +
         'samples''. To see: ' + S;
       WriteLine('');
       exit;
-    end;
-    with Wholes[1] do
-    begin
-      OsrepPays := (Unpacked > 0) and (Left < Unpacked - Unpacked div 33);
-      WriteLine(UIDim(Format('  unpacked, all of it is %s; -osrep leaves %s',
-        [UISize(Unpacked), UISize(Left)])));
-    end;
-    // what -osrep takes out may repeat as it is, packed: then unpacking it is
-    // work for nothing (64 zlib streams, each twice: 37.4 MB alone, 37.7
-    // unpacked, which takes 6 times as long to decode)
-    Left := Left - Q.Seconds;
-    if OsrepPays and (Left > 0) then
-    begin
-      Combine(Trials, AloneIdx, AloneIdx, Base, 2, M, X);
-      Alone := [NewTrial('whole', M, X + ['-osrep', '-l9'])];
-      Alone[0].OwnFinal := True;
-      Alone[0].Factor := 1;
-      RunTrials(Alone, Max(Jobs, 2), False, 'Trying with -osrep');
-      DropFiles(Alone[0]);
-      Q := RunWhole(Alone[0], ExpandFileName(InputPath), 'Only -osrep, on ' +
-        'all of it', Left);
-      if Q.Ok and Alone[0].Ok then
-      begin
-        Alone[0].Extra := X;
-        Packed0 := Keep(Alone[0], Alone[0], Q);
-      end;
     end;
     WriteLine('');
     // balanced: those that unpack, unless the others save 5% more; max: the
@@ -2040,6 +2138,11 @@ var
     if Packed0.OutSize > 0 then
       Least := Min(Least, Packed0.OutSize);
     WholePays := Wholes[BalSet].OutSize < Least - Least div 100;
+    if not WholePays and (Wholes[MaxSet].OutSize < Least - Least div 100) then
+    begin
+      BalSet := MaxSet;
+      WholePays := True;
+    end;
     OnlyOsrep := not WholePays and (Packed0.OutSize > 0) and (Packed0.OutSize <
       Wholes[0].OutSize - Wholes[0].OutSize div 50);
   end;
@@ -2062,56 +2165,6 @@ var
       if Trials[HidIdx[I]].Growth >= RealSize div 20 then
         Delete(HidIdx, I, 1);
     AllIdx := BestIdx + HidIdx;
-  end;
-
-  // the slow codecs in Method that no run on all of the samples has timed
-  function SlowIn(const Method: String): String;
-  var
-    I: Integer;
-  begin
-    Result := '';
-    for I := 1 to High(Trials) do
-      if Trials[I].Smaller and (IndexStr(Trials[I].Name, Method.Split(['+']))
-        >= 0) then
-        Result := Result + IfThen(Result <> '', ' ', '') + Trials[I].Name;
-  end;
-
-  // Final's trials that have one of them: a limit for each, and said so
-  procedure LimitSlow;
-  var
-    I: Integer;
-    Names: String;
-  begin
-    Names := '';
-    for I := 0 to High(Final) do
-      if SlowIn(Final[I].Method) <> '' then
-      begin
-        Final[I].Most := MostTime;
-        if Length(SlowIn(Final[I].Method)) > Length(Names) then
-          Names := SlowIn(Final[I].Method);
-      end;
-    if Names <> '' then
-      WriteLine(UIDim(Format('Combinations with slow codecs (%s): at most %s ' +
-        'each, and as much to check them', [Names,
-        TimeStr(MostTime)])));
-  end;
-
-  procedure SayStopped;
-  var
-    I, J: Integer;
-  begin
-    for I := 0 to High(Final) do
-      if Final[I].TooSlow then
-      begin
-        J := 0;
-        while (J < I) and not (Final[J].TooSlow and (Final[J].Method =
-          Final[I].Method)) do
-          Inc(J);
-        if J = I then
-          WriteLine(UIYellow('  stopped after ' + TimeStr(MostTime) + ': ') +
-            '-m' + Final[I].Method + ', left out. To see: ' +
-            Command(Final[I]));
-      end;
   end;
 
   // a combination's size: exact if it was run on the whole input
@@ -2426,6 +2479,7 @@ begin
   Unpackers := nil;
   WholePays := False;
   OnlyOsrep := False;
+  SaidSlow := False;
   Packed0 := Default(TWhole);
   MostTime := StrToIntDef(GetEnvironmentVariable('YTOOL_ANALYZE_MOST'),
     MostSeconds);
@@ -2759,7 +2813,9 @@ begin
       end;
       for I := 0 to High(Final) do
         Final[I].OwnFinal := True;
+      LimitSlow(Final);
       RunTrials(Final, Max(Jobs, 2), False, 'Trying with -osrep');
+      SayStopped(Final);
       AllIdx := HidIdx;
       HidIdx := nil;
       // under 1%: not worth unpacking it all
@@ -2800,7 +2856,8 @@ begin
     begin
       DropUnpackers;
       FarNote := Format('it repeats data far apart, packed as it is: with ' +
-        '-osrep, %s instead of %s (%s)', [UISize(Packed0.OutSize),
+        '%s-osrep, %s instead of %s (%s)', [IfThen(Packed0.Method <> '', '-m' +
+        Packed0.Method + ' ', ''), UISize(Packed0.OutSize),
         UISize(BaseSize), Pct(Packed0.OutSize, BaseSize)]);
     end;
 
@@ -3012,7 +3069,7 @@ begin
       Final[High(Final)].OwnFinal := True;
     end;
     // and without the slow ones, if those are stopped
-    if SlowIn(M) <> '' then
+    if (SlowIn(M) <> '') and not WholePays then
     begin
       AllIdx := Copy(AllIdx);
       for I := High(AllIdx) downto 0 do
@@ -3021,11 +3078,11 @@ begin
       Combine(Trials, AllIdx, AllIdx, Base, 2, M, X);
       AddFinal('max', M, X + ['-osrep'], MaxFinals[0]);
     end;
-    LimitSlow;
+    LimitSlow(Final);
     // the most of them at once: each its share of the CPUs
     RunTrials(Final, Min(Length(Final), Max(Jobs, 2)), False,
       'Trying the combinations');
-    SayStopped;
+    SayStopped(Final);
     // the one that was run on all of it too, next to the others: what they
     // take is by this one (with Refs, other runs shared the CPUs)
     for I := Low(Final) to High(Final) do
@@ -3126,7 +3183,7 @@ begin
           continue;
         if not Ok then
         begin
-          WriteLine('  ' + UIPad(Trim(Name), 10) + UIRed('failed'));
+          WriteLine('  ' + UIPad(Trim(Name), 10) + WhyNone(Trim(Name)));
           continue;
         end;
         if Command(Final[I]) = Command(Final[Main]) then
@@ -3150,11 +3207,11 @@ begin
       end;
     // 0.9.9s: a combination none of whose trials ran is said, not left out
     if Fst < 0 then
-      WriteLine('  ' + UIPad('fast', 10) + UIRed('failed'));
+      WriteLine('  ' + UIPad('fast', 10) + WhyNone('fast'));
     if (Bal < 0) and (Main <> Bal) and HasTrial(Final, 'balanced') then
-      WriteLine('  ' + UIPad('balanced', 10) + UIRed('failed'));
+      WriteLine('  ' + UIPad('balanced', 10) + WhyNone('balanced'));
     if Mx < 0 then
-      WriteLine('  ' + UIPad('max', 10) + UIRed('failed'));
+      WriteLine('  ' + UIPad('max', 10) + WhyNone('max'));
     WriteLine(UIDim('  fast: the quick codecs and ' + FastFinal +
       '; balanced: the best codecs, -dd if it helps, and ' +
       String.Join(' or ', BalFinals) + '; max: all of them, slow ones too, ' +
