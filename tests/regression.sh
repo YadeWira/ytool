@@ -681,6 +681,64 @@ PYEOF
   rm -f "$WORK/an_deep.bin" "$WORK/an_plain.bin" "$WORK/an_samp.bin"
 fi
 # 0.9.9an: -l# no acababa nunca (fast-lzma2 1.2.1; arreglado en la 1.2.2) si
+# 0.9.9au analyze: lo desempacado que se repite lejos no se ve en las muestras
+# (un juego con 485 MB de PNG casi iguales: 607 MB estimados, 370 reales). Con
+# mucho que desempacar prueba toda la entrada con -osrep: 128 streams, los 64
+# ultimos casi iguales a los primeros pero comprimidos distinto. Lo estimado es
+# lo real (3% de margen); si no hay tiempo, lo dice; y cancelado en plena prueba
+# no deja nada. Un codec lento (ppa, con el limite bajado a 1 s) se mide en unos
+# MB en vez de quedar en "too slow".
+if [ -x "$XTOOL" ] && [ "${ALLOW_MISSING_CODECS:-0}" != "1" ]; then
+  python3 - "$WORK" <<'PYEOF'
+import random, struct, sys, zlib
+from operator import sub
+d = sys.argv[1]; R = random.Random(11)
+body = [R.randbytes(600000).hex().encode() for _ in range(64)]
+with open(d + '/an_rep.bin', 'wb') as f:
+    for v in range(2):
+        for i, b in enumerate(body):
+            f.write(b'BLOB' + zlib.compress(b'%d-%d ' % (v, i) * (40 + 9 * v) + b, 6 - v))
+W, H = 1024, 512
+low = bytes(i & 7 for i in range(256))
+dif = [(i + 3 if i < 8 else i - 13) & 255 for i in range(16)]   # por diferencia, de -7 a 7
+ch = lambda t, x: struct.pack('>I', len(x)) + t + x + struct.pack('>I', zlib.crc32(t + x))
+def row():
+    n = R.randbytes(W * 3).translate(low)
+    return b'\1' + n[:3] + bytes(map(dif.__getitem__, map(sub, n[3:], n)))
+png = lambda: b'\x89PNG\r\n\x1a\n' + ch(b'IHDR', struct.pack('>IIBBBBB', W, H, 8, 2, 0, 0, 0)) + ch(b'IDAT', zlib.compress(b''.join(row() for _ in range(H)), 6)) + ch(b'IEND', b'')
+open(d + '/an_png.bin', 'wb').write(b''.join(png() for _ in range(14)))
+PYEOF
+  mkdir -p "$WORK/an_tmp"
+  # de uno en uno: cada analyze ya lanza varios precomp
+  "$XTOOL" analyze -mzlib -l1 -t2 "$WORK/an_rep.bin" > "$WORK/an_u1.log" 2>&1; echo $? > "$WORK/an_u1.rc"
+  YTOOL_ANALYZE_WHOLE=1 "$XTOOL" analyze -mzlib -l1 -t2 "$WORK/an_rep.bin" > "$WORK/an_u2.log" 2>&1; echo $? > "$WORK/an_u2.rc"
+  YTOOL_ANALYZE_SLOW=1 "$XTOOL" analyze -t2 "$WORK/an_png.bin" > "$WORK/an_u3.log" 2>&1; echo $? > "$WORK/an_u3.rc"
+  if [ $LINUX = 1 ]; then
+    TMPDIR="$WORK/an_tmp" "$XTOOL" analyze -mzlib -l1 -t2 "$WORK/an_rep.bin" > "$WORK/an_u4.log" 2>&1 & p=$!
+    # el fin sin haberlo probado, o la prueba
+    while kill -0 $p 2>/dev/null && ! grep -qE '^  \(no codec\) -l1' "$WORK/an_u4.log"; do sleep 0.1; done
+    sleep 1; kill -TERM $p 2>/dev/null; wait $p; echo $? > "$WORK/an_u4.rc"
+  fi
+  aok=1; awhy=""
+  rr=$("$XTOOL" precomp -mzlib -osrep -l9 -t2 "$WORK/an_rep.bin" - 2>/dev/null | wc -c)
+  { [ "$(cat "$WORK/an_u1.rc")" = 0 ] && grep -qE 'Recommended: ytool precomp -mzlib .*-osrep' "$WORK/an_u1.log" \
+    && grep -q 'decodes back byte for byte' "$WORK/an_u1.log" \
+    && awk -v r="$rr" '/^Recommended/{ g = 1; next } g { for (i = 1; i < NF; i++) if ($(i + 1) == "MB") { e = $i * 1048576; ok = (e > r * 0.97 && e < r * 1.03); exit } } END { exit !ok }' "$WORK/an_u1.log"; } \
+    || { aok=0; awhy="$awhy lejos($rr)"; }
+  { [ "$(cat "$WORK/an_u2.rc")" = 0 ] && grep -q 'not tried on all of it' "$WORK/an_u2.log" \
+    && grep -q 'Recommended: ytool precomp -mzlib' "$WORK/an_u2.log"; } || { aok=0; awhy="$awhy sin-tiempo"; }
+  if "$XTOOL" help precomp 2>&1 | grep -qE '^ +PNG +ppa *$'; then
+    { [ "$(cat "$WORK/an_u3.rc")" = 0 ] && grep -qE '^  ppa +[1-9][0-9]* / .*%' "$WORK/an_u3.log" \
+      && grep -qE '(measured on a few MB|counts as no codec).* ppa' "$WORK/an_u3.log"; } || { aok=0; awhy="$awhy lento"; }
+  fi
+  if [ $LINUX = 1 ]; then
+    { [ "$(cat "$WORK/an_u4.rc")" = 130 ] && [ -z "$(ls -A "$WORK/an_tmp")" ]; } || { aok=0; awhy="$awhy cancelar"; }
+  fi
+  if [ $aok = 1 ]; then echo "-- analyze: lo que se repite lejos ya desempacado, un codec lento y cancelar --"; pass=$((pass+1))
+  else echo "-- *** analyze: falla$awhy *** --"; tail -n 24 "$WORK"/an_u[1-4].log | sed 's/^/   /'; fail=$((fail+1)); fi
+  rm -f "$WORK/an_rep.bin" "$WORK/an_png.bin"
+fi
+# 0.9.9an: -l# no acababa nunca (fast-lzma2 1.2.1, contrib/patch_flzma2.py) si
 # un patron de 2 bytes repetido empezaba justo donde empieza un bloque suyo:
 # con -l1, en 1 MB y luego cada 896 KB, con reinicio cada 4. El patron va en 40
 # fronteras con desfase 0 a 39, para que en alguna caiga justo aunque cambie la
